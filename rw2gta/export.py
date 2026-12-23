@@ -66,8 +66,6 @@ def make_collision(meshes: list[MeshBuilder]):
 def export(name: str, assets: list[Asset], collisions: dict[str, list[MeshBuilder]], textures: dict[str, np.ndarray],
            out: Path, extra_files: dict[str, object] | None = None, progress=lambda *_: None) -> Path:
     """Build every asset, write loose copies under out/stream and the pack at out/dlcpacks/<name>/dlc.rpf."""
-    from fivefury import build_ymf_for_ymaps
-
     from .textures import to_gta
     stream = out / "stream"
     stream.mkdir(parents=True, exist_ok=True)
@@ -102,7 +100,6 @@ def export(name: str, assets: list[Asset], collisions: dict[str, list[MeshBuilde
     ymap.build(auto_flags=True)
     files[f"{name}_types.ytyp"] = ytyp.to_bytes()
     files[f"{name}_map.ymap"] = ymap.to_bytes()
-    files["_manifest.ymf"] = build_ymf_for_ymaps([ymap], dependencies={f"{name}_map": [f"{name}_types"]}).to_bytes()
     files.update(extra_files or {})
     for fn, data in files.items():
         (stream / fn).write_bytes(data)
@@ -113,6 +110,7 @@ def export(name: str, assets: list[Asset], collisions: dict[str, list[MeshBuilde
         inner.file(fn, data)
     pack = DlcPack(name)
     pack.platform_rpf(f"levels/gta5/{name}.rpf", inner, map_data=True)
+    pack.ityp(f"%PLATFORM%/levels/gta5/{name}_types.ityp")  # loaded for good, so no _manifest.ymf is needed
     pack.change_set(f"{name.upper()}_AUTOGEN")  # enables every data file at GROUP_STARTUP
     pack.setup.order = 90
     path = out / "dlcpacks" / name / "dlc.rpf"
