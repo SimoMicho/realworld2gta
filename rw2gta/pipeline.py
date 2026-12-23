@@ -1,0 +1,60 @@
+"""End-to-end generation: location in, installable GTA V pack out."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import numpy as np
+from shapely.geometry import box
+
+from . import buildings, ground, textures, world
+from .export import ORIGIN, Asset, export
+
+TILE = 150.0
+
+
+def tiles_for(w):
+    nx, ny = max(1, round(2 * w.half_w / TILE)), max(1, round(2 * w.half_h / TILE))
+    xs, ys = np.linspace(-w.half_w, w.half_w, nx + 1), np.linspace(-w.half_h, w.half_h, ny + 1)
+    return [box(xs[i], ys[j], xs[i + 1], ys[j + 1]) for j in range(ny) for i in range(nx)]
+
+
+def make_texture(name: str) -> np.ndarray:
+    if name.startswith("fac_"):
+        return buildings.facade_texture(name)
+    if name.startswith("roof_"):
+        return buildings.roof_texture(name)
+    return textures.ground_texture(name)
+
+
+def spawn_point(w) -> tuple[float, float, float]:
+    """A point in the middle of a street near the map centre, in GTA coordinates."""
+    best = min((r for r in w.roads if r.cls in world.STREETS and not r.bridge and not r.tunnel),
+               key=lambda r: np.hypot(*r.line[len(r.line) // 2]))
+    x, y = best.line[len(best.line) // 2]
+    return ORIGIN[0] + float(x), ORIGIN[1] + float(y), float(w.height(x, y)) + 1.0
+
+
+def generate(w, out: Path, name: str = "rw2gta", progress=lambda *_: None) -> dict:
+    out = Path(out)
+    tiles = tiles_for(w)
+    g = ground.build(w, tiles, progress)
+    b = buildings.build(w, tiles, progress)
+    assets, coll = [], {}
+    for i, t in enumerate(tiles):
+        c = (t.centroid.x, t.centroid.y)
+        if g[i].parts:
+            assets.append(Asset(f"{name}_g{i:03d}", g[i], c, 1800.0))
+        if b[i].parts:
+            assets.append(Asset(f"{name}_b{i:03d}", b[i], c, 1200.0))
+        coll[f"{name}_c{i:03d}"] = [g[i], b[i]]
+    mats = sorted({m for a in assets for m, _ in a.mesh.parts})
+    path = export(name, assets, coll, {m: make_texture(m) for m in mats}, out, progress=progress)
+    info = {"place": w.place, "lat": w.lat0, "lon": w.lon0, "size_m": [2 * w.half_w, 2 * w.half_h],
+            "spawn": spawn_point(w), "buildings": len(w.buildings), "roads": len(w.roads),
+            "triangles": sum(a.mesh.triangle_count for a in assets), "pack": str(path.relative_to(out)),
+            "attribution": "Map data (c) OpenStreetMap contributors, Overture Maps Foundation (ODbL). "
+                           "Elevation: Terrain Tiles (Mapzen/Tilezen; SRTM, 3DEP, GMTED2010 courtesy of USGS and others)."}
+    (out / "map.json").write_text(json.dumps(info, indent=2))
+    progress("Done", 1.0)
+    return info
