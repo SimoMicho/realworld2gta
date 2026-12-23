@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 from shapely.geometry import box
 
-from . import buildings, ground, textures, world
+from . import buildings, ground, life, textures, world
 from .export import ORIGIN, Asset, export
 
 TILE = 150.0
@@ -48,8 +48,9 @@ def generate(w, out: Path, name: str = "rw2gta", progress=lambda *_: None) -> di
         if b[i].parts:
             assets.append(Asset(f"{name}_b{i:03d}", b[i], c, 1200.0))
         coll[f"{name}_c{i:03d}"] = [g[i], b[i]]
+    extra = life.build(w, tiles, name, progress)
     mats = sorted({m for a in assets for m, _ in a.mesh.parts})
-    path = export(name, assets, coll, {m: make_texture(m) for m in mats}, out, progress=progress)
+    path = export(name, assets, coll, {m: make_texture(m) for m in mats}, out, extra_files=extra, progress=progress)
     info = {"place": w.place, "lat": w.lat0, "lon": w.lon0, "size_m": [2 * w.half_w, 2 * w.half_h],
             "spawn": spawn_point(w), "buildings": len(w.buildings), "roads": len(w.roads),
             "triangles": sum(a.mesh.triangle_count for a in assets), "pack": str(path.relative_to(out)),
