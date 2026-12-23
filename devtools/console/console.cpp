@@ -4,7 +4,7 @@
 //
 // in.txt:  first line is a run id; a file with a new id is run once. Then one command a line:
 //   wait <ms>
-//   n <hash hex> [args]     i<int> f<float> s<text, _ for space> p (player ped) r (last result) o<k> (out slot k)
+//   n <hash hex> [args]     i<int> f<float> s<text without spaces> p (player ped) r (last result) o<k> (out slot k)
 //   peds | vehicles         counts of what is alive around the player
 //   quit                    ends the game at once, nothing is saved
 // out.txt: "<line> <hex result> <x> <y> <z> | <out slot floats>", ending with "done <id>".
@@ -129,7 +129,7 @@ static void run() {
                 u64 v = 0;
                 if (a[0] == 'i') v = (u64)(long long)number(a + 1);
                 else if (a[0] == 'f') { float f = (float)number(a + 1); v = *(unsigned*)&f; }
-                else if (a[0] == 's') { for (char* c = a; *c; c++) if (*c == '_') *c = ' '; v = (u64)(a + 1); }
+                else if (a[0] == 's') v = (u64)(a + 1);
                 else if (a[0] == 'r') v = result;
                 else if (a[0] == 'o') { int k = (a[1] - '0') & 7; v = (u64)slots[k]; if (outs < 8) used[outs++] = k; }
                 else if (a[0] == 'p') { nativeInit(0xD80958FC74E988A6ull); v = *nativeCall(); }

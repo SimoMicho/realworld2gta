@@ -101,7 +101,7 @@ def bc1(img: np.ndarray) -> bytes:
     return out.tobytes()
 
 
-def to_gta(name: str, img: np.ndarray):
-    from fivefury import BCFormat, Texture
-    mips = mipmaps(img)
-    return Texture.from_raw(b"".join(bc1(m) for m in mips), img.shape[1], img.shape[0], BCFormat.BC1, len(mips), name=name)
+def to_gta(img: np.ndarray) -> tuple[int, int, str, list[bytes]]:
+    """Encode for rsc.ytd. The chain stops at 8 px, so three 256 px textures fill a 128 KB page."""
+    mips = [m for m in mipmaps(img) if min(m.shape[:2]) >= 8]
+    return img.shape[1], img.shape[0], "BC1", [bc1(m) for m in mips]

@@ -76,7 +76,7 @@ Rockstar's files.
 | .ybn | Collision (BVH of polygons with materials) | yes |
 | .ytyp | Archetype definitions | yes |
 | .ymap | Placements and streaming extents | yes |
-| .ymf | Manifest linking .ymap to .ytyp | yes |
+| .ymf | Manifest linking .ymap to .ytyp | not needed, see section 8 |
 | .ynd | Vehicle path nodes, 32x32 cells of 512 m | format supported |
 | .ynv | Navigation mesh, 100x100 cells of 150 m | format supported |
 | dlc.rpf | Archive plus content.xml and setup2.xml | yes |
@@ -113,9 +113,18 @@ Practical area: 1.5 km square is comfortable (177,000 triangles, 8 MB). The sea 
 
 ## 8. Installing
 
-**Verified** on build 1.0.3889.0 with OpenIV.asi and Script Hook V: copy `update.rpf` into `mods/update/`, add the pack to
+**Verified in game** on build 1.0.3889.0 with OpenIV.asi and Script Hook V: copy `update.rpf` into `mods/update/`, add the pack to
 `dlclist.xml` inside that copy, and put the pack at `mods/update/x64/dlcpacks/<name>/dlc.rpf`. The original game files are
-never changed, and deleting `mods` undoes everything. Large packs may later need a larger `gameconfig.xml`.
+never changed, and deleting `mods` undoes everything.
+
+What the game accepts, found by testing and by comparing with vanilla files:
+
+- The pack must enable its files in `GROUP_UPDATE_STREAMING` as an `EXTRACONTENT_LEVEL_PACK`, like Rockstar's own
+  `dt_additions` map patch. With `GROUP_STARTUP` the models load but never appear in the world.
+- The .ytyp is requested through `DLC_ITYP_REQUEST`. A `_manifest.ymf` written by fivefury 0.5.1 crashes the game while loading.
+- fivefury 0.5.1 texture dictionaries crash the game: textures straddle memory pages and strides are wrong. We
+  write our own (`rw2gta/rsc.py`).
+ Large packs may later need a larger `gameconfig.xml`.
 
 ## 9. What is and is not automated
 

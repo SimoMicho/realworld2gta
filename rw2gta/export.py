@@ -11,6 +11,7 @@ from fivefury import (ArchetypeAssetType, BoundMaterial, BoundMaterialType, DlcP
                       Vector3, Ybn, YdrMaterialInput, YdrMeshInput, Ymap, YmapEntityFlags, YmapLodLevel, Ytd, Ytyp,
                       build_bound_from_triangles, create_ydr)
 
+from . import rsc
 from .mesh import MeshBuilder
 
 # Map centre in GTA world space. Empty ocean east of San Andreas, inside both the
@@ -72,14 +73,13 @@ def export(name: str, assets: list[Asset], collisions: dict[str, list[MeshBuilde
     for old in stream.iterdir():
         old.unlink()
     files: dict[str, bytes] = {}
-    ytd = Ytd(textures=[to_gta(k, v) for k, v in sorted(textures.items())])
-    files[f"{name}_tex.ytd"] = ytd.to_bytes()
+    files[f"{name}_tex.ytd"] = rsc.ytd({k: to_gta(v) for k, v in textures.items()})
     ytyp, ymap = Ytyp(name=f"{name}_types"), Ymap(name=f"{name}_map")
     lo_all, hi_all = np.full(3, np.inf), np.full(3, -np.inf)
     for i, a in enumerate(assets):
         progress("Writing models", i / len(assets))
         ydr, lo, hi = make_drawable(a)
-        files[f"{a.name}.ydr"] = ydr.to_bytes()
+        files[f"{a.name}.ydr"] = rsc.fix_registers(ydr.to_bytes())
         mid = (lo + hi) / 2
         ytyp.archetype(a.name, lod_dist=a.lod_dist, flags=32, bb_min=Vector3(*lo), bb_max=Vector3(*hi),
                        bs_centre=Vector3(*mid), bs_radius=float(np.linalg.norm(hi - mid)), hd_texture_dist=a.lod_dist,
@@ -105,13 +105,21 @@ def export(name: str, assets: list[Asset], collisions: dict[str, list[MeshBuilde
         (stream / fn).write_bytes(data)
 
     progress("Packing dlc.rpf", 0.9)
+    return write_pack(name, files, out)
+
+
+def write_pack(name: str, files: dict[str, bytes], out: Path) -> Path:
+    """Put finished files into out/dlcpacks/<name>/dlc.rpf."""
     inner = RpfArchive.empty(f"{name}.rpf")
     for fn, data in files.items():
         inner.file(fn, data)
     pack = DlcPack(name)
     pack.platform_rpf(f"levels/gta5/{name}.rpf", inner, map_data=True)
     pack.ityp(f"%PLATFORM%/levels/gta5/{name}_types.ityp")  # loaded for good, so no _manifest.ymf is needed
-    pack.change_set(f"{name.upper()}_AUTOGEN")  # enables every data file at GROUP_STARTUP
+    # Registered like Rockstar's own map patches (patchday27ng, dt_additions). A pack enabled in
+    # GROUP_STARTUP loads its models, but the game never adds its placements and collision to the world.
+    pack.change_set(f"{name.upper()}_AUTOGEN", group="GROUP_UPDATE_STREAMING")
+    pack.setup.pack_type, pack.setup.is_level_pack = "EXTRACONTENT_LEVEL_PACK", True
     pack.setup.order = 90
     path = out / "dlcpacks" / name / "dlc.rpf"
     pack.save_dlc_rpf(path)
