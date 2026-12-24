@@ -82,7 +82,7 @@ into, fenced yards, and the F10 map with waypoint, route and directions. 60 fram
 **Not seen in the game yet:** rooms by night, arrival at a waypoint and rerouting, mapped signs in Helsinki, deserts, arctic, jungle, deep
 forests (Hallstatt `47.562 13.649`), mosques and temples, sports fields and pools close up.
 
-Known weak spots: in Old Delhi most houses have one or two storeys, because the measured heights are too low there; bridges are nearly black from
+Known weak spots: bridges are nearly black from
 below; a short yellow stub is left where a turn lane begins; the game's own phone calls (Simeon) come in during a visit.
 
 **Buildings from data (branch `claude/project-thread-2h7y9q`, looked at in the preview only, never in the game):**
@@ -90,6 +90,11 @@ below; a short yellow stub is left where a turn lane begins; the game's own phon
   hanging buildings in Paris, look at Jussieu `48.8475 2.3552`.
 - `places.py`: real businesses from Overture, signs in the language of the country. `special.py`: gas stations, tanks, silos,
   greenhouses, car parks, stadiums, masts. `measured.py`: heights where the map has none.
+- `measured.py` and `openbuildings.py`: heights nobody mapped (after 0.6.4, seen in the preview only, not in the game). The worldwide atlas reads
+  dense towns far too low (Old Delhi 4 m, Tokyo 3.4 m, Paris a third too low). Now Google's Open Buildings comes first in Africa, South and South-East
+  Asia and Latin America; elsewhere the atlas is corrected by mapped neighbours and a curve. Low filler values of imports (3.76 m for half of Ipanema)
+  are replaced. Medians now: Delhi 7.3 m (90 % below 12), Ipanema 15.8, Istanbul 14.3, Tokyo 6.4. Single buildings are still 30 to 40 % off in either
+  direction, and low houses beside towers come out too high. Cairo has a few empty spots. `tools/index_openbuildings.py` renews the index.
 - `lidar.py`: roof shape, pitch, eaves and height from US laser scans (needs `lazrs`, agreed by VLAD
   on 24 December). `devtools/lidar_index.py` renews its index. Elsewhere `styles.py` guesses by region.
 - `streets.py`: age of a street from the plan, rows built as one, repeated models. `aerial.py`: roof colours from open aerial photos in

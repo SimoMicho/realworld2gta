@@ -37,7 +37,7 @@ Generated maps are stored in `%LocalAppData%\RealWorld2GTA`.
 | Ground, streets, water, bridges | `terrain.py`, `ground.py`, `lanes.py`, `junctions.py`, `roads.py`, `signs.py`, `bridges.py`, `textures.py` |
 | Climate, plants, yards | `raster.py` (satellite rasters), `climate.py`, `nature.py`, `gardens.py`, `grass.py` |
 | Buildings | `styles.py`, `plans.py`, `elevations.py`, `roofs.py`, `facades.py`, `buildings.py`, `supports.py` |
-| Real building data | `places.py` (businesses), `special.py` (gas stations, tanks and more), `lidar.py`, `measured.py`, `aerial.py`, `panorama.py`, `streets.py` |
+| Real building data | `places.py` (businesses), `special.py` (gas stations, tanks and more), `lidar.py`, `measured.py`, `openbuildings.py`, `aerial.py`, `panorama.py`, `streets.py` |
 | Rooms one can enter | `rooms.py` |
 | Living world | `props.py`, `traffic.py`, `navmesh.py`, `life.py` |
 | Big map with directions | `chart.py`, `routes.py`, `plugin/route.h` |
@@ -50,7 +50,8 @@ How the formats work and what was verified inside the game is written down in [r
 
 Map data © OpenStreetMap contributors and Overture Maps Foundation (ODbL). Lane data: OpenStreetMap planet
 file on the AWS Open Data registry, which is also the source of the single road signs. Building heights without a mapped one: GlobalBuildingAtlas
-(Zhu et al. 2025). Roofs in the USA: laser scans of the USGS 3D Elevation Program (public domain).
+(Zhu et al. 2025) and, in Africa, South and South-East Asia and Latin America, Google's Open Buildings 2.5D Temporal Dataset (Sirko et al. 2023, CC BY 4.0;
+contains modified Copernicus Sentinel data). Roofs in the USA: laser scans of the USGS 3D Elevation Program (public domain).
 Roof colours are measured in open aerial photos: USDA NAIP / USGS, IGN BD ORTHO, opendata.beeldmateriaal.nl, PNOA (scne.es), swisstopo, CUZK, Digitaal
 Vlaanderen, basemap.at, GSI Japan, Geoportal Berlin, Bayerische Vermessungsverwaltung, LGL Baden-Wuerttemberg, LGLN Niedersachsen. Wall colours are measured in
 street photos of the Panoramax contributors (CC BY-SA 4.0 and Licence Ouverte 2.0). No photo becomes part of a map. Elevation: Terrain Tiles (Mapzen/Tilezen)

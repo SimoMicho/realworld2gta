@@ -2,24 +2,30 @@
 
 GlobalBuildingAtlas estimates the height of 2.7 billion buildings from satellite pictures (Zhu et al. 2025). Its copy on
 Source Cooperative has one parquet file for every 5 x 5 degrees, sorted by place, so a small area needs a few hundred kilobytes.
+
+It draws everything towards the middle: Paris and Istanbul come out a third too low, a street of two storeys in Tokyo or Delhi half as high
+as it is. So `openbuildings` comes first where it exists, and elsewhere the atlas is corrected (`corrected`), by the buildings of the same
+map whose height somebody mapped as far as there are any.
 """
 from __future__ import annotations
 
 import math
 import re
 import tempfile
+from collections import Counter
 from pathlib import Path
 
 import duckdb
 import numpy as np
 import shapely
 
-from . import overture
+from . import openbuildings, overture, streets, styles
 from .world import DEFAULT_FLOORS, World
 
 STORE = "https://s3.us-west-2.amazonaws.com/us-west-2.opendata.source.coop"
 FOLDER = "tge-labs/globalbuildingatlas-lod1/"
 STOREY = {"house": 2.9, "apartments": 3.0, "commercial": 3.8, "office": 3.7, "industrial": 5.0, "civic": 3.8}
+TWO_STOREYS = {"JP", "KR", "TW"}                            # hardly a house in town has one floor, yet the atlas says 3.4 m for Tokyo
 
 
 def _names(bbox):
@@ -64,31 +70,96 @@ def fetch(bbox, cache: Path) -> np.ndarray:
     return out
 
 
+def _defaults(w: World) -> list:
+    """Buildings whose mapped height is only a filler: some imports write one low value for every building they know nothing about
+    (3.8 m for half of Ipanema)."""
+    known = [b for b in w.buildings if b.height_known and not b.parent and b.scan is None]
+    same = Counter(round(b.height, 2) for b in known if b.height < 4.5 and abs(b.height / 3.3 - round(b.height / 3.3)) > 0.01)     # not from floors
+    fillers = {h for h, n in same.items() if n >= 20 and n > 0.2 * len(known)}
+    return [b for b in known if round(b.height, 2) in fillers]
+
+
+def corrected(height, pairs=()):
+    """What a height of the atlas means. `pairs` are (true, atlas) heights of buildings on the same map.
+
+    The curve comes from 3,000 mapped buildings in twenty cities; fifteen buildings of the place itself weigh as much as the curve."""
+    height = np.asarray(height, float)
+    curve = height * np.interp(height, [3, 14, 19], [1.25, 1.2, 1.0])
+    if not len(pairs):
+        return curve
+    true, atlas = np.asarray(pairs, float).T
+    local = np.median(np.log(true / corrected(atlas)))
+    return curve * np.exp(np.clip(local, -0.5, 0.7) * len(true) / (len(true) + 15))
+
+
+def _seen(b, heights) -> float:
+    """Height of a building in the picture. Blurred edges make low houses too low, so there the higher parts of the footprint count; a
+    tower is wide enough for the median, and what is higher there comes from the towers next to it."""
+    x0, y0, x1, y1 = b.poly.bounds
+    step = max(1.0, math.sqrt((x1 - x0) * (y1 - y0) / 2500))
+    x, y = np.meshgrid(np.arange(x0 + step / 2, x1, step), np.arange(y0 + step / 2, y1, step))
+    inside = shapely.contains_xy(b.poly, x, y)
+    if not inside.any():
+        return 0.0
+    middle, high = np.percentile(heights(x[inside], y[inside]), (50, 80))
+    return float(high + (middle - high) * np.interp(high, (10, 20), (0, 1)))
+
+
+def _set(b, height, attic):
+    """`attic` is what a sloping roof adds to the storeys of a house."""
+    b.height, b.floors = height, max(1, round((height - (attic if b.kind == "house" else 0)) / STOREY.get(b.kind, 3.3)))
+
+
 def fill(w: World, cache: Path) -> int:
-    """Give buildings without a known height the measured one. Returns how many got one."""
-    todo = [b for b in w.buildings if not b.height_known and not b.parent and b.min_height == 0]
-    if len(todo) < 1:
+    """Give buildings without a (believable) known height the measured one. Returns how many got one."""
+    streets.small_homes(w)                                   # first, or homes the size of a shed would be left out
+    fillers = _defaults(w)
+    doubted = {id(b) for b in fillers}
+    todo = [b for b in w.buildings if (not b.height_known or id(b) in doubted) and not b.parent and b.min_height == 0 and b.kind != "shed"]
+    if not todo:
         return 0
+    count, rest = 0, []
+    attic = 0.0 if styles.REGIONS[styles.region(w.lat0, w.lon0, w)]["house"]["roof"].startswith("flat") else 1.7
+    try:
+        heights = openbuildings.load(w, cache)
+    except (OSError, ValueError) as error:                   # a nice extra, never a reason to fail
+        print("no heights from Open Buildings:", error)
+        heights = None
+    for b in todo:
+        height = _seen(b, heights) if heights else 0.0
+        if height < 2.0:                                     # not in the picture: too new, or too small to be seen
+            rest.append(b)
+        elif id(b) not in doubted or height > 1.6 * b.height:
+            _set(b, max(height, 3.0), attic)
+            b.height_known = True
+            count += 1
+    if not rest:
+        return count
     try:
         found = fetch(w.bbox, cache)
-    except (OSError, duckdb.Error) as error:                 # a nice extra, never a reason to fail
+    except (OSError, duckdb.Error) as error:
         print("no measured heights:", error)
-        return 0
+        return count
     if not len(found):
-        return 0
+        return count
     xy = np.column_stack(((found[:, 0] - w.lon0) * w.kx, (found[:, 1] - w.lat0) * 111_320.0))
-    tree, count = shapely.STRtree(shapely.points(xy)), 0
-    for b in todo:
+    tree = shapely.STRtree(shapely.points(xy))
+
+    def atlas(b):
         hit = tree.query(b.poly, predicate="intersects")
-        if not len(hit):
+        return float(np.median(found[hit, 2])) if len(hit) else 0.0
+    pairs = [(b.height, h) for b in w.buildings if b.height_known and id(b) not in doubted and not b.parent and b.poly.area > 35 and (h := atlas(b)) > 0]
+    for b in rest:
+        height = atlas(b)
+        if not height:
             continue
-        height = float(np.median(found[hit, 2]))
-        if b.kind == "shed":
+        height = float(np.clip(corrected(height, pairs), 3.0, 300.0))
+        if id(b) in doubted and height < 2.2 * b.height:
             continue
-        usual = DEFAULT_FLOORS[b.kind] * 3.3
-        height = float(np.clip(height, 3.0, 300.0))
         if b.poly.area < 150:                                # satellites blur small buildings into their surroundings
-            height = min(height, 2.2 * usual)
-        b.height, b.floors = height, max(1, round(height / STOREY.get(b.kind, 3.3)))
+            height = min(height, 2.2 * DEFAULT_FLOORS[b.kind] * 3.3)
+        if b.kind == "house" and w.country in TWO_STOREYS and b.poly.area > 35:
+            height = max(height, 6.0)
+        _set(b, height, attic)
         count += 1
     return count
