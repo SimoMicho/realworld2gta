@@ -8,7 +8,7 @@ import shapely
 from shapely.geometry import LineString, Point, Polygon, box
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from rw2gta import ground, lanes, pipeline, roads, terrain, textures, world  # noqa: E402
+from rw2gta import decals, ground, lanes, pipeline, roads, terrain, textures, world  # noqa: E402
 from rw2gta.world import Area, Building, Feature, Road, World  # noqa: E402
 
 HALF = 200.0
@@ -178,6 +178,27 @@ def test_surface_follows_mesh():
             far = ~shapely.contains_xy(steps, c[:, 0], c[:, 1])
             d = np.abs(W.surface(c[far, 0], c[far, 1]) - c[far, 2])
             assert (d < 0.16).all(), (mat, d.max())
+
+
+def test_materials_meet_neatly():
+    """A cobbled street between asphalt ones: a course of setts lies on the border, straight and flush, and the outline has no jags."""
+    w = town()
+    next(r for r in w.roads if r.id == "north").surface = "sett"
+    tiles = pipeline.tiles_for(w)
+    meshes = ground.build(w, tiles)
+    stone = w.ground["cobble"]
+    assert 800 < stone.area < 2200, stone.area
+    assert len(shapely.get_coordinates(stone)) < 160, "a jagged outline"
+    decals.build(w, tiles, meshes)
+    rows = [pos.reshape(-1, 4, 3) for mb in meshes for mat, _, pos, *_ in mb.merged() if mat == "d_course"]
+    assert rows
+    quads = np.concatenate(rows)
+    off = shapely.distance(shapely.points(quads.mean(1)[:, :2]), stone.boundary)
+    assert off.max() < 0.1, off.max()
+    high = quads[..., 2] - w.surface(*quads[..., :2].reshape(-1, 2).T).reshape(-1, 4)
+    assert (high > 0).all() and high.max() < 0.05, (high.min(), high.max())
+    joint = decals.PICTURES["d_seam"](np.random.default_rng(1))[..., 3]
+    assert np.ptp(np.argmax(joint[:, 40:-40], axis=0)) <= 12, "a wavy joint looks like a crack"
 
 
 def test_empty_places():
