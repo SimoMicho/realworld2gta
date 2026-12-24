@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 from shapely.geometry import box
 
-from . import buildings, facades, ground, life, textures, world
+from . import buildings, facades, ground, life, preview, textures, world
 from .export import ORIGIN, Asset, export
 
 TILE = 150.0
@@ -68,13 +68,17 @@ def _generate(w, out: Path, name: str, progress) -> dict:
         for k in mine:
             if near[k].parts:
                 p = parts[k].centroid
-                assets.append(Asset(f"{name}_b{k:04d}", near[k], (p.x, p.y), 1200.0, far[k]))
+                assets.append(Asset(f"{name}_b{k:04d}", near[k], (p.x, p.y), 1200.0, far[k], w.options.detail))
         # the far version is the collision shape; near ones add what one can stand on
         coll[f"{name}_c{i:03d}"] = [g[i], *(m for k in mine for m in (near[k], far[k]))]
     extra = life.build(w, tiles, name, progress)
     mats = sorted({m for a in assets for mesh in (a.mesh, a.far) if mesh for m, _ in mesh.parts})
-    path = export(name, assets, coll, {m: make_texture(m) for m in mats}, out, extra_files=extra, progress=progress)
+    images = {m: make_texture(m) for m in mats}
+    progress("Writing the preview", 0.0)
+    preview.write(w, assets, images, out / "preview")
+    path = export(name, assets, coll, images, out, extra_files=extra, progress=progress)
     info = {"place": w.place, "lat": w.lat0, "lon": w.lon0, "size_m": [2 * w.half_w, 2 * w.half_h],
+            "quality": w.options.name,
             "spawn": spawn_point(w), "buildings": len(w.buildings), "roads": len(w.roads),
             "triangles": sum(a.mesh.triangle_count for a in assets),
             "far_triangles": sum((a.far or a.mesh).triangle_count for a in assets), "pack": str(path.relative_to(out)),

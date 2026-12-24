@@ -1,0 +1,117 @@
+"""Finds GTA V Legacy on this PC and installs, checks and removes the generated map.
+
+Only the "mods" folder, two small files next to GTA5.exe and nothing of the original game is written:
+OpenIV.asi makes the game prefer files in "mods" over its own.
+"""
+from __future__ import annotations
+
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+from .rpfedit import Rpf
+
+NAME = "rw2gta"
+DLCLIST = "common/data/dlclist.xml"
+ITEM = f"<Item>dlcpacks:/{NAME}/</Item>"
+NEEDS = {"ScriptHookV.dll": "ScriptHookV by Alexander Blade (dev-c.com)",
+         "dinput8.dll": "the ASI Loader (OpenIV > Tools > ASI Manager)",
+         "OpenIV.asi": "OpenIV.ASI (OpenIV > Tools > ASI Manager)"}
+
+
+def _registry(path: str, value: str) -> str | None:
+    import winreg
+    for root in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+        try:
+            with winreg.OpenKey(root, path) as key:
+                return winreg.QueryValueEx(key, value)[0]
+        except OSError:
+            continue
+    return None
+
+
+def is_game(folder) -> bool:
+    return bool(folder) and (Path(folder) / "GTA5.exe").exists() and (Path(folder) / "update/update.rpf").exists()
+
+
+def find_game() -> Path | None:
+    """Steam libraries first, then the folders the Rockstar and Epic versions register."""
+    found = []
+    steam = _registry(r"SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath") or _registry(r"SOFTWARE\Valve\Steam", "SteamPath")
+    if steam:
+        lib = Path(steam) / "steamapps/libraryfolders.vdf"
+        text = lib.read_text("utf-8", "ignore") if lib.exists() else ""
+        for folder in [steam, *(p.replace("\\\\", "\\") for p in re.findall(r'"path"\s+"([^"]+)"', text))]:
+            found.append(Path(folder) / "steamapps/common/Grand Theft Auto V")
+    for value in ("InstallFolder", "InstallFolderSteam", "InstallFolderEpic"):
+        folder = _registry(r"SOFTWARE\WOW6432Node\Rockstar Games\Grand Theft Auto V", value)
+        if folder:
+            found.append(Path(re.sub(r"\\GTAV$", "", folder)))
+    return next((p for p in found if is_game(p)), None)
+
+
+def running() -> bool:
+    out = subprocess.run(["tasklist", "/fi", "imagename eq GTA5.exe", "/nh"], capture_output=True, text=True,
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+    return "GTA5.exe" in out
+
+
+def status(game: Path) -> dict:
+    """What is missing, whether a map is installed, and whether a game update outdated the copy in "mods"."""
+    archive, original = game / "mods/update/update.rpf", game / "update/update.rpf"
+    text = Rpf(archive).read(DLCLIST).decode("utf-8", "ignore") if archive.exists() else ""
+    return {"missing": [{"file": f, "what": what} for f, what in NEEDS.items() if not (game / f).exists()],
+            "installed": ITEM.lower() in text.lower() and (game / f"mods/update/x64/dlcpacks/{NAME}/dlc.rpf").exists(),
+            "outdated": archive.exists() and original.stat().st_mtime > archive.stat().st_mtime}
+
+
+def _copy(src: Path, dst: Path, progress, message: str) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    part, size, done = dst.with_name(dst.name + ".part"), src.stat().st_size, 0
+    if shutil.disk_usage(dst.parent).free < size + (1 << 28):
+        raise OSError(f"Not enough free disk space for {dst.name} ({size / 1e9:.1f} GB)")
+    with open(src, "rb") as a, open(part, "wb") as b:
+        while block := a.read(8 << 20):
+            b.write(block)
+            done += len(block)
+            progress(message, done / size)
+    part.replace(dst)
+
+
+def _register(game: Path, on: bool, progress=lambda *_: None) -> None:
+    archive = game / "mods/update/update.rpf"
+    if not archive.exists():
+        if not on:
+            return
+        _copy(game / "update/update.rpf", archive, progress, "Copying update.rpf into the mods folder (once)")
+    rpf = Rpf(archive)
+    text = rpf.read(DLCLIST).decode("utf-8")
+    listed = ITEM.lower() in text.lower()
+    if on and not listed:
+        text = re.sub(r"(\s*)</Paths>", lambda m: f"\n\t\t{ITEM}{m[0]}", text, count=1)
+    elif not on and listed:
+        text = re.sub(rf"[ \t]*{re.escape(ITEM)}[ \t]*\r?\n?", "", text, flags=re.I)
+    else:
+        return
+    rpf.replace(DLCLIST, text.encode("utf-8"))
+
+
+def install(game: Path, pack: Path, info: dict, progress=lambda *_: None) -> None:
+    if running():
+        raise RuntimeError("GTA V is running. Close the game first.")
+    _copy(pack, game / f"mods/update/x64/dlcpacks/{NAME}/dlc.rpf", progress, "Copying the map")
+    _register(game, True, progress)
+    shutil.copyfile(Path(__file__).parent / "assets/rw2gta.asi", game / "rw2gta.asi")
+    x, y, z = info["spawn"]
+    place = (info.get("place") or "the generated map").encode("ascii", "ignore").decode()
+    (game / "rw2gta.txt").write_text(f"{x:.3f} {y:.3f} {z:.3f} 0\n{place}\n", "ascii")
+    progress("Installed", 1.0)
+
+
+def uninstall(game: Path) -> None:
+    if running():
+        raise RuntimeError("GTA V is running. Close the game first.")
+    _register(game, False)
+    for f in (f"mods/update/x64/dlcpacks/{NAME}/dlc.rpf", "rw2gta.asi", "rw2gta.txt"):
+        (game / f).unlink(missing_ok=True)

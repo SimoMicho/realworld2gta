@@ -89,7 +89,21 @@ class Feature:
     cls: str
 
 
+@dataclasses.dataclass(frozen=True)
+class Options:
+    """Quality settings: how much detail the game has to draw."""
+    name: str = "balanced"
+    detail: float = 300.0       # metres up to which buildings show their full detail
+    plants: int = 9000
+    cars: int = 300             # parking places that can hold a car
+
+
+QUALITY = {o.name: o for o in (Options("performance", 180.0, 4000, 150), Options(), Options("high", 450.0, 14000, 600))}
+
+
 class World:
+    options = QUALITY["balanced"]
+
     def __init__(self, bbox, half_w, half_h):
         self.bbox, self.half_w, self.half_h = bbox, half_w, half_h
         self.lon0, self.lat0 = (bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2

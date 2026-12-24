@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="token" content="%TOKEN%">
+<title>RealWorld2GTA</title>
+<link rel="stylesheet" href="leaflet.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<aside>
+  <header><h1>RealWorld2GTA</h1><p>Turn a real place into a GTA V map</p></header>
+
+  <section>
+    <form id="search" role="search">
+      <label for="q">Place</label>
+      <div class="row"><input id="q" type="search" placeholder="City, address or coordinates" autocomplete="off"><button>Search</button></div>
+    </form>
+    <ul id="results" hidden></ul>
+    <p class="hint">Or click the map. Drag the pin to fine-tune.</p>
+  </section>
+
+  <section>
+    <label for="size">Area <output id="sizeText"></output></label>
+    <input id="size" type="range" min="500" max="3000" step="100" value="1500">
+    <p class="hint" id="sizeHint"></p>
+    <fieldset id="quality"><legend>Quality</legend>
+      <label><input type="radio" name="quality" value="performance"><span>Performance</span></label>
+      <label><input type="radio" name="quality" value="balanced" checked><span>Balanced</span></label>
+      <label><input type="radio" name="quality" value="high"><span>High</span></label>
+    </fieldset>
+    <button id="generate" class="primary">Generate map</button>
+  </section>
+
+  <section id="job" hidden aria-live="polite">
+    <div class="row"><strong id="jobTitle"></strong><button id="cancel" class="quiet">Cancel</button></div>
+    <progress id="bar" max="1"></progress>
+    <p class="hint" id="jobStep"></p>
+  </section>
+
+  <section class="grow">
+    <h2>My maps</h2>
+    <ul id="maps"></ul>
+  </section>
+
+  <footer id="game"></footer>
+</aside>
+<main>
+  <div id="map"></div>
+  <div id="viewer" hidden>
+    <canvas id="canvas"></canvas>
+    <div id="viewerBar"><strong id="viewerTitle"></strong><span>Drag to turn, right-drag to move, scroll to zoom</span><button id="closeViewer">Back to the map</button></div>
+    <p id="viewerNote"></p>
+  </div>
+</main>
+<dialog id="dialog"><form method="dialog"><h2 id="dTitle"></h2><p id="dText"></p><input id="dInput" hidden><div class="row end"><button value="no" id="dNo">Cancel</button><button value="yes" class="primary" id="dYes"></button></div></form></dialog>
+<div id="toast" role="alert" hidden></div>
+<script src="leaflet.js"></script>
+<script src="viewer.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

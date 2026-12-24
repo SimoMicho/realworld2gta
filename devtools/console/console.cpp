@@ -6,9 +6,10 @@
 //   wait <ms>
 //   n <hash hex> [args]     i<int> f<float> s<text without spaces> p (player ped) r (last result) o<k> (out slot k)
 //   peds | vehicles         counts of what is alive around the player
+//   list                    every vehicle: handle, position, speed
 //   quit                    ends the game at once, nothing is saved
 // out.txt: "<line> <hex result> <x> <y> <z> | <out slot floats>", ending with "done <id>".
-// Built without a Windows SDK: see build.sh.
+// Built without a Windows SDK: see plugin/build.sh.
 typedef unsigned long long u64;
 typedef unsigned long DWORD;
 typedef void* HANDLE;
@@ -122,6 +123,18 @@ static void run() {
             put_int(worldGetAllPeds(handles, 2048));
         } else if (same(words[0], "vehicles")) {
             put_int(worldGetAllVehicles(handles, 2048));
+        } else if (same(words[0], "list")) {
+            int found = worldGetAllVehicles(handles, 2048);
+            for (int i = 0; i < found; i++) {
+                nativeInit(0x3FEF770D40960D5Aull); nativePush64((u64)handles[i]); nativePush64(1);  // GET_ENTITY_COORDS
+                u64* r = nativeCall();
+                float at[3] = {as_float(r[0]), as_float(r[1]), as_float(r[2])};
+                nativeInit(0xD5037BA82E12416Full); nativePush64((u64)handles[i]);                   // GET_ENTITY_SPEED
+                float speed = as_float(*nativeCall());
+                put('\n'); put_int(handles[i]);
+                for (int k = 0; k < 3; k++) { put(' '); put_float(at[k]); }
+                put(' '); put_float(speed);
+            }
         } else if (same(words[0], "n") && n > 1) {
             u64 args[32]; int used[8]; int outs = 0;
             for (int i = 2; i < n && i < 34; i++) {

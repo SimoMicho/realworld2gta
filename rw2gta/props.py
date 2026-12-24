@@ -64,7 +64,6 @@ MODELS: dict[str, Model] = {
 }
 REACH = 150.0            # streaming distance assumed for models that bring their own
 CELL = 300.0
-MAX_PLANTS, MAX_CARS = 9000, 300
 MODULE = 16.6             # an aisle with bays on both sides, as painted by the parking texture
 BAY = MODULE / 6
 VANILLA_FLAGS = 1572864  # set on practically every entity of the game's own files
@@ -285,7 +284,7 @@ def _green(w, p, rng, pal):
     for g in (grass, forest, open_, park):
         shapely.prepare(g)
     inside = lambda g, q: shapely.contains_xy(g, q[:, 0], q[:, 1]) if not g.is_empty else np.zeros(len(q), bool)
-    budget = MAX_PLANTS - sum(MODELS[i[0]].kind in ("tree", "bush") for i in p.items)
+    budget = w.options.plants - sum(MODELS[i[0]].kind in ("tree", "bush") for i in p.items)
 
     def scatter(q, ok, names, lo, hi, wall, road, room):
         q = q[ok]
@@ -341,7 +340,7 @@ def _parking(w, rng):
                 ok = shapely.covers(inner, shapely.buffer(car, 0.8, cap_style="flat")) if car else []
                 for k in np.flatnonzero(ok & (rng.random(len(s)) < 0.45)):
                     out.append((*at[k], math.atan2(*(v * side)[::-1]) + (math.pi if rng.random() < 0.3 else 0.0)))
-    return [out[i] for i in np.sort(rng.permutation(len(out))[:MAX_CARS])]
+    return [out[i] for i in np.sort(rng.permutation(len(out))[:w.options.cars])]
 
 
 def _aisle(poly):
@@ -384,6 +383,7 @@ def build(w, graph, surface, origin, name: str, props: bool = True, cars: bool =
     p = place(w, graph)
     origin = np.asarray(origin, float)
     files: dict[str, bytes] = {}
+    w.placed = [(MODELS[i[0]].kind, *i, MODELS[i[0]].height) for i in p.items]       # for the preview
     if props and p.items:
         xy = np.array([(i[1], i[2]) for i in p.items])
         z = surface(xy[:, 0], xy[:, 1])
