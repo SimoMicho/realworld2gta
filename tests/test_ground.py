@@ -152,6 +152,16 @@ def test_surface_follows_mesh():
             assert (d < 0.16).all(), (mat, d.max())
 
 
+def test_empty_places():
+    for strip in ("roads buildings areas features", "buildings", "roads", "water"):
+        w = town()
+        for name in strip.split():
+            setattr(w, name, Polygon() if name == "water" else [])
+        if strip == "water":
+            w.lakes = []
+        assert sum(m.triangle_count for m in ground.build(w, TILES)) > 500, strip
+
+
 def test_textures_tile():
     for name in textures.GROUND:
         t = textures.ground_texture(name).astype(float)

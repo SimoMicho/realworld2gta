@@ -14,9 +14,9 @@ from shapely.ops import unary_union
 from .world import STREETS, World, _polys, split_road
 
 STEP = 2.5                   # grid spacing
-VERGE = 5.5                  # level strip beside a street, covers the sidewalk
+VERGE = 3.0                  # least level strip beside a road; it reaches past a mapped sidewalk
 BLEND = 8.0                  # distance over which a road embankment fades into the terrain
-SMOOTH = 14.0                # smoothing length of road profiles
+SMOOTH = 22.0                # smoothing length of road profiles
 CLEARANCE = 5.6              # deck height above a road below; decks are ~0.8 thick
 CULVERT = 14.0               # narrower water is piped under roads instead of bridged
 SOFT_SHORE = {"beach", "sand", "wetland", "shingle", "reef"}
@@ -259,8 +259,10 @@ def _corridors(w: World, x, y):
     if not roads:
         return np.full(x.shape, np.inf)
     a, b = (np.concatenate([np.column_stack((r.line, r.z))[s] for r in roads]) for s in (slice(None, -1), slice(1, None)))
-    half, verge = (np.repeat(v, [len(r.line) - 1 for r in roads]) for v in (
-        [r.width / 2 for r in roads], [VERGE if r.cls in STREETS else 2.5 for r in roads]))
+    half = np.repeat([r.width / 2 for r in roads], [len(r.line) - 1 for r in roads])
+    walks = [LineString(r.line) for r in w.roads if r.subclass == "sidewalk"]
+    away = _distance(shapely.points((a + b)[:, :2] / 2), walks, 18.0)[1] - half + 1.5
+    verge = np.where(away < 8.5, np.maximum(away, VERGE), VERGE)
     top, bottom, near = np.zeros(x.size), np.zeros(x.size), np.full(x.size, np.inf)
     ny, nx = x.shape
     reach = half + verge + BLEND
@@ -300,7 +302,7 @@ def _pads(w: World, pts, beyond) -> None:
     n = len(w.buildings)
     pad = np.bincount(which[on], land[on], n) / np.maximum(np.bincount(which[on], minlength=n), 1)
     f = np.clip((dist - 3.6) / 3.4, 0, 1)
-    f = (1 - f) * np.clip(beyond.ravel() / 2.5 + 1, 0, 1)
+    f = (1 - f) * np.clip(beyond.ravel() / 2.5 + 0.6, 0, 1)
     land = (land + np.clip(pad[which] - land, -3.0, 3.0) * f).reshape(w.land.shape)
     _relax(w, land, ((beyond.ravel() < 0) | on).reshape(land.shape))
 
