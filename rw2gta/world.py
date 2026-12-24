@@ -383,7 +383,7 @@ def add_signs(w: World, found) -> None:
 
 
 def load_vectors(w: World, cache: Path, release: str | None = None, progress=lambda *_: None) -> None:
-    from . import aerial, lidar, measured, places, special, streets                  # need the classes above
+    from . import aerial, lidar, measured, places, special, streets as ages                # need the classes above
     release = release or overture.pick_release(cache)
     ext = w.extent
     raw = {}
@@ -492,7 +492,7 @@ def load_vectors(w: World, cache: Path, release: str | None = None, progress=lam
     lidar.fill(w, cache)
     measured.fill(w, cache)
     aerial.fill(w, cache)
-    streets.settle(w)
+    ages.settle(w)
     special.find(w, [(geom(r), r["class"] or "", r.get("height"), dict(r.get("source_tags") or {})) for r in raw["infrastructure"]])
 
 

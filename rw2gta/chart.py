@@ -99,10 +99,10 @@ def _names(img, w, at, f):
         img.paste(tag, (round(mx - tag.width / 2), round(my - tag.height / 2)), tag)
 
 
-def _arrow(size=64) -> tuple[int, int, str, list[bytes]]:
-    """The player's arrow with a soft edge, as BC3: eight-step alpha in front of ordinary BC1 colour."""
+def _shape(draw, size=64) -> tuple[int, int, str, list[bytes]]:
+    """A white picture with a soft dark rim, as BC3: eight-step alpha in front of ordinary BC1 colour."""
     big = Image.new("L", (size * 4, size * 4))
-    ImageDraw.Draw(big).polygon([(v[0] * size * 4, v[1] * size * 4) for v in ((0.5, 0.06), (0.86, 0.9), (0.5, 0.7), (0.14, 0.9))], fill=255)
+    draw(ImageDraw.Draw(big), size * 4)
     shape = np.asarray(big.resize((size, size), Image.LANCZOS))
     inner = np.asarray(big.resize((size - 16, size - 16), Image.LANCZOS))
     white = np.zeros((size, size))
@@ -110,5 +110,20 @@ def _arrow(size=64) -> tuple[int, int, str, list[bytes]]:
     return size, size, "BC3", [textures.bc3(np.dstack((white, white, white, shape)).astype(np.uint8))]
 
 
+def _arrow(d, s):
+    d.polygon([(x * s, y * s) for x, y in ((0.5, 0.06), (0.86, 0.9), (0.5, 0.7), (0.14, 0.9))], fill=255)
+
+
+def _dot(d, s):
+    d.ellipse((0.04 * s, 0.04 * s, 0.96 * s, 0.96 * s), fill=255)
+
+
+def _pin(d, s):
+    """Its point is at the middle of the lower edge."""
+    d.ellipse((0.18 * s, 0.02 * s, 0.82 * s, 0.66 * s), fill=255)
+    d.polygon([(x * s, y * s) for x, y in ((0.21, 0.47), (0.79, 0.47), (0.5, 0.99))], fill=255)
+    d.ellipse((0.38 * s, 0.22 * s, 0.62 * s, 0.46 * s), fill=0)
+
+
 def files(w, size=SIZE) -> dict[str, bytes]:
-    return {f"{NAME}.ytd": rsc.ytd({"chart": textures.to_gta(draw(w, size))}), f"{NAME}_arrow.ytd": rsc.ytd({"arrow": _arrow()})}
+    return {f"{NAME}.ytd": rsc.ytd({"chart": textures.to_gta(draw(w, size))}), f"{NAME}_arrow.ytd": rsc.ytd({"arrow": _shape(_arrow), "dot": _shape(_dot), "pin": _shape(_pin)})}

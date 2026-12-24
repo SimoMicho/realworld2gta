@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 from shapely.geometry import box
 
-from . import buildings, chart, decals, facades, ground, life, look, preview, signs, textures, world
+from . import buildings, chart, decals, facades, ground, life, look, preview, routes, signs, textures, world
 from .export import ORIGIN, Asset, export
 
 TILE = 150.0
@@ -92,6 +92,9 @@ def _generate(w, out: Path, name: str, progress) -> dict:
             "far_triangles": sum((a.far or a.mesh).triangle_count for a in assets), "pack": str(path.relative_to(out)),
             "attribution": "Map data (c) OpenStreetMap contributors, Overture Maps Foundation (ODbL). "
                            "Elevation: Terrain Tiles (Mapzen/Tilezen; SRTM, 3DEP, GMTED2010 courtesy of USGS and others)."}
+    if -125 < w.lon0 < -66 and 24 < w.lat0 < 50 or -8 < w.lon0 < 2 and 50 < w.lat0 < 61:           # USA, Great Britain
+        info["plugin"] = ["miles"]
+    (out / "streets.txt").write_text(routes.text(w, ORIGIN), "ascii")
     (out / "map.json").write_text(json.dumps(info, indent=2))
     progress("Done", 1.0)
     return info

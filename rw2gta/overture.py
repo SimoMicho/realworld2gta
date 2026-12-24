@@ -132,6 +132,7 @@ def fetch(kind: str, bbox: tuple[float, float, float, float], cache: Path, relea
     """Return raw rows (geometry as WKB bytes) of one Overture type inside bbox (w, s, e, n)."""
     w, s, e, n = bbox
     tag = "_".join(f"{v:.5f}" for v in bbox)
+    cache.mkdir(parents=True, exist_ok=True)
     result = cache / f"{kind}_{release}_{tag}.parquet"
     con = duckdb.connect()
     if not result.exists():
