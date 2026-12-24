@@ -1,6 +1,7 @@
 """Starts the app: python -m rw2gta.app"""
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -10,6 +11,7 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 
+from .. import __version__
 from .server import PORT, serve
 
 CLOSED_AFTER = 150                 # seconds without a sign of life
@@ -24,13 +26,13 @@ def edge() -> Path | None:
     return None
 
 
-def already_open(note: Path) -> str | None:
-    """Address of an app that is running already."""
+def already_open(note: Path) -> tuple[str, str] | None:
+    """Address and version of an app that is running already."""
     try:
         url = note.read_text()
-        with urllib.request.urlopen(url, timeout=1) as page:
-            return url if b"RealWorld2GTA" in page.read() else None
-    except (OSError, ValueError):
+        with urllib.request.urlopen(url + "api/state", timeout=3) as state:
+            return url, json.load(state)["version"]
+    except (OSError, ValueError, KeyError, TypeError):
         return None
 
 
@@ -41,9 +43,11 @@ def show(exe: Path, url: str, data: Path) -> None:
 
 def run(data: Path) -> None:
     note, exe = data / "address.txt", edge() if sys.platform == "win32" else None
-    if exe and (url := already_open(note)):
-        return show(exe, url, data)
-    app, server = serve(data, int(os.environ.get("RW2GTA_PORT", PORT)))
+    other = already_open(note) if exe else None
+    if other and other[1] == __version__:
+        return show(exe, other[0], data)
+    # An older version that is still open keeps its port: Windows would let two programs share it.
+    app, server = serve(data, 0 if other else int(os.environ.get("RW2GTA_PORT", PORT)))
     url = f"http://127.0.0.1:{server.server_port}/"
     note.write_text(url)
     print(time.strftime("%Y-%m-%d %H:%M:%S"), "serving", url, "window:", exe or "default browser", flush=True)

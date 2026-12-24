@@ -143,6 +143,7 @@ $("closeViewer").onclick = () => { $("viewer").hidden = true; Viewer.close(); };
 
 async function refresh() {
   state = await get("/api/state");
+  document.querySelector("header h1").textContent = "RealWorld2GTA " + state.version;
   showJob(); showMaps(); showGame();
 }
 async function tick() {
