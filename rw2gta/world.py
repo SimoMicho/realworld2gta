@@ -1,5 +1,9 @@
 """Location data model: projects Overture vectors and elevation into local metres.
 
+`w.height(x, y)` is the graded terrain (road profiles, building pads, sea and lake beds).
+`w.surface(x, y)` is what a person stands on once `ground.build` has run: the same terrain
+with carriageways and car parks a kerb lower. Bridge decks are above both: use `Road.z`.
+
 Local frame: x east, y north, metres, origin at the bbox centre. Heights are metres
 above the map's water level after `World.z_shift` is applied, so sea level is z = 0
 (the height of GTA V's ocean).
@@ -16,7 +20,7 @@ import numpy as np
 import shapely
 from PIL import Image
 from shapely import wkb
-from shapely.geometry import MultiPolygon, Point, Polygon, box
+from shapely.geometry import Polygon, box
 from shapely.ops import unary_union
 
 from . import overture
@@ -29,6 +33,7 @@ ROAD_WIDTH = {
     "pedestrian": 5.0, "track": 3.0, "footway": 1.8, "path": 1.5, "cycleway": 2.2, "steps": 1.8,
     "bridleway": 1.8, "unknown": 5.0,
 }
+WATER_WIDTH = {"river": 24.0, "canal": 12.0, "stream": 3.0}  # of rivers mapped as a line only
 DRIVABLE = {"motorway", "trunk", "primary", "secondary", "tertiary", "residential",
             "unclassified", "living_street", "service"}
 STREETS = DRIVABLE - {"service", "motorway"}
@@ -48,6 +53,7 @@ class Road:
     tunnel: bool = False
     level: int = 0
     connectors: list[tuple[str, float]] = dataclasses.field(default_factory=list)
+    z: np.ndarray | None = None  # (N,) kerb-top height along `line`, set by terrain.grade; the only height of a bridge
 
     @property
     def drivable(self) -> bool:
@@ -92,11 +98,15 @@ class World:
         self.buildings: list[Building] = []
         self.areas: list[Area] = []
         self.features: list[Feature] = []
-        self.water = Polygon()
+        self.water = Polygon()                  # all open water
+        self.lakes: list[tuple[Polygon, float | None]] = []  # inland part of it: (polygon, level or None if it slopes)
+        self.layers: dict[str, Polygon] = {}    # ground cover by name, set by ground.build
+        self.strata = None                      # ground.Strata, set by ground.build
         self.place = ""
         self.z_shift = 0.0
         self.dem = np.zeros((2, 2))
         self.dem_step = 1.0
+        self.land = self.bed = self.water_z = None  # grids like dem: dry ground, water bed, water surface (terrain.grade)
         self.extent = box(-half_w, -half_h, half_w, half_h)
 
     @classmethod
@@ -112,14 +122,25 @@ class World:
 
     def height(self, x, y):
         """Bilinear terrain height (metres, water level = 0) at local coordinates."""
-        n = self.dem.shape
+        return self.sample(self.dem, x, y)
+
+    def surface(self, x, y):
+        """Final walkable ground height including the kerb drop of carriageways (vectorised, ignores bridge decks)."""
+        return self.strata.z(x, y) if self.strata else self.height(x, y)
+
+    def sample(self, grid, x, y):
+        n = grid.shape
         fx = np.clip((np.asarray(x, float) + self.half_w) / self.dem_step, 0, n[1] - 1.001)
         fy = np.clip((np.asarray(y, float) + self.half_h) / self.dem_step, 0, n[0] - 1.001)
         i, j = fy.astype(int), fx.astype(int)
         v, u = fy - i, fx - j
-        d = self.dem
-        return ((d[i, j] * (1 - u) + d[i, j + 1] * u) * (1 - v)
-                + (d[i + 1, j] * (1 - u) + d[i + 1, j + 1] * u) * v)
+        return ((grid[i, j] * (1 - u) + grid[i, j + 1] * u) * (1 - v)
+                + (grid[i + 1, j] * (1 - u) + grid[i + 1, j + 1] * u) * v)
+
+    def grid_points(self):
+        """Coordinates (X, Y) of the elevation grid nodes."""
+        ny, nx = self.dem.shape
+        return np.meshgrid(np.arange(nx) * self.dem_step - self.half_w, np.arange(ny) * self.dem_step - self.half_h)
 
 
 # ---------------------------------------------------------------- elevation
@@ -183,10 +204,7 @@ DEFAULT_FLOORS = {"house": 2, "apartments": 4, "commercial": 2, "office": 5, "in
 
 def _polys(g):
     g = shapely.make_valid(g)
-    if isinstance(g, Polygon):
-        return [g]
-    return [p for p in getattr(g, "geoms", []) if isinstance(p, (Polygon, MultiPolygon)) for p in
-            ([p] if isinstance(p, Polygon) else p.geoms)]
+    return [q for p in shapely.get_parts(g) for q in shapely.get_parts(p) if isinstance(q, Polygon) and not q.is_empty]
 
 
 def _rule(rows, *path):
@@ -197,6 +215,46 @@ def _rule(rows, *path):
         if r is not None:
             return r
     return None
+
+
+def _between(rule, at) -> bool:
+    a, b = rule["between"] or (0.0, 1.0)
+    return a <= at <= b
+
+
+def _split_by_rules(road: Road, flags, levels) -> list[Road]:
+    """Cut a segment where its bridge and tunnel flags start and end."""
+    flags = [f for f in flags or [] if {"is_bridge", "is_tunnel"} & set(f["values"])]
+    length = float(np.hypot(*np.diff(road.line, axis=0).T).sum())
+    cuts = [0.0]
+    for c in sorted(float(v) for f in flags for v in f["between"] or ()):
+        if (c - cuts[-1]) * length > 1 and (1 - c) * length > 1:
+            cuts.append(c)
+    parts = split_road(road, cuts[1:])
+    for p, a, b in zip(parts, cuts, cuts[1:] + [1.0]):
+        values = {v for f in flags if _between(f, (a + b) / 2) for v in f["values"]}
+        p.bridge, p.tunnel = "is_bridge" in values, "is_tunnel" in values
+        p.level = next((int(v["value"]) for v in levels or [] if v["value"] and _between(v, (a + b) / 2)), 0)
+    return parts
+
+
+def split_road(road: Road, fractions) -> list[Road]:
+    """Cut a road at fractions of its length. The parts share a synthetic connector at each cut."""
+    if not len(fractions):
+        return [road]
+    steps = np.hypot(*np.diff(road.line, axis=0).T)
+    at = np.concatenate(([0], np.cumsum(steps))) / steps.sum()
+    ends = [0.0, *fractions, 1.0]
+    point = lambda f: np.array([np.interp(f, at, road.line[:, 0]), np.interp(f, at, road.line[:, 1])])
+    out = []
+    for i, (a, b) in enumerate(zip(ends[:-1], ends[1:])):
+        inner = road.line[(at > a + 1e-9) & (at < b - 1e-9)]
+        joints = [(f"{road.id}#{i}", 0.0)] if i else []
+        joints += [(c, float(np.clip((f - a) / (b - a), 0, 1))) for c, f in road.connectors if a <= f <= b]
+        joints += [(f"{road.id}#{i + 1}", 1.0)] if b < 1 else []
+        out.append(dataclasses.replace(road, id=f"{road.id}#{i}" if i else road.id,
+                                       line=np.vstack((point(a), inner, point(b))), connectors=joints))
+    return out
 
 
 def _kind(b: dict, area: float, landuse: str) -> str:
@@ -223,15 +281,25 @@ def load_vectors(w: World, cache: Path, release: str | None = None, progress=lam
         raw[k] = overture.fetch(k, w.bbox, cache, release)
     geom = lambda r: w.project(wkb.loads(bytes(r["geometry"])))
 
+    built = shapely.STRtree([geom(r) for r in raw["building"] if not r["is_underground"]])
     waters = []
     for r in raw["water"]:
-        g = geom(r)
-        if r["subtype"] in ("physical", "spring") or (r["class"] or "") in ("swimming_pool",):
+        g, cls = geom(r), r["class"] or ""
+        if r["subtype"] in ("physical", "spring") or cls == "swimming_pool":
+            if cls == "swimming_pool" and g.geom_type.endswith("Polygon"):
+                w.areas += [Area(p, "swimming_pool") for p in _polys(g.intersection(ext))]
             continue
-        if g.geom_type.endswith("Polygon"):
-            waters.append(shapely.make_valid(g).intersection(ext))
-        elif g.geom_type.endswith("LineString") and r["class"] in ("river", "stream", "canal"):
-            waters.append(g.buffer({"river": 12, "canal": 7, "stream": 1.5}[r["class"]]).intersection(ext))
+        if g.geom_type.endswith("LineString"):
+            if cls not in WATER_WIDTH or len(built.query(g, predicate="intersects")):
+                continue                                     # a stream mapped through houses runs in a pipe
+            g = g.buffer(WATER_WIDTH[cls] / 2)
+        if not g.geom_type.endswith("Polygon"):
+            continue
+        parts = _polys(shapely.make_valid(g).intersection(ext))
+        if r.get("is_intermittent"):
+            w.areas += [Area(p, "riverbed") for p in parts]
+        else:
+            waters += parts
     w.water = shapely.make_valid(unary_union(waters)) if waters else Polygon()
 
     for kind in ("land_use", "land"):
@@ -246,23 +314,22 @@ def load_vectors(w: World, cache: Path, release: str | None = None, progress=lam
         g = geom(r)
         if g.geom_type == "Point" and ext.contains(g):
             w.features.append(Feature(g.x, g.y, r["class"] or ""))
+        elif g.geom_type.endswith("Polygon") and r["class"] in ("parking", "pier", "platform"):
+            w.areas += [Area(p, r["class"]) for p in _polys(g.intersection(ext))]
 
     for r in raw["segment"]:
         if r["subtype"] != "road":
             continue
         c = r["class"] or "unknown"
-        flags = {v for f in r["road_flags"] or [] for v in f["values"]}
         width = _rule(r["width_rules"], "value") or ROAD_WIDTH.get(c, 5.0)
         oneway = any(a.get("access_type") == "denied" and (a.get("when") or {}).get("heading") == "backward"
                      and not a["when"].get("mode") for a in r["access_restrictions"] or [])
         if oneway and not r["width_rules"] and c not in ("service", "motorway"):
             width *= 0.75
-        line = geom(r)
-        w.roads.append(Road(
-            r["id"], np.asarray(line.coords)[:, :2], c, float(width), max(1, round(width / 3.6)), oneway,
-            (r["names"] or {}).get("primary") or "", r["subclass"] or "", "is_bridge" in flags,
-            "is_tunnel" in flags, int(_rule(r["level_rules"], "value") or 0),
-            [(x["connector_id"], float(x["at"])) for x in r["connectors"] or []]))
+        base = Road(r["id"], np.asarray(geom(r).coords)[:, :2], c, float(width), max(1, round(width / 3.6)), oneway,
+                    (r["names"] or {}).get("primary") or "", r["subclass"] or "",
+                    connectors=[(x["connector_id"], float(x["at"])) for x in r["connectors"] or []])
+        w.roads += _split_by_rules(base, r["road_flags"], r["level_rules"])
 
     use = [a for a in w.areas if a.cls in ("industrial", "commercial", "retail", "residential")]
     tree = shapely.STRtree([a.poly for a in use]) if use else None
@@ -284,26 +351,39 @@ def load_vectors(w: World, cache: Path, release: str | None = None, progress=lam
 
 
 def finalize_heights(w: World) -> None:
-    """Shift the terrain so the main water body (or a low inland datum) sits at z = 0."""
-    ys, xs = np.mgrid[0:w.dem.shape[0], 0:w.dem.shape[1]]
-    pts_x, pts_y = xs * w.dem_step - w.half_w, ys * w.dem_step - w.half_h
-    inwater = shapely.contains_xy(w.water, pts_x, pts_y) if not w.water.is_empty else np.zeros(xs.shape, bool)
-    if inwater.sum() > 0.02 * inwater.size:
-        w.z_shift = -float(np.median(w.dem[inwater]))
+    """Shift the terrain so the main water body (or a low inland datum) is at z = 0 and find inland lake levels."""
+    x, y = w.grid_points()
+    bodies = []
+    for p in _polys(w.water):
+        x0, y0, x1, y1 = p.bounds
+        i = np.nonzero((x >= x0) & (x <= x1) & (y >= y0) & (y <= y1))
+        inside = shapely.contains_xy(p, x[i], y[i])
+        if inside.sum() > 3:
+            z = w.dem[i][inside]
+        else:
+            z = np.atleast_1d(w.height(p.representative_point().x, p.representative_point().y))
+        bodies.append((p, float(np.median(z)), float(np.ptp(np.percentile(z, (10, 90))))))
+    main = max(bodies, key=lambda b: b[0].area, default=None)
+    if main and main[0].area > 0.015 * w.extent.area:
+        w.z_shift = -main[1]
     else:
-        w.z_shift = 4.0 - float(w.dem.min())
+        main, w.z_shift = None, 4.0 - float(w.dem.min())
     w.dem = w.dem + w.z_shift
-    if inwater.any():
-        d = shapely.distance(w.water.boundary, shapely.points(pts_x, pts_y))
-        w.dem = np.where(inwater, np.minimum(w.dem, 1.2) - np.minimum(1.2 + d * 0.25, 12.0),
-                         np.maximum(w.dem, np.minimum(1.5, 0.4 + d * 0.1)))
+    w.lakes = []
+    for p, level, spread in bodies:
+        level += w.z_shift
+        if main and (p is main[0] or level < 1.5):
+            continue
+        w.lakes.append((p, level - 0.3 if spread < 1.5 else None))
 
 
 def load(lat: float, lon: float, size: float, cache: Path, progress=lambda *_: None, place: str = "") -> World:
+    from . import terrain  # needs the classes above
     w = World.around(lat, lon, size)
     w.place = place
     load_vectors(w, cache, progress=progress)
     progress("Downloading elevation", 0.95)
     load_dem(w, cache)
     finalize_heights(w)
+    terrain.grade(w)
     return w

@@ -1,118 +1,491 @@
-"""Ground surface: terrain, water beds, carriageways, sidewalks and curbs.
+"""Ground surface: one gapless mesh of streets, yards, car parks, shores and beds.
 
-The plane is partitioned into non-overlapping polygons (road / sidewalk / land use),
-cut by a regular grid so the surface follows the terrain, and triangulated. Roads sit
-CURB metres below their surroundings, with vertical curb faces along the boundary.
+The plane is partitioned into patches (paint, road, sidewalk, land cover, water). All patch
+borders plus a regular grid are noded together and polygonised, so neighbouring triangles
+always share their vertices. Where two patches differ in height, such as kerbs, quays and
+bridge abutments, the shared edge gets a vertical face.
 """
 from __future__ import annotations
+
+import dataclasses
 
 import numpy as np
 import shapely
 from shapely.geometry import LineString, Polygon, box
 from shapely.ops import unary_union
 
-from .mesh import MeshBuilder, triangulate
-from .world import STREETS, World
+from . import bridges, roads, terrain
+from .mesh import MeshBuilder
+from .world import World
 
 CURB = 0.14
-CELL = 10.0
-SIDEWALK = 2.2
-GREEN = {"park", "grass", "garden", "forest", "wood", "meadow", "grave_yard", "cemetery", "golf_course",
-         "recreation_ground", "pitch", "playground", "scrub", "wetland", "farmland", "orchard", "village_green"}
-PAVED = {"retail", "commercial", "industrial", "parking", "pedestrian", "plaza"}
+CELL = 12.5
+SNAP = 0.005                 # noding precision
+RAMP = 1.3                   # length of the dropped kerb in front of a driveway
+LAND, ROAD, BED, APRON = range(4)
+
+# land_use / land classes by ground cover; earlier covers win
+COVER = [
+    ("pool", {"swimming_pool"}), ("sand", {"beach", "sand", "bunker"}), ("gravel", {"riverbed", "shingle", "scree", "quarry"}),
+    ("paving", {"pedestrian", "plaza", "platform"}), ("concrete", {"pier"}),
+    ("grass", {"park", "grass", "garden", "meadow", "grave_yard", "cemetery", "golf_course", "recreation_ground", "pitch",
+               "playground", "village_green", "wetland", "flowerbed", "fairway", "green", "tee", "rough"}),
+    ("forest", {"forest", "wood", "scrub", "orchard", "nature_reserve"}),
+    ("dirt", {"brownfield", "construction", "landfill", "farmland", "farmyard", "allotments"}),
+]
+BUSINESS = {"retail", "commercial", "industrial", "military", "railway"}
+# material: (metres per texture repeat, collision)
+MATERIAL = {
+    "road": (8.0, "TARMAC"), "lot": (8.0, "TARMAC"), "parking": (2 * roads.AISLE, "TARMAC"), "sidewalk": (4.5, "CONCRETE_PAVEMENT"),
+    "mark_white": (2.0, "TARMAC"), "mark_yellow": (2.0, "TARMAC"), "zebra": (1.2, "TARMAC"), "drive": (4.0, "CONCRETE"),
+    "paving": (4.0, "PAVING_SLAB"), "concrete": (6.0, "CONCRETE"), "grass": (8.0, "GRASS"), "forest": (7.0, "SOIL"),
+    "dirt": (7.0, "DIRT_TRACK"), "sand": (7.0, "SAND_LOOSE"), "gravel": (5.0, "GRAVEL_SMALL"), "rock": (9.0, "ROCK"),
+    "seabed": (10.0, "SAND_UNDERWATER"), "pool": (4.0, "CONCRETE"),
+}
 
 
-def _layers(w: World):
-    ext = w.extent
-    land = ext.difference(w.water)
-    roads = unary_union([LineString(r.line).buffer(r.width / 2, cap_style="round", quad_segs=4)
-                         for r in w.roads if r.drivable and not r.tunnel and not r.bridge]).intersection(land)
-    roads = roads.simplify(0.15).buffer(0)
-    walks = unary_union([LineString(r.line).buffer(r.width / 2 + SIDEWALK, quad_segs=4)
-                         for r in w.roads if r.cls in STREETS and not r.tunnel and not r.bridge]
-                        + [LineString(r.line).buffer(r.width / 2, quad_segs=2) for r in w.roads
-                           if r.cls in ("footway", "pedestrian", "cycleway", "path", "steps")
-                           and not r.tunnel and not r.bridge])
-    walks = walks.intersection(land).difference(roads).simplify(0.1).buffer(0)
-    rest = land.difference(roads).difference(walks)
-    green = unary_union([a.poly for a in w.areas if a.cls in GREEN]).intersection(rest)
-    paved = unary_union([a.poly for a in w.areas if a.cls in PAVED]).intersection(rest).difference(green)
-    lawn = rest.difference(green).difference(paved)
-    return [("road", roads, "TARMAC", 6.0), ("sidewalk", walks, "CONCRETE_PAVEMENT", 3.0),
-            ("grass", unary_union([green, lawn]), "GRASS", 8.0), ("concrete", paved, "CONCRETE", 6.0),
-            ("seabed", ext.intersection(w.water), "SAND_UNDERWATER", 10.0)]
+@dataclasses.dataclass
+class Patch:
+    geom: Polygon
+    material: str
+    kind: int = LAND
+    origin: tuple = (0.0, 0.0)
+    angle: float | None = 0.0   # texture direction; None follows the nearest street
+    lake: bool = False
 
 
-def surface_z(w: World, layer: str, x, y):
-    return w.height(x, y) - (CURB if layer == "road" else 0.0)
+class Strata:
+    """The partition of the plane: which patch covers a point, and how high it lies."""
+
+    def __init__(self, w: World, patches: list[Patch], roadway, decks):
+        self.w, self.patches, self.decks = w, patches, decks
+        self.tree = shapely.STRtree([p.geom for p in patches])
+        edges = [_edges(p.geom) for p in patches]
+        self.edges = np.array([e for v in edges for e in v], object)
+        self.owner = np.repeat(np.arange(len(patches)), [len(v) for v in edges])
+        self.edge_tree = shapely.STRtree(self.edges)
+        for g in (roadway, *(p.geom for p in patches), *(d.outline for d in decks)):
+            shapely.prepare(g)
+        self.roadway = roadway
+        self.kinds = np.array([p.kind for p in patches])
+
+    def label(self, x, y):
+        """Patch index per point; slivers between patches take the nearest one."""
+        x, y = np.asarray(x, float), np.asarray(y, float)
+        out = np.full(x.shape, -1)
+        if not x.size:
+            return out
+        for i in np.sort(self.tree.query(box(x.min(), y.min(), x.max(), y.max()))):
+            todo = np.nonzero(out < 0)[0]
+            if not len(todo):
+                break
+            out[todo[shapely.contains_xy(self.patches[i].geom, x[todo], y[todo])]] = i
+        todo = np.nonzero(out < 0)[0]
+        if len(todo):
+            p, g = self.edge_tree.query_nearest(shapely.points(x[todo], y[todo]), all_matches=False)
+            out[todo[p]] = self.owner[g]
+        return out
+
+    def under(self, x, y):
+        """Index of the bridge above each point, or -1."""
+        out = np.full(np.shape(x), -1)
+        for i, d in enumerate(self.decks):
+            out[shapely.contains_xy(d.outline, x, y)] = i
+        return out
+
+    def level(self, kind, x, y):
+        """Height of a point on a patch of the given kind."""
+        if kind == BED:
+            return self.w.sample(self.w.bed, x, y)
+        z = self.w.sample(self.w.land, x, y)
+        if kind == ROAD:
+            return z - CURB
+        if kind == APRON:
+            far = shapely.distance(self.roadway, shapely.points(x, y))
+            return z - CURB * (1 - np.clip(far / RAMP, 0, 1))
+        return z
+
+    def below(self, deck, z, x, y):
+        """Lower the ground under a deck, leaving an abutment at its ends."""
+        d = self.decks[deck]
+        return np.minimum(z, d.z(x, y) - d.depth - 0.1)
+
+    def z(self, x, y):
+        x, y = np.broadcast_arrays(np.asarray(x, float), np.asarray(y, float))
+        fx, fy = x.ravel(), y.ravel()
+        kind, deck, out = self.kinds[self.label(fx, fy)], self.under(fx, fy), np.zeros(fx.shape)
+        for k in np.unique(kind):
+            m = kind == k
+            out[m] = self.level(k, fx[m], fy[m])
+        for k in np.unique(deck[deck >= 0]):
+            m = deck == k
+            out[m] = self.below(k, out[m], fx[m], fy[m])
+        return out.reshape(x.shape)
 
 
-def _cells(tile):
+def _clean(g):
+    """Polygonal part of a geometry or array of geometries, snapped to a fine grid."""
+    parts = shapely.get_parts(shapely.get_parts(shapely.set_precision(g, 0.01)))
+    return shapely.multipolygons(parts[(shapely.get_type_id(parts) == 3) & (shapely.area(parts) > 0.02)])
+
+
+def _split(geom, tiles):
+    """Clip a map-wide geometry to every tile, halving it recursively because each cut costs its full size."""
+    out = np.full(len(tiles), Polygon(), object)
+    bounds = shapely.bounds(np.array(tiles, object))
+
+    def cut(g, idx):
+        if g.is_empty:
+            return
+        if len(idx) == 1:
+            out[idx[0]] = g
+            return
+        b = bounds[idx]
+        axis = int(np.ptp(b[:, 1]) > np.ptp(b[:, 0]))
+        order = idx[np.argsort(b[:, axis], kind="stable")]
+        lines = np.unique(b[:, axis])
+        at = lines[len(lines) // 2]
+        for half in (order[bounds[order, axis] < at], order[bounds[order, axis] >= at]):
+            h = bounds[half]
+            piece = shapely.intersection(g, box(h[:, 0].min(), h[:, 1].min(), h[:, 2].max(), h[:, 3].max()))
+            cut(_areas(piece), half)
+
+    cut(_areas(geom), np.arange(len(tiles)))
+    return out
+
+
+def _areas(g):
+    if g.geom_type != "GeometryCollection":
+        return g
+    parts = shapely.get_parts(shapely.get_parts(g))
+    return shapely.multipolygons(parts[shapely.get_type_id(parts) == 3])
+
+
+def _each(op, a, b):
+    """Overlay arrays of geometries, dropping the lines and points left where borders touch."""
+    return np.array([_areas(g) for g in op(a, b)], object)
+
+
+def plan(w: World, tiles: list[Polygon]) -> Strata:
+    """Decide the ground cover of the whole map. Tiles keep the geometry operations small."""
+    decks = bridges.decks(w)
+    land = w.extent.difference(w.water)
+    feet = unary_union([b.poly for b in w.buildings]).buffer(0) if w.buildings else Polygon()
+    roadway = _clean(roads.carriageways(w).intersection(land))
+    lots, bays = roads.parking(w, roadway, feet)
+    drives, paths = roads.driveways(w, roadway, feet)
+    apron = drives.intersection(roadway.buffer(RAMP))
+    walks = roads.sidewalks(w).difference(roadway)
+    walks = unary_union([walks, roadway]).buffer(0.7, quad_segs=2).buffer(-0.7, quad_segs=2).simplify(0.12)  # no slits along kerbs
+    lots = _clean(lots.difference(walks))
+    paint, crossings = roads.markings(w, roadway)
+    lined = {"grass": [], "forest": [], "dirt": [], "gravel": [], "sand": [], "paving": [], "concrete": [], "pool": []}
+    for a in w.areas:
+        for name, classes in COVER:
+            if a.cls in classes:
+                lined[name].append(a.poly)
+
+    patches, left, layers = [], _each(shapely.intersection, np.array(tiles, object), land), {}
+
+    def claim(geom, material, kind=LAND, **kw):
+        nonlocal left
+        if geom is None or geom.is_empty:
+            return
+        got = _each(shapely.intersection, left, _split(geom, tiles))
+        shape = _clean(got)
+        if not shape.is_empty:
+            patches.append(Patch(shape, material, kind, **kw))
+            left = _each(shapely.difference, left, got)
+
+    # small textured pieces first; they are cut from `roadway` and `lots` below
+    inner = []
+    for g, angle in crossings:
+        inner.append(Patch(_clean(g), "zebra", ROAD, tuple(shapely.get_coordinates(g)[0]) if not g.is_empty else (0, 0), angle))
+    inner += [Patch(_clean(g.intersection(lots)), "parking", ROAD, tuple(o), a) for g, o, a in bays]
+    inner = [p for p in inner if not p.geom.is_empty]
+    for name in ("mark_white", "mark_yellow"):
+        if name in paint and not paint[name].is_empty:
+            inner.append(Patch(_clean(paint[name]), name, ROAD))
+    patches += inner
+    cut = unary_union([p.geom for p in inner]) if inner else Polygon()
+    left = _each(shapely.difference, left, cut)
+    claim(roadway, "road", ROAD)
+    layers["road"] = roadway
+    claim(feet, "concrete")
+    claim(lots, "lot", ROAD)
+    layers["parking"] = lots
+    claim(apron, "drive", APRON)
+    claim(drives, "drive")
+    claim(walks, "sidewalk", angle=None)
+    claim(paths, "drive")
+    claim(roads.trails(w), "gravel")
+    for name, _ in COVER:
+        claim(unary_union(lined[name]) if lined[name] else None, name)
+    yards, courts, business = _fill(w, left)
+    claim(courts, "paving")
+    claim(business, "lot")
+    claim(yards, "grass")
+    patches.append(Patch(_clean(left), "grass"))
+    for name in {p.material for p in patches} - set(layers):
+        layers[name] = shapely.union_all([q for p in patches if p.material == name for q in shapely.get_parts(p.geom)])
+    lakes = unary_union([p for p, _ in w.lakes]) if w.lakes else Polygon()
+    for g, lake in ((lakes, True), (w.extent.intersection(w.water).difference(lakes), False)):
+        g = _clean(g)
+        if not g.is_empty:
+            patches.append(Patch(g, "seabed", BED, lake=lake))
+    layers["water"] = w.water
+    w.layers = layers
+    return Strata(w, patches, roadway, decks)
+
+
+def _fill(w: World, rest):
+    """Split unmapped ground into yards, paved courts of dense blocks and business forecourts."""
+    zones = [a.poly for a in w.areas if a.cls in BUSINESS]
+    homes = [a.poly for a in w.areas if a.cls == "residential"]
+    business = unary_union(zones) if zones else Polygon()
+    houses = shapely.STRtree([b.poly for b in w.buildings])
+    yards, courts, shops = [], [], []
+    for p in shapely.get_parts(unary_union(rest)):
+        if p.geom_type != "Polygon" or p.area < 0.5:
+            continue
+        hull = Polygon(p.exterior)
+        built = [w.buildings[i] for i in houses.query(hull, predicate="intersects")]
+        inside = shapely.area(shapely.intersection([b.poly for b in built], hull)).sum() if built else 0
+        share = inside / hull.area
+        homely = sum(b.kind == "house" for b in built) > 0.6 * len(built)
+        if share > 0.42 or (p.area < 60 and share == 0 and not homes):
+            courts.append(p)
+        elif built and not homely and shapely.area(p.intersection(business)) > 0.4 * p.area:
+            shops.append(p)
+        else:
+            yards.append(p)
+    return tuple(unary_union(v) if v else None for v in (yards, courts, shops))
+
+
+# ---------------------------------------------------------------- mesh
+
+def _edges(geom):
+    """Borders as short polylines, which are fast to clip to a tile."""
+    out = []
+    for ring in shapely.get_parts(shapely.get_rings(shapely.get_parts(geom))):
+        c = shapely.get_coordinates(ring)
+        out += [c[k:k + 13] for k in range(0, len(c) - 1, 12)]
+    return [LineString(c) for c in out if len(c) > 1]
+
+
+def _faces(tile, near, cell):
     x0, y0, x1, y1 = tile.bounds
-    xs, ys = np.arange(x0, x1 - 1e-6, CELL), np.arange(y0, y1 - 1e-6, CELL)
-    return [box(x, y, min(x + CELL, x1), min(y + CELL, y1)) for x in xs for y in ys]
+    nx, ny = max(1, round((x1 - x0) / cell)), max(1, round((y1 - y0) / cell))
+    grid = [LineString(((x, y0), (x, y1))) for x in np.linspace(x0, x1, nx + 1)]
+    grid += [LineString(((x0, y), (x1, y))) for y in np.linspace(y0, y1, ny + 1)]
+    cut = shapely.intersection(near, tile) if len(near) else []
+    parts = [p for p in shapely.get_parts(cut) if p.geom_type == "LineString"]
+    net = shapely.union_all(np.array(grid + parts, object), grid_size=SNAP)
+    return shapely.get_parts(shapely.polygonize([net]))
+
+
+def _triangles(faces):
+    """(xy, triangles, face of each triangle), ccw, with vertices shared between all faces."""
+    parts, face = shapely.get_parts(shapely.constrained_delaunay_triangles(faces), return_index=True)
+    c = shapely.get_coordinates(parts).reshape(-1, 4, 2)[:, :3]
+    xy, inv = np.unique(np.round(c.reshape(-1, 2), 3), axis=0, return_inverse=True)
+    tri = inv.reshape(-1, 3)
+    p = xy[tri]
+    area = np.cross(np.column_stack((p[:, 1] - p[:, 0], np.zeros(len(p)))), np.column_stack((p[:, 2] - p[:, 0], np.zeros(len(p)))))[:, 2]
+    tri[area < 0] = tri[area < 0][:, ::-1]
+    ok = np.abs(area) > 1e-9
+    return xy, tri[ok], face[ok]
+
+
+def _normals(w, grid, x, y, e=1.5):
+    dx, dy = (w.sample(grid, x + a, y + b) - w.sample(grid, x - a, y - b) for a, b in ((e, 0), (0, e)))
+    return np.column_stack((-dx, -dy, np.full(len(x), 2 * e)))
 
 
 def build(w: World, tiles: list[Polygon], progress=lambda *_: None) -> list[MeshBuilder]:
-    layers = _layers(w)
-    w.layers = {n: g for n, g, *_ in layers}
+    """One mesh per tile in local metres. Also sets `w.layers` and `w.strata` (used by `w.surface`)."""
+    progress("Planning streets", 0.0)
+    terrain.grade(w)
+    w.strata = s = plan(w, tiles)
+    lines = np.concatenate((s.edges, np.array([e for d in s.decks for e in _edges(d.outline)], object)))
+    tree = shapely.STRtree(lines)
+    heading = _Heading(w)
     out = []
     for i, tile in enumerate(tiles):
         progress("Building ground", i / len(tiles))
         mb = MeshBuilder()
-        cells = _cells(tile)
-        for name, full, col, uv in layers:
-            geom = shapely.make_valid(full.intersection(tile))   # clip first: city-wide polygons are slow to cut
-            if geom.is_empty:
-                continue
-            shapely.prepare(geom)
-            pieces = shapely.intersection(np.array(cells), geom)
-            for g in shapely.get_parts(pieces):
-                if g.geom_type != "Polygon" or g.area < 1e-3:
-                    continue
-                xy, tris = triangulate(g)
-                if not len(tris):
-                    continue
-                z = surface_z(w, name, xy[:, 0], xy[:, 1])
-                e = 1.0
-                nx = (w.height(xy[:, 0] - e, xy[:, 1]) - w.height(xy[:, 0] + e, xy[:, 1])) / (2 * e)
-                ny = (w.height(xy[:, 0], xy[:, 1] - e) - w.height(xy[:, 0], xy[:, 1] + e)) / (2 * e)
-                mb.add(name, np.column_stack((xy, z)), xy / uv, tris,
-                       normals=np.column_stack((nx, ny, np.ones(len(xy)))), collide=col)
-            if name == "road":
-                _curbs(w, mb, full, tile, cells)
+        _tile(w, s, tile, lines[tree.query(tile, predicate="intersects")], heading, mb)
         out.append(mb)
+    bridges.build(w, s.decks, tiles, out, lambda x, y: s.kinds[s.label(x, y)] == ROAD)
     return out
 
 
-def _curbs(w, mb, roads, tile, cells):
-    edge = roads.boundary.intersection(tile)
-    # do not raise a curb where the road is cut by the map edge
-    edge = edge.difference(w.extent.boundary.buffer(0.05))
-    grid = unary_union([c.boundary for c in cells])
-    near = roads.intersection(tile.buffer(1.0))
-    shapely.prepare(near)
-    segs = [np.asarray(s.coords)[:, :2] for s in shapely.get_parts(edge.difference(grid)) if s.geom_type == "LineString"]
-    if not segs:
+class _Heading:
+    """Direction of the nearest street in whole degrees."""
+
+    def __init__(self, w):
+        lines = [r.line for r in w.roads if r.drivable and not r.tunnel]
+        a, b = (np.concatenate([c[s] for c in lines]) if lines else np.zeros((0, 2)) for s in (slice(None, -1), slice(1, None)))
+        self.angle = np.round(np.degrees(np.arctan2(*(b - a).T[::-1])) % 180)
+        self.tree = shapely.STRtree(shapely.linestrings(np.stack((a, b), 1)) if len(a) else [])
+
+    def __call__(self, pts):
+        out = np.zeros(len(pts))
+        if len(self.angle) and len(pts):
+            p, g = self.tree.query_nearest(pts, all_matches=False)
+            out[p] = self.angle[g]
+        return out
+
+
+def _tile(w, s: Strata, tile, near, heading, mb):
+    grid = w.sample(w.dem, *shapely.get_coordinates(tile.segmentize(CELL)).T)
+    deep = tile.within(w.water) and np.ptp(grid) < 0.01         # open sea with a level bed
+    faces = _faces(tile, near, CELL * (4 if deep else 1))
+    rep = shapely.point_on_surface(faces)
+    rx, ry = shapely.get_x(rep), shapely.get_y(rep)
+    label, deck = s.label(rx, ry), s.under(rx, ry)
+    xy, tri, face = _triangles(faces)
+    label, deck = label[face], deck[face]
+    kind = s.kinds[label]
+    z = _heights(s, kind, deck, xy[tri])
+
+    mats = np.array([p.material for p in s.patches], object)[label]
+    p = np.dstack((xy[tri], z))
+    fn = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
+    steep = np.hypot(fn[:, 0], fn[:, 1]) > 0.95 * fn[:, 2]
+    mats[steep & np.isin(mats, ("grass", "forest", "dirt")) & (np.abs(fn[:, 2]) > 0.5)] = "rock"
+    angle = np.array([np.nan if q.angle is None else q.angle for q in s.patches])[label]
+    free = np.isnan(angle)
+    if free.any():
+        f = np.unique(face[free])
+        turn = np.zeros(len(faces))
+        turn[f] = np.radians(heading(rep[f]))
+        angle[free] = turn[face[free]]
+    origin = np.array([q.origin for q in s.patches])[label]
+
+    for m in np.unique(mats):
+        k = mats == m
+        size, col = MATERIAL[m]
+        corner = np.column_stack((tri[k].ravel(), np.repeat(kind[k], 3), np.repeat(deck[k], 3), np.repeat(label[k], 3),
+                                  np.repeat(np.round(angle[k] * 1000), 3).astype(int)))
+        _, first, inv = np.unique(corner, axis=0, return_index=True, return_inverse=True)
+        pos = np.dstack((xy[tri[k]], z[k])).reshape(-1, 3)[first]
+        a, o = np.repeat(angle[k], 3)[first], np.repeat(origin[k], 3, axis=0)[first]
+        d = pos[:, :2] - o
+        uv = np.column_stack((d[:, 0] * np.cos(a) + d[:, 1] * np.sin(a), d[:, 1] * np.cos(a) - d[:, 0] * np.sin(a))) / size
+        if m in ("parking",):
+            uv[:, 1] += 0.5
+        grid = w.bed if m == "seabed" else w.land
+        mb.add(m, pos, uv, inv.reshape(-1, 3), normals=_normals(w, grid, pos[:, 0], pos[:, 1]), collide=col)
+
+    lake = np.array([q.lake for q in s.patches])[label]
+    if lake.any():
+        idx, inv = np.unique(tri[lake], return_inverse=True)
+        pos = np.column_stack((xy[idx], w.sample(w.water_z, *xy[idx].T)))
+        mb.add("water", pos, xy[idx] / 8.0, inv.reshape(-1, 3), normals=np.tile((0.0, 0, 1), (len(idx), 1)), collide=None)
+    _walls(w, s, tile, xy, tri, z, kind, deck, mb)
+
+
+def _heights(s: Strata, kind, deck, corners):
+    """Height of each triangle corner; `corners` is (n, 3, 2)."""
+    z = np.zeros(corners.shape[:2])
+    for k in np.unique(kind):
+        m = kind == k
+        c = corners[m].reshape(-1, 2)
+        z[m] = s.level(k, c[:, 0], c[:, 1]).reshape(-1, corners.shape[1])
+    for k in np.unique(deck[deck >= 0]):
+        m = deck == k
+        c = corners[m].reshape(-1, 2)
+        z[m] = s.below(k, z[m].ravel(), c[:, 0], c[:, 1]).reshape(-1, corners.shape[1])
+    return z
+
+
+def _walls(w, s, tile, xy, tri, z, kind, deck, mb):
+    """Vertical faces along edges whose two sides differ in height, and the skirt at the map edge."""
+    a, b = tri[:, [0, 1, 2]].ravel(), tri[:, [1, 2, 0]].ravel()
+    za, zb = z[:, [0, 1, 2]].ravel(), z[:, [1, 2, 0]].ravel()
+    key = np.minimum(a, b) * len(xy) + np.maximum(a, b)
+    order = np.argsort(key, kind="stable")
+    same = key[order][1:] == key[order][:-1]
+    i, j = order[:-1][same], order[1:][same]                   # j runs opposite to i
+    single = np.ones(len(a), bool)
+    single[i] = single[j] = False
+    i, j = np.concatenate((i, j)), np.concatenate((j, i))      # look from each side, keep the lower one
+    _faces_up(mb, xy[a[i]], xy[b[i]], za[i], zb[i], zb[j], za[j])
+
+    e = np.nonzero(single)[0]
+    p, q = xy[a[e]], xy[b[e]]
+    mid, d = (p + q) / 2, q - p
+    length = np.maximum(np.hypot(*d.T), 1e-9)
+    beyond = mid + np.column_stack((d[:, 1], -d[:, 0])) / length[:, None] * 0.02
+    x0, y0, x1, y1 = w.extent.bounds
+    inside = (beyond[:, 0] > x0) & (beyond[:, 0] < x1) & (beyond[:, 1] > y0) & (beyond[:, 1] < y1)
+    n = np.nonzero(inside)[0]
+    if len(n):
+        label = s.label(beyond[n, 0], beyond[n, 1])
+        other = _heights(s, s.kinds[label], s.under(*beyond[n].T), np.stack((p[n], q[n]), 1))
+        _faces_up(mb, p[n], q[n], za[e[n]], zb[e[n]], other[:, 0], other[:, 1])
+    n = np.nonzero(~inside)[0]
+    if len(n):
+        _skirt(w, mb, p[n], q[n], za[e[n]], zb[e[n]])
+
+
+def _faces_up(mb, p, q, zp, zq, top_p, top_q):
+    """Faces from a lower edge p-q (its triangle on the left) up to a higher neighbour."""
+    keep = (top_p + top_q - zp - zq > 0.008) & (np.hypot(*(q - p).T) > 0.01)
+    if not keep.any():
         return
-    a = np.concatenate([c[:-1] for c in segs])
-    b = np.concatenate([c[1:] for c in segs])
-    d = b - a
-    ln = np.hypot(d[:, 0], d[:, 1])
-    keep = ln > 0.02
-    a, b, d, ln = a[keep], b[keep], d[keep], ln[keep]
+    p, q, zp, zq = p[keep], q[keep], zp[keep], zq[keep]
+    top_p, top_q = np.maximum(top_p[keep], zp), np.maximum(top_q[keep], zq)
+    d = q - p
+    ln = np.hypot(*d.T)
     nrm = np.column_stack((-d[:, 1], d[:, 0])) / ln[:, None]
-    m = (a + b) / 2 + nrm * 0.03
-    flip = ~shapely.contains_xy(near, m[:, 0], m[:, 1])
-    a[flip], b[flip] = b[flip].copy(), a[flip].copy()
-    nrm[flip] *= -1                                        # normals face the carriageway
-    za, zb = w.height(a[:, 0], a[:, 1]), w.height(b[:, 0], b[:, 1])
-    n = len(a)
-    pos = np.stack((np.column_stack((b, zb - CURB)), np.column_stack((a, za - CURB)),
-                    np.column_stack((a, za)), np.column_stack((b, zb))), 1).reshape(-1, 3)
-    u = ln / 2
-    uv = np.stack((np.zeros((n, 2)), np.column_stack((u, np.zeros(n))), np.column_stack((u, np.ones(n))),
-                   np.column_stack((np.zeros(n), np.ones(n)))), 1).reshape(-1, 2)
-    base = np.arange(n)[:, None] * 4
-    tris = np.concatenate((base + (0, 1, 2), base + (0, 2, 3)))
-    mb.add("curb", pos, uv, tris, normals=np.repeat(np.column_stack((nrm, np.full(n, 0.3))), 4, axis=0), collide="CONCRETE")
+    u = np.stack(((q * d).sum(1) / ln, (p * d).sum(1) / ln), 1)
+    high = np.maximum(top_p - zp, top_q - zq) > 0.4
+    for m, k, size, tilt in (("curb", ~high, 2.0, 0.3), ("wall", high, 4.0, 0.0)):
+        n = int(k.sum())
+        if not n:
+            continue
+        pos = np.stack([np.column_stack(v) for v in ((q[k], zq[k]), (p[k], zp[k]), (p[k], top_p[k]), (q[k], top_q[k]))], 1)
+        uk = u[k] - np.floor(u[k][:, 1:] / size) * size
+        if m == "curb":
+            v = np.tile((0.0, 0, 1, 1), (n, 1))
+        else:
+            v = -pos[:, :, 2] / size
+        uv = np.dstack((uk[:, [0, 1, 1, 0]] / size, v))
+        base = np.arange(n)[:, None] * 4
+        mb.add(m, pos.reshape(-1, 3), uv.reshape(-1, 2), np.concatenate((base + (0, 1, 2), base + (0, 2, 3))),
+               normals=np.repeat(np.column_stack((nrm[k], np.full(n, tilt))), 4, axis=0), collide="CONCRETE")
+
+
+def _skirt(w, mb, p, q, zp, zq):
+    """Slope from the map edge down to the sea floor."""
+    n = len(p)
+    xy, inv = np.unique(np.concatenate((p, q)), axis=0, return_inverse=True)
+    x0, y0, x1, y1 = w.extent.bounds
+    out = np.column_stack(((xy[:, 0] > x1 - 0.01) * 1.0 - (xy[:, 0] < x0 + 0.01),
+                           (xy[:, 1] > y1 - 0.01) * 1.0 - (xy[:, 1] < y0 + 0.01)))
+    top = w.height(*xy.T) - CURB
+    width = 25 + np.clip(top, 0, 90) * 1.6
+    wobble = 1 + 0.12 * np.sin(xy.sum(1) / 23.0) + 0.08 * np.sin(xy @ (0.11, -0.07))
+    rings = [(xy, np.zeros(len(xy)))]
+    for f in (0.01, 0.15, 0.4, 0.7, 1.0):
+        rings.append((xy + out * (width * f * (wobble if f > 0.01 else 1))[:, None],
+                      top + (-16 - top) * f * f * (3 - 2 * f)))
+    m = len(xy)
+    pos = np.concatenate([np.column_stack(r) for r in rings])
+    ia, ib = inv.ravel()[:n], inv.ravel()[n:]
+    for r in range(len(rings) - 1):
+        a, b, c, d = ia + r * m, ib + r * m, ib + (r + 1) * m, ia + (r + 1) * m
+        tris = np.concatenate((np.column_stack((a, d, c)), np.column_stack((a, c, b))))
+        mean = pos[tris][:, :, 2].mean(1)
+        quads = pos
+        if r == 0:                                             # the innermost ring starts at the real edge heights
+            quads = np.concatenate((pos, np.column_stack((p, zp)), np.column_stack((q, zq))))
+            a, b = len(pos) + np.arange(n), len(pos) + n + np.arange(n)
+            tris = np.concatenate((np.column_stack((a, d, c)), np.column_stack((a, c, b))))
+        for mat, k in (("grass", mean > 2.5), ("sand", (mean <= 2.5) & (mean > -1.5)), ("seabed", mean <= -1.5)):
+            if k.any():
+                idx, t = np.unique(tris[k], return_inverse=True)
+                size, col = MATERIAL[mat]
+                mb.add(mat, quads[idx], quads[idx, :2] / size, t.reshape(-1, 3), collide=col)

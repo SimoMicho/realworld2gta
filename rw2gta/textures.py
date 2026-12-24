@@ -35,28 +35,162 @@ def tint(base, var, amount) -> np.ndarray:
     return np.clip(np.asarray(base, float)[None, None] * (1 + amount * (var[..., None] - 0.5) * 2), 0, 255)
 
 
+# ---------------------------------------------------------------- ground
+
+def band(rng, size, lo, hi) -> np.ndarray:
+    """Tileable noise with details between lo and hi cycles per tile, zero mean, unit deviation.
+
+    Nothing slower than `lo` is left in, so repeats of the tile do not show up as blotches.
+    """
+    f = np.fft.fft2(rng.standard_normal((size, size)))
+    k = np.hypot(*np.meshgrid(np.fft.fftfreq(size, 1 / size), np.fft.fftfreq(size, 1 / size)))
+    out = np.fft.ifft2(f * (1 / (1 + (lo / np.maximum(k, 1e-6)) ** 6)) / (1 + (k / hi) ** 4)).real
+    return out / out.std()
+
+
+def _paint(base, *layers) -> np.ndarray:
+    """RGB image: base colour times (1 + sum of amount * map)."""
+    v = 1 + sum(amount * m for m, amount in layers)
+    return np.asarray(base, float)[None, None] * v[..., None]
+
+
+def _mix(img, colour, mask):
+    return img * (1 - mask[..., None]) + np.asarray(colour, float) * mask[..., None]
+
+
+def _cracks(rng, size, count, length) -> np.ndarray:
+    """Thin wandering lines in [0, 1], wrapping around the tile."""
+    out = np.zeros((size, size))
+    for _ in range(count):
+        n = int(length * rng.uniform(0.5, 1.2))
+        a = rng.uniform(0, 2 * np.pi) + np.cumsum(rng.normal(0, 0.16, n))
+        x, y = (rng.uniform(0, size) + np.cumsum(f(a)) for f in (np.cos, np.sin))
+        x, y = np.floor(x).astype(int), np.floor(y).astype(int)
+        for dx, dy, v in ((0, 0, 1.0), (1, 0, 0.45), (0, 1, 0.45)):
+            i = (y + dy) % size, (x + dx) % size
+            out[i] = np.maximum(out[i], v)
+    return out
+
+
+def _asphalt(rng, size, base=(74, 74, 76), cracks=5) -> np.ndarray:
+    fine = band(rng, size, size / 9, size / 2)
+    img = _paint(base, (fine, 0.085), (band(rng, size, 14, 40), 0.018))
+    img = _mix(img, (128, 126, 122), np.clip(band(rng, size, size / 7, size / 2) - 2.1, 0, 1) * 0.6)  # light aggregate
+    return _mix(img, (44, 44, 46), _cracks(rng, size, cracks, size * 0.45) * 0.45)
+
+
+def _cells(size, nx, ny, bond=0.0, gap=2):
+    """(cell id, joint mask) of a grid of slabs; odd rows are shifted by `bond` of a slab."""
+    y, x = np.mgrid[0:size, 0:size]
+    row = y * ny // size
+    fx = (x * nx / size + bond * (row % 2)) % nx
+    joint = np.minimum(fx % 1, 1 - fx % 1) * size / nx < gap / 2
+    fy = y * ny / size % 1
+    return row * nx + fx.astype(int), joint | (np.minimum(fy, 1 - fy) * size / ny < gap / 2)
+
+
+def _slabs(rng, size, base, nx, ny, bond, gap, spread, grain, dark=0.62):
+    ids, joint = _cells(size, nx, ny, bond, gap)
+    img = _paint(base, (rng.normal(0, 1, nx * ny)[ids], spread), (band(rng, size, size / 12, size / 2), grain))
+    return _mix(img, np.asarray(base, float) * dark, joint * 0.85)
+
+
+def _road(r):
+    return _asphalt(r, 512)
+
+
+def _lot(r):
+    return _asphalt(r, 512, (84, 83, 82), 9)
+
+
+def _bays(r):
+    """One parking module, 16.6 m square: an aisle through the middle with six bays on both sides."""
+    size, px = 512, 512 / 16.6
+    img = _asphalt(r, size, (84, 83, 82), 6)
+    y, x = np.mgrid[0:size, 0:size]
+    bay = size / 6
+    side = np.abs(y - size / 2) > 3.0 * px
+    line = side & (np.abs((x + bay / 2) % bay - bay / 2) < 0.065 * px)
+    line |= np.minimum(y, size - 1 - y) < 0.05 * px
+    return _mix(img, (206, 205, 198), line * np.clip(0.85 - 0.14 * band(r, size, 30, 200), 0, 1))
+
+
+def _mark(base):
+    def make(r):
+        img = _paint(base, (band(r, 256, 20, 128), 0.035))
+        return _mix(img, (110, 109, 106), np.clip(band(r, 256, 24, 128) - 1.5, 0, 1) * 0.5)
+    return make
+
+
+def _zebra(r):
+    img = _asphalt(r, 256, cracks=0)
+    x = np.arange(256)[None, :].repeat(256, 0)
+    y = x.T
+    return _mix(img, (218, 217, 210), (np.abs(y - 128) < 64) * np.clip(0.92 - 0.12 * band(r, 256, 12, 100), 0, 1))
+
+
+def _grass(r, base=(82, 98, 48), size=512):
+    img = _paint(base, (band(r, size, 60, 250), 0.17), (band(r, size, 22, 70), 0.07))
+    img = _mix(img, (126, 126, 70), np.clip(band(r, size, 50, 220) - 1.0, 0, 1) * 0.45)     # dry blades
+    return _mix(img, (44, 58, 28), np.clip(band(r, size, 40, 160) - 1.1, 0, 1) * 0.5)
+
+
+def _forest(r):
+    img = _paint((86, 74, 50), (band(r, 512, 50, 250), 0.18), (band(r, 512, 20, 60), 0.07))
+    img = _mix(img, (128, 96, 54), np.clip(band(r, 512, 40, 130) - 0.9, 0, 1) * 0.6)        # leaf litter
+    return _mix(img, (66, 82, 38), np.clip(band(r, 512, 24, 90) - 0.7, 0, 1) * 0.6)
+
+
+def _gravel(r, base=(136, 130, 120)):
+    stones = band(r, 256, 26, 60)
+    img = _paint(base, (stones, 0.13), (band(r, 256, 60, 128), 0.08))
+    return _mix(img, (70, 66, 60), np.clip(-stones - 1.1, 0, 1) * 0.7)
+
+
+def _soil(base, grain=0.07):
+    return lambda r: _paint(base, (band(r, 256, 40, 128), grain), (band(r, 256, 16, 40), grain * 0.45))
+
+
+def _rock(r):
+    a = np.abs(band(r, 512, 9, 40))
+    img = _paint((122, 116, 106), (a, -0.10), (band(r, 512, 60, 250), 0.09), (band(r, 512, 16, 60), 0.06))
+    return _mix(img, (70, 66, 60), np.clip(0.12 - a, 0, 0.12) * 5)
+
+
+def _water(r):
+    w = band(r, 256, 7, 26)
+    return _paint((46, 72, 78), (w, 0.10), (np.clip(w - 1.2, 0, 2), 0.25), (band(r, 256, 30, 90), 0.04))
+
+
+def _pool(r):
+    ids, joint = _cells(256, 16, 16, gap=1.5)
+    img = _paint((92, 176, 196), (np.abs(band(r, 256, 5, 14)), -0.07), (r.normal(0, 1, 256)[ids], 0.015))
+    return _mix(img, (168, 214, 222), joint * 0.4)
+
+
+def _planks(r):
+    img = _slabs(r, 256, (134, 114, 90), 12, 1, 0.0, 2.5, 0.06, 0.04, 0.4)
+    return img * (1 + 0.05 * band(r, 256, 8, 60).mean(1)[:, None, None])
+
+
+GROUND = {
+    "road": _road, "lot": _lot, "parking": _bays, "zebra": _zebra,
+    "mark_white": _mark((216, 215, 208)), "mark_yellow": _mark((206, 160, 44)),
+    "sidewalk": lambda r: _slabs(r, 512, (160, 156, 148), 3, 3, 0.0, 5, 0.018, 0.035),
+    "drive": lambda r: _slabs(r, 256, (150, 147, 140), 2, 2, 0.0, 2.5, 0.014, 0.035),
+    "concrete": lambda r: _slabs(r, 256, (146, 143, 136), 2, 2, 0.0, 2, 0.016, 0.035),
+    "paving": lambda r: _slabs(r, 512, (138, 131, 122), 16, 20, 0.5, 4, 0.07, 0.05, 0.6),
+    "wall": lambda r: _slabs(r, 256, (138, 132, 122), 4, 8, 0.5, 2.5, 0.06, 0.06, 0.6),
+    "bridge": lambda r: _paint((152, 149, 142), (band(r, 256, 40, 128), 0.035), (band(r, 256, 12, 40), 0.015)),
+    "curb": lambda r: _paint((174, 171, 163), (band(r, 256, 30, 128), 0.045)),
+    "grass": _grass, "forest": _forest, "gravel": _gravel, "rock": _rock, "water": _water, "pool": _pool,
+    "dirt": _soil((122, 102, 76), 0.09), "sand": _soil((198, 180, 142), 0.045), "seabed": _soil((116, 108, 84), 0.08),
+    "planks": _planks, "steel": _soil((92, 98, 102), 0.02),
+}
+
+
 def ground_texture(name: str) -> np.ndarray:
-    r = rng_for(name)
-    n, fine = noise(r), noise(r, octaves=(64, 128, 256), gain=0.9)
-    if name == "road":
-        img = tint((78, 78, 80), 0.6 * n + 0.4 * fine, 0.22)
-    elif name == "sidewalk":
-        img = tint((158, 154, 146), 0.5 * n + 0.5 * fine, 0.12)
-        for k in (0, SIZE // 2):
-            img[k:k + 2] *= 0.72
-            img[:, k:k + 2] *= 0.72
-    elif name == "grass":
-        img = tint((86, 104, 52), 0.45 * n + 0.55 * fine, 0.42)
-        img[..., 0] += 26 * noise(r, octaves=(4, 8))
-    elif name == "concrete":
-        img = tint((138, 135, 128), 0.7 * n + 0.3 * fine, 0.18)
-        img[:2] *= 0.8
-        img[:, :2] *= 0.8
-    elif name == "seabed":
-        img = tint((122, 110, 84), 0.6 * n + 0.4 * fine, 0.25)
-    else:  # curb
-        img = tint((172, 169, 162), 0.6 * n + 0.4 * fine, 0.12)
-    return np.clip(img, 0, 255).astype(np.uint8)
+    return np.clip(GROUND[name](rng_for(name)), 0, 255).astype(np.uint8)
 
 
 def mipmaps(img: np.ndarray) -> list[np.ndarray]:
