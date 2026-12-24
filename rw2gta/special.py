@@ -412,8 +412,8 @@ def _greenhouse(sink, w, b, poly, lo, hi, detail):
         for s, p, q in ((a1, t0, t1), (a0, t1, t0)):
             f = Frame(sink, at(s, p), at(s, q), 0.0)
             f.wall("b_w_glass_house", [(0, lo - 0.3), (step, lo - 0.3), (step, eave), (step / 2, ridge), (0, eave)], collide=solid)
-            f.front("b_t_concrete", 0, lo - 0.3, step, hi + 0.4, 0.03)
-            if i == spans // 2:
+            f.front("b_t_concrete", 0, lo - 0.3, step, hi + 0.4, 0.03, collide=solid)
+            if detail and i == spans // 2:
                 f.front("b_door", step / 2 - 0.9, hi, step / 2, hi + 2.1, 0.04, cell("b_door", 1, 1))
                 f.front("b_door", step / 2, hi, step / 2 + 0.9, hi + 2.1, 0.04, cell("b_door", 1, 1))
         run = math.hypot(step / 2, ridge - eave)
@@ -564,7 +564,7 @@ def _stand(sink, w, b, poly, lo, hi, detail):
         for i in range(m := max(2, round(long / 8)) + 1):
             s = -a + 0.3 + (long - 0.6) * i / (m - 1)
             beam(sink, "b_t_white", (*at2(s, wide / 2 - 0.3), z), (*at2(s, wide / 2 - 0.3), t), 0.14, solid)
-            beam(sink, "b_t_white", (*at2(s, wide / 2 - 0.3), t - 0.1), (*at2(s, -wide / 2), t + 0.62), 0.1)
+            beam(sink, "b_t_white", (*at2(s, wide / 2 - 0.3), t - 0.1), (*at2(s, -wide / 2), t + 0.62), 0.1, solid)
 
 
 def _ger(sink, w, b, poly, lo, hi, detail):

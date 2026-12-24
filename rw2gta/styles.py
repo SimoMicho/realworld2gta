@@ -13,6 +13,7 @@ import zlib
 
 import numpy as np
 
+from . import aerial
 from .facades import ROOFS, WALLS
 from .world import Building, World
 
@@ -152,7 +153,17 @@ US_PARTS = {"us_midwest": dict(house=MIDWEST), "us_mountain": dict(house=MOUNTAI
                                                                    apartments=dict(wall="siding_wood siding_brown stucco_tan brick_brown", roof="gable flat", skin="seam_grey", pitch="0.4", over="0.6", balcony="yes"))}
 
 
-def region(lat: float, lon: float) -> str:
+def region(lat: float, lon: float, w: World | None = None) -> str:
+    """The table for a place. With a world, mountain styles need real height above the sea."""
+    where = _region(lat, lon)
+    if w is not None and where in ("us_mountain", "alps") and hasattr(w, "z_shift"):
+        high = float(np.median(w.dem)) - w.z_shift
+        if high < (1900 if where == "us_mountain" else 430):
+            return "us_midwest" if where == "us_mountain" else "europe"
+    return where
+
+
+def _region(lat: float, lon: float) -> str:
     if -170 < lon < -50 and lat > 24.5:
         if (lat < 38 and lon < -103) or lat < 30.5:
             return "us_sw" if lat > 31.5 or lon > -97 else "flat"
@@ -201,6 +212,29 @@ def _nearest(table, color, pattern=None):
     return min(keys, key=lambda k: sum((a - b) ** 2 for a, b in zip(table[k][1], color)))
 
 
+# what a neighbourhood of a time has in common, on top of the region (see `streets.era`)
+ERAS = {
+    "us": {
+        "old": dict(porch="veranda porch porch hood", garage="no", pitch="0.7 0.85 0.95", dormers="yes no no", bayw="yes no no", size="0.9x1.6 1.0x1.6", chimney="yes"),
+        "postwar": dict(porch="stoop stoop hood", garage="no", pitch="0.42 0.5 0.55", dormers="no", bayw="no no no yes", size="1.2x1.3 1.0x1.3", roof="gable gable hip", shutters="none dark white green"),
+        "ranch": dict(porch="stoop hood porch", garage="yes yes no", pitch="0.3 0.35 0.42", over="0.6 0.7", dormers="no", bayw="yes no no", size="1.8x1.3 1.5x1.3", roof="hip hip gable", bay="3.8 4.2"),
+        "estate": dict(porch="porch stoop hood", garage="yes", pitch="0.6 0.7", dormers="no no yes", bayw="no yes", size="1.1x1.6 1.3x1.6", roof="hip gable gable", bay="3.4", shutters="none none dark"),
+    },
+    "europe": {
+        "postwar": dict(size="1.4x1.3 1.2x1.3", bay="3.4 3.8", dormers="no no yes", shutters="none none green", corner="none", base="same"),
+        "ranch": dict(size="1.8x1.3 1.5x1.4", bay="3.8 4.2", dormers="no", shutters="none", corner="none", base="same", pitch="0.45 0.6 0.75", garage="yes no", over="0.4 0.5"),
+        "estate": dict(size="1.2x2.0 1.6x1.4", bay="3.6 4.0", dormers="no no yes", shutters="none", corner="none", base="same", pitch="0.65 0.75", garage="yes", frame="dark dark white", wall="stucco_white stucco_white stucco_cream stucco_grey"),
+    },
+}
+COLOURS = {"wall", "base", "gable", "trim", "skin", "shutters", "deck", "frame"}
+
+
+def _draw(options: list[str], own: np.random.Generator, street: np.random.Generator):
+    """One of the options. Two of three houses take one of the three that are common in their street."""
+    common = [options[street.integers(len(options))] for _ in range(3)]
+    return common[own.integers(3)] if own.random() < 0.67 else options[own.integers(len(options))]
+
+
 def seed(b: Building) -> np.random.Generator:
     if b.parent or b.family:                                  # all parts of a building look alike
         return np.random.default_rng(zlib.crc32((b.parent or b.family).encode()))
@@ -211,7 +245,7 @@ def seed(b: Building) -> np.random.Generator:
 def style(w: World, b: Building, rng: np.random.Generator, terraced=False) -> Look:
     """Draw the look of a building: region and kind first, then what the map data says about it."""
     lat, lon = w.lat0, w.lon0
-    where = region(lat, lon)
+    where = region(lat, lon, w)
     rules = {**REGIONS["us"], **US_PARTS[where]} if where in US_PARTS else REGIONS[where]
     table = {**GENERIC[b.kind], **rules.get(b.kind, {})}
     low = b.floors <= 4 and b.poly.area < 420 or where == "alps" and b.floors <= 6 and b.poly.area < 1300
@@ -225,11 +259,19 @@ def style(w: World, b: Building, rng: np.random.Generator, terraced=False) -> Lo
     if not b.parent and (b.min_height > 2.2 or b.floors > 9 or b.height > 34) and b.kind in ("civic", "commercial", "office", "apartments", "industrial"):
         homes = b.kind == "apartments"                        # stands on pillars, or too tall for a traditional roof
         table |= {k: v for k, v in MODERN.items() if not (homes and k in ("wall", "balcony", "sash"))} if not where.startswith("us") or b.min_height > 2.2 else {}
+    if b.era and b.kind == "house" and not terraced:
+        part = "us" if where.startswith("us") else "europe" if where in ("europe", "france", "balkan") else ""
+        extra = ERAS.get(part, {}).get(b.era, {})
+        table |= {k: v for k, v in extra.items() if not (where in ("us_sw", "us_mountain") and k in ("roof", "pitch", "wall"))}
     look = Look()
+    design = np.random.default_rng(zlib.crc32(b.model.encode())) if b.model else rng
+    p = b.poly.centroid
+    cell = f"{p.x // 130:.0f},{p.y // 130:.0f}"
     for f in dataclasses.fields(Look):
         options = str(table[f.name]).split() if f.name in table else []
         if options:
-            v = options[rng.integers(len(options))]
+            street = np.random.default_rng(zlib.crc32((cell + f.name).encode()))
+            v = _draw(options, rng, street) if f.name in COLOURS or not b.model else options[design.integers(len(options))]
             setattr(look, f.name, float(v) if isinstance(f.default, float) else "" if v == "same" else v)
     if b.roof_shape:
         look.roof = _SHAPE.get(b.roof_shape, look.roof)
@@ -243,7 +285,13 @@ def style(w: World, b: Building, rng: np.random.Generator, terraced=False) -> Lo
     elif color:
         look.wall = _nearest(WALLS, color, WALLS[look.wall][0] if WALLS[look.wall][0] != "curtain" else "stucco")
     if rgb(b.roof_color):
-        look.skin = _nearest(ROOFS, rgb(b.roof_color), ROOFS[look.skin][0])
+        if b.seen_from_above:                                 # a photo sees asphalt shingles as well as tiles
+            kind = ROOFS[look.skin][0]
+            look.skin = aerial.nearest(rgb(b.roof_color), kind)
+            bright = sum(rgb(b.roof_color)) / 3
+            look.deck = "flat_light" if bright > 150 else "flat_gravel" if bright > 112 else "flat_grey"
+        else:
+            look.skin = _nearest(ROOFS, rgb(b.roof_color), ROOFS[look.skin][0])
     if WALLS[look.wall][0] == "curtain":
         look.corner = look.cornice = "none"
     if look.frame == look.trim == "white" and look.wall.endswith("_white") and rng.random() < 0.6:

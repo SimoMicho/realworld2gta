@@ -84,6 +84,9 @@ class Building:
     known: bool = False         # the kind comes from the map and is no guess
     use: str = ""               # what is in it, see places.USES
     shops: list = dataclasses.field(default_factory=list)    # (x, y, use) of the businesses in it
+    model: str = ""             # shared by houses of one design in different colours, see `streets`
+    era: str = ""               # old | postwar | ranch | estate
+    seen_from_above: bool = False    # the roof colour comes from an aerial photo
     scan: object = None         # lidar.Scan: the roof as a laser saw it
     special: str = ""           # not a building with walls and windows, see `special`
 
@@ -355,7 +358,7 @@ def _in_parts(b: Building, parts) -> list[Building]:
 
 
 def load_vectors(w: World, cache: Path, release: str | None = None, progress=lambda *_: None) -> None:
-    from . import lidar, measured, places, special                  # need the classes above
+    from . import aerial, lidar, measured, places, special, streets                  # need the classes above
     release = release or overture.pick_release(cache)
     ext = w.extent
     raw = {}
@@ -442,6 +445,8 @@ def load_vectors(w: World, cache: Path, release: str | None = None, progress=lam
     progress("Measuring heights", 1.0)
     lidar.fill(w, cache)
     measured.fill(w, cache)
+    aerial.fill(w, cache)
+    streets.settle(w)
     special.find(w, [(geom(r), r["class"] or "", r.get("height"), dict(r.get("source_tags") or {})) for r in raw["infrastructure"]])
     widen_main_streets(w)
 

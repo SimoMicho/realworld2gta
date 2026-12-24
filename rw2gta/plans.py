@@ -284,7 +284,7 @@ def make(site: Site, b: Building) -> Plan | None:
     if poly.is_empty or poly.geom_type != "Polygon" or poly.area < 5:
         return None
     w, kind = site.w, _kind(b)
-    where = region(w.lat0, w.lon0)
+    where = region(w.lat0, w.lon0, w)
     gen = seed(b)
     number = int(gen.integers(1 << 31))
     rnd = random.Random(number)
