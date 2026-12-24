@@ -214,8 +214,8 @@ def _usual(w, found) -> None:
                 continue                                     # a loop at the end of a street
             minor = MAIN[a.road.cls] < j.top
             if america:
-                stem = len(j.arms) == 3 and max((-(a.direction @ o.direction) for o in j.arms if o is not a), default=0) < 0.75
-                shorter = len(j.arms) > 3 and not minor and _lesser(a, j, names)
+                stem = len(j.arms) == 3 and (minor or len({MAIN[o.road.cls] for o in j.arms}) == 1) and max((-(a.direction @ o.direction) for o in j.arms if o is not a), default=0) < 0.75
+                shorter = len(j.arms) > 3 and len({MAIN[o.road.cls] for o in j.arms}) == 1 and _lesser(a, j, names)
                 if minor or stem or shorter:
                     a.control = "stop"
             elif minor and j.top >= 2:

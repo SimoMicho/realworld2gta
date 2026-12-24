@@ -1,0 +1,158 @@
+"""Lanes, junction control, signs and sidewalks. No network: python tests/test_roads.py"""
+import struct
+import sys
+import time
+import zlib
+from pathlib import Path
+
+import numpy as np
+import shapely
+from shapely.geometry import LineString, Point, box
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from rw2gta import ground, junctions, lanes, mesh, osm, pipeline, props, roads, signs, terrain, traffic  # noqa: E402
+from rw2gta.world import Building, Feature, Road, World  # noqa: E402
+
+
+def crossing(lat=42.0, lon=-88.0, features=(), main=None, side=None, water=None) -> World:
+    """A main street from west to east and a side street from south to north, with houses, on flat ground."""
+    w = World.around(lat, lon, 400.0)
+    w.dem_step, w.dem = 5.0, np.full((81, 81), 8.0)
+    if water is not None:
+        w.water = water
+    w.roads = [Road("main", np.array([(-200.0, 0), (0, 0), (200, 0)]), "secondary", 11.0, 2, False, "Main Street", tags=main or {},
+                    connectors=[("w", 0.0), ("x", 0.5), ("e", 1.0)], speed=(35, "mph")),
+               Road("side", np.array([(0.0, -200), (0, 0), (0, 200)]), "residential", 8.0, 2, False, "Oak Avenue", tags=side or {},
+                    connectors=[("s", 0.0), ("x", 0.5), ("n", 1.0)], speed=(25, "mph"))]
+    w.buildings = [Building(f"h{x}{y}", box(x, y, x + 10, y + 10), 6.0, 2, "house", True) for x in (-90, -40, 30, 80) for y in (-60, 25)]
+    w.features = list(features)
+    lanes.assign(w)
+    return w
+
+
+def planned(w):
+    terrain.grade(w)
+    w.strata = ground.plan(w, pipeline.tiles_for(w))
+    return w
+
+
+def test_lane_tags():
+    f = lanes.from_tags
+    assert f({"lanes": "4"}, False, True)[:3] == (2, 2, 0)
+    assert f({"lanes": "5"}, False, True)[:3] == (2, 2, 1)               # a shared turn lane in the middle
+    assert f({"lanes": "5", "lanes:forward": "3", "lanes:backward": "2", "turn:lanes:forward": "left||"}, False, True) == (3, 2, 0, ((("left",), (), ()), ()))
+    assert f({"lanes": "3", "lanes:both_ways": "1"}, False, False)[:3] == (1, 1, 1)
+    assert f({"lanes": "3", "lanes:backward": "1"}, False, False)[:3] == (2, 1, 0)
+    assert f({"turn:lanes": "left|through|through;right"}, True, False)[:3] == (3, 0, 0)
+    assert f({"lanes": "1"}, False, False)[:3] == (1, 1, 0) and f({"name": "x"}, False, True) is None and f({"lanes": "many"}, True, True) is None
+    assert lanes.metres("7,5 m") == 7.5 and abs(lanes.metres("24'6\"") - 7.4676) < 1e-6 and lanes.metres("wide") is None
+    assert lanes.strips({"parking:right": "lane", "cycleway:left": "lane"}) == ((1.6, 2.2), (1.6, 0.0))
+
+
+def test_lanes_run_on():
+    w = crossing()
+    a, b = (np.array(p, float) for p in (((-200, 50), (0, 50)), ((200, 50), (0, 50))))
+    w.roads += [Road("a", a, "secondary", 11.0, 2, False, "Long Road", tags={"lanes": "5", "lanes:forward": "3", "lanes:backward": "2", "turn:lanes:forward": "left||"},
+                     connectors=[("p", 0.0), ("q", 1.0)]),
+                Road("b", b, "secondary", 11.0, 2, False, "Long Road", connectors=[("r", 0.0), ("q", 1.0)])]
+    far = Road("far", np.array([(200.0, 0), (400, 0)]), "secondary", 11.0, 2, False, "Main Street", tags={"lanes": "4"}, connectors=[("e", 0.0), ("z", 1.0)])
+    lanes.assign(w, [far])
+    a, b = w.roads[-2:]
+    assert (a.layout.forward, a.layout.backward) == (3, 2) and (b.layout.forward, b.layout.backward) == (2, 2)      # the turn lane ends
+    assert w.roads[0].layout.known and w.roads[0].layout.forward == 2     # counted only outside the map
+    assert abs(sum(a.layout.divide) / 2 - a.layout.lane / 2) < 1e-6 and roads.tapers(w)
+    f, k, narrow, gap = traffic.lanes(a)
+    assert (f, k, gap) == (3, 2, 0) and narrow
+
+
+def test_planet_block():
+    """A block of ways as in the planet file, written by hand."""
+    def number(n):
+        out = b""
+        while n > 127:
+            out, n = out + bytes([n & 127 | 128]), n >> 7
+        return out + bytes([n])
+    field = lambda n, b: number(n << 3 | 2) + number(len(b)) + b
+    way = lambda i, tags: field(3, number(8) + number(i) + field(2, b"".join(number(k) for k, _ in tags)) + field(3, b"".join(number(v) for _, v in tags)))
+    texts = [b"", b"lanes", b"4", b"name", "Rue de l'Été".encode()]
+    block = field(1, b"".join(field(1, t) for t in texts)) + field(2, way(5, []) + way(70000, [(1, 2), (3, 4)])) + field(2, way(90000, [(1, 2)]) + bytes(40))
+    assert osm.first_id(block)[0] == 3 and osm.first_id(block)[1] == 5
+    assert osm.ways(block, {70000, 80000}) == {70000: {"lanes": "4", "name": "Rue de l'Été"}}
+    blob = number(16) + number(len(block)) + field(3, zlib.compress(block))
+    head = field(1, b"OSMData") + number(24) + number(len(blob))
+    d = struct.pack(">I", len(head)) + head + blob
+    start, length = osm.header(d, 0)
+    end, begin = osm.packed(d[start:start + length])
+    assert zlib.decompress(d[start + begin:start + end]) == block and d.find(osm.MARK) == 4
+
+
+def test_signs_where_mapped():
+    find = lambda *f, **kw: junctions.find(crossing(features=f, **kw))[0]
+    arms = lambda j: {(a.road.id, a.way): a.control for a in j.arms if a.control}
+    assert arms(find()) == {("side", 1): "stop", ("side", -1): "stop"}                                       # by habit
+    assert arms(find(lat=50.0, lon=8.0)) == {("side", 1): "give_way", ("side", -1): "give_way"}
+    j = find(Feature(0, -14, "stop", {"direction": "forward"}))
+    assert arms(j) == {("side", -1): "stop"} and j.mapped and [a.sign_at for a in j.arms if a.control] == [14.0]
+    assert find(Feature(0, 0, "stop", {"stop": "all"})).arms[0].control == "stop"
+    assert find(Feature(-15, 0, "traffic_signals")).signals and not find(Feature(-120, 0, "traffic_signals")).signals
+    w = crossing(features=[Feature(-120, 0, "traffic_signals")])
+    junctions.find(w)
+    assert len(w.midblock) == 1
+
+
+def test_signs_stand_beside_the_road():
+    w = planned(crossing(features=[Feature(0, -14, "stop")]))
+    meshes = [mesh.MeshBuilder() for _ in pipeline.tiles_for(w)]
+    signs.build(w, pipeline.tiles_for(w), meshes)
+    kinds = {s[2] if isinstance(s[2], str) else s[2][1] for s in w.signs}
+    assert {"speed_us:35", "Main Street", "Oak Avenue"} <= kinds
+    assert not shapely.contains_xy(w.layers["road"], *np.array([s[:2] for s in w.signs]).T).any()
+    assert {m for q in meshes for m, _ in q.parts} == {"signs0", "steel"} and w.sheets["signs0"].shape == (1024, 1024, 3)
+    placed = [i for i in props.place(w, traffic.Graph(w)).items if props.MODELS[i[0]].kind == "stop"]
+    assert len(placed) == 1 and placed[0][1] > 4 and placed[0][2] < -5     # right of the traffic from the south
+
+
+def test_pavement():
+    walk = lambda y, **kw: Road(f"walk{y}", np.array([(-200.0, y), (200, y)]), "footway", 1.8, 1, False, subclass="sidewalk", **kw)
+    w = crossing(main={"lanes": "4", "sidewalk:left": "separate", "sidewalk:right": "no"}, side={"sidewalk": "no"})
+    w.roads += [walk(6.0), Road("yard", np.array([(60.0, 0), (60, 60)]), "service", 4.5, 1, False, connectors=[("y", 0.0)])]
+    planned(w)
+    side = w.layers["sidewalk"]
+    kerb = w.roads[0].width / 2
+    assert shapely.contains_xy(side, 120, kerb + 1) and not shapely.contains_xy(side, 120, -kerb - 1)     # mapped under the wide street: moved to the kerb
+    assert not shapely.contains_xy(side, 4.8, 120) and not side.intersection(w.layers["road"]).area > 0.5
+    w = crossing(main={"sidewalk": "separate"}, side={"sidewalk": "no"})
+    w.roads += [walk(9.0), Road("yard", np.array([(60.0, 0), (60, 60)]), "service", 4.5, 1, False, connectors=[("y", 0.0)])]
+    planned(w)
+    over = w.strata.patches[int(w.strata.label(np.array([60.0]), np.array([9.0]))[0])]
+    assert over.material == "sidewalk" and over.kind == ground.ROAD        # it runs on across the drive
+    assert not shapely.contains_xy(w.layers["sidewalk"], 60, 9)            # but nobody waits in the drive
+
+
+def test_bridge_reaches_level_ground():
+    """A quay road passes right beside the end of a bridge: the deck goes on until both its pavements lie on the ground."""
+    w = crossing(water=box(-200, 30, 200, 90))
+    w.dem[:] = np.where(np.abs(np.arange(81) * 5.0 - 200 - 15)[:, None] < 12, 3.0, 9.0)
+    main, side = w.roads
+    w.buildings = []
+    w.roads = [Road("a", np.array([(0.0, -200), (0, 24)]), "secondary", 11.0, 2, False, connectors=[("s", 0.0), ("b", 1.0)]),
+               Road("bridge", np.array([(0.0, 24), (0, 96)]), "secondary", 11.0, 2, False, connectors=[("b", 0.0), ("c", 1.0)], bridge=True, level=1),
+               Road("c", np.array([(0.0, 96), (0, 200)]), "secondary", 11.0, 2, False, connectors=[("c", 0.0), ("n", 1.0)]),
+               Road("quay", np.array([(9.5, 14.0), (200, 14)]), "service", 4.0, 1, False, connectors=[("q", 0.0)]),
+               Road("p", np.array([(8.0, 20), (8.0, 100)]), "footway", 1.8, 1, False, bridge=True, level=1, subclass="sidewalk")]
+    lanes.assign(w)
+    planned(w)
+    decks = w.strata.decks
+    assert len(decks) == 1 and decks[0].edge > 8.5                         # the walk beside it is part of it
+    r = decks[0].road
+    assert len(r.z) == len(r.line) and all(0 <= f <= 1 for q in w.roads for _, f in q.connectors)
+    a = next(q for q in w.roads if q.id == "a")
+    assert np.allclose(a.line[-1], r.line[0]) and abs(a.z[-1] - r.z[0]) < 0.01
+
+
+if __name__ == "__main__":
+    for name, test in list(globals().items()):
+        if name.startswith("test_"):
+            t = time.time()
+            test()
+            print("ok", name, f"{time.time() - t:.1f}s")

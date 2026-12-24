@@ -103,7 +103,7 @@ def sidewalks(w: World, roadway=None, decks=()):
     out = [g.buffer(WALK / 2, quad_segs=2) for g in mapped]
     if roadway is not None and mapped:
         close = shapely.union_all(mapped).intersection(roadway.buffer(1.6))
-        close = shapely.union_all([p for p in shapely.get_parts(close) if p.geom_type == "LineString" and _beside(w, p)])
+        close = shapely.union_all([_beside(w, p) for p in shapely.get_parts(close) if p.geom_type == "LineString"])
         if not close.is_empty:
             out.append(close.buffer(4.2, cap_style="flat", quad_segs=2).intersection(roadway.buffer(WALK + 0.2, quad_segs=3)))
     out += [_corridor(r) for r in w.roads if r.cls in FOOT and r.subclass not in ("sidewalk", "crosswalk", "cycle_crossing")
@@ -164,13 +164,14 @@ def section_line(line, a, b) -> LineString:
     return LineString(section(line, a, b))
 
 
-def _beside(w, line) -> bool:
-    """Whether a walk runs along the kerb instead of crossing the street."""
-    if line.length < 3:
-        return False
+def _beside(w, line):
+    """The parts of a walk that run along a kerb, without those that cross a street."""
     if getattr(w, "_street_tree", None) is None:
-        w._street_tree = shapely.STRtree([LineString(r.line) for r in w.roads if r.drivable and len(r.line) > 1])
-    return not len(w._street_tree.query(line, predicate="intersects"))
+        w._street_roads = [r for r in w.roads if r.drivable and len(r.line) > 1]
+        w._street_tree = shapely.STRtree([LineString(r.line) for r in w._street_roads])
+    over = [_corridor(w._street_roads[i], 0.3) for i in w._street_tree.query(line, predicate="intersects")]
+    rest = line.difference(unary_union(over)) if over else line
+    return shapely.union_all([p for p in shapely.get_parts(rest) if p.length > 3])
 
 
 def _walk_tag(tags, side) -> str | None:
