@@ -270,6 +270,9 @@ def _dividers(w: World, main):
     return out
 
 
+LANE_WIDTH = 4.0            # narrowest lane the game knows, see traffic.NARROW_LANE
+
+
 def lane_plan(r: Road, yellow: bool):
     """Lines of a road as (offset to the left, dashed, colour)."""
     rank, hw = RANK.get(r.cls, 0), r.width / 2
@@ -289,7 +292,7 @@ def lane_plan(r: Road, yellow: bool):
         out += [(-0.12, False, centre), (0.12, False, centre)]
     else:
         out.append((0.0, rank < 5, centre))
-    n = max(1, int(hw / 3.0))
+    n = max(1, int((hw + 0.4) / LANE_WIDTH))                 # as many as `traffic.lanes` sends cars along
     lane = (hw - 0.4) / n                                    # the edge line stays at the kerb: a wide shoulder looks like a lane
     for side in (1, -1):
         out += [(side * i * lane, True, "mark_white") for i in range(1, n)]

@@ -18,7 +18,7 @@ import shapely
 from shapely.geometry import LineString, Polygon, box
 from shapely.ops import unary_union
 
-from . import bridges, roads, terrain
+from . import bridges, roads, sports, terrain
 from .mesh import MeshBuilder
 from .world import World
 
@@ -30,7 +30,7 @@ LAND, ROAD, BED, APRON = range(4)
 
 # land_use / land classes by ground cover; earlier covers win
 COVER = [
-    ("pool", {"swimming_pool"}), ("sand", {"beach", "sand", "bunker"}), ("gravel", {"riverbed", "shingle", "scree", "quarry"}),
+    ("sand", {"beach", "sand", "bunker"}), ("gravel", {"riverbed", "shingle", "scree", "quarry"}),
     ("paving", {"pedestrian", "plaza", "platform"}), ("concrete", {"pier"}),
     ("grass", {"park", "grass", "garden", "meadow", "grave_yard", "cemetery", "golf_course", "recreation_ground", "pitch",
                "playground", "village_green", "wetland", "flowerbed", "fairway", "green", "tee", "rough"}),
@@ -45,6 +45,7 @@ MATERIAL = {
     "cobble": (4.0, "COBBLESTONE"), "paving": (4.0, "PAVING_SLAB"), "concrete": (6.0, "CONCRETE"), "grass": (8.0, "GRASS"), "forest": (7.0, "SOIL"),
     "dirt": (7.0, "DIRT_TRACK"), "sand": (7.0, "SAND_LOOSE"), "gravel": (5.0, "GRAVEL_SMALL"), "rock": (9.0, "ROCK"),
     "seabed": (10.0, "SAND_UNDERWATER"), "pool": (4.0, "CONCRETE"),
+    "chalk": (2.0, "GRASS"), "bark": (4.0, "SAND_LOOSE"), "court_blue": (6.0, "TARMAC"), "court_green": (6.0, "TARMAC"), "court_red": (6.0, "TARMAC"),
 }
 
 
@@ -184,7 +185,7 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
     walks = unary_union([walks, roadway]).buffer(0.7, quad_segs=2).buffer(-0.7, quad_segs=2).simplify(0.12)  # no slits along kerbs
     lots = _clean([p for p in shapely.get_parts(lots.difference(walks)) if p.area > 45])
     paint, crossings = roads.markings(w, roadway)
-    lined = {"grass": [], "forest": [], "dirt": [], "gravel": [], "sand": [], "paving": [], "concrete": [], "pool": []}
+    lined = {"grass": [], "forest": [], "dirt": [], "gravel": [], "sand": [], "paving": [], "concrete": []}
     for a in w.areas:
         for name, classes in COVER:
             if a.cls in classes:
@@ -226,10 +227,15 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
     layers["parking"] = lots
     claim(apron, "drive", APRON)
     claim(drives, "drive")
-    layers["sidewalk"] = walks.intersection(land).difference(unary_union([feet, lots, drives]))
+    layers["sidewalk"] = walks.intersection(land).difference(unary_union([feet, lots, drives, roadway]))      # people appear here
     claim(walks if stony else walks.intersection(stone_walks), "paving", angle=None)
     claim(walks, "sidewalk", angle=None)
     claim(paths, "drive")
+    if w.pools:
+        claim(unary_union(w.pools).buffer(1.2, join_style="mitre"), "concrete")
+    fields = sports.plan(w)
+    for name, geom in fields.items():
+        claim(geom, name)
     claim(roads.trails(w), "gravel")
     for name, _ in COVER:
         claim(unary_union(lined[name]) if lined[name] else None, name)
@@ -255,10 +261,11 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
     for name in {p.material for p in patches} - set(layers):
         layers[name] = shapely.union_all([q for p in patches if p.material == name for q in shapely.get_parts(p.geom)])
     lakes = unary_union([p for p, _ in w.lakes]) if w.lakes else Polygon()
-    for g, lake in ((lakes, True), (w.extent.intersection(w.water).difference(lakes), False)):
+    pools = unary_union(w.pools).intersection(lakes) if w.pools else Polygon()
+    for g, lake, bed in ((pools, True, "pool"), (lakes.difference(pools), True, "seabed"), (w.extent.intersection(w.water).difference(lakes), False, "seabed")):
         g = _clean(g)
         if not g.is_empty:
-            patches.append(Patch(g, "seabed", BED, lake=lake))
+            patches.append(Patch(g, bed, BED, lake=lake))
     layers["water"] = w.water
     w.layers = layers
     return Strata(w, patches, roadway, decks)
@@ -377,6 +384,7 @@ def build(w: World, tiles: list[Polygon], progress=lambda *_: None) -> list[Mesh
         _tile(w, s, tile, lines[tree.query(tile, predicate="intersects")], heading, mb)
         out.append(mb)
     bridges.build(w, s, tiles, out)
+    sports.build(w, tiles, out)
     return out
 
 
@@ -435,7 +443,7 @@ def _tile(w, s: Strata, tile, near, heading, mb):
         uv = np.column_stack((d[:, 0] * np.cos(a) + d[:, 1] * np.sin(a), d[:, 1] * np.cos(a) - d[:, 0] * np.sin(a))) / size
         if m in ("parking",):
             uv[:, 1] += 0.5
-        grid = w.bed if m == "seabed" else w.land
+        grid = w.bed if m in ("seabed", "pool") else w.land
         mb.add(m, pos, uv, inv.reshape(-1, 3), normals=_normals(w, grid, pos[:, 0], pos[:, 1]), collide=col)
 
     lake = np.array([q.lake for q in s.patches])[label]

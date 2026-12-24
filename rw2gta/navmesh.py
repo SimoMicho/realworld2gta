@@ -27,7 +27,7 @@ MAX_VERTS = 8
 NOTHING = 0x3FFF, 0x7FFF  # area and polygon id of "no neighbour"
 PAVEMENT, STEEP = 4, 64                             # PolyFlags0, with 1 = small, 2 = large
 SPAWN, ROAD, BORDER = 1 << 9, 1 << 10, 1 << 11      # PolyFlags1, density in bits 14-16
-DENSITY = {"sidewalk": 2, "busy": 5, "park": 1}   # how many people appear; nobody does on lawns, drives and roads
+DENSITY = {"sidewalk": 1, "busy": 3}   # how many people appear, as in the game itself: 1 in suburbs, 3 at shops, 0 off the pavement
 VFT = {"root": 0x4061E7E8, "vertices": 0x4061E8F8, "indices": 0x4061E8D8, "edges": 0x4061E8E8, "polys": 0x4061E8C8}
 
 
@@ -58,6 +58,7 @@ def _faces(w, origin):
     faces = shapely.get_parts(shapely.polygonize([net]))
     faces = faces[shapely.area(faces) > 0.02]
     probe = shapely.point_on_surface(faces)
+    ground["sidewalk"] = ground["sidewalk"].difference(ground["road"])
     kind = np.full(len(faces), "", dtype=object)
     for n in reversed(names):
         shapely.prepare(ground[n])
@@ -69,7 +70,7 @@ def _faces(w, origin):
     parks = shapely.union_all([a.poly for a in w.areas if a.cls in ("park", "garden", "playground", "pedestrian")])
     if not parks.is_empty:
         shapely.prepare(parks)
-        kind[(kind == "grass") & shapely.contains(parks, probe)] = "park"
+        kind[(kind == "concrete") & shapely.contains(parks, probe)] = "sidewalk"      # paths and squares, not the lawn
     shops = [b.poly for b in w.buildings if b.kind in ("commercial", "office", "civic", "apartments")]
     if shops:
         near = np.unique(shapely.STRtree(shops).query(probe, predicate="dwithin", distance=30.0)[0])

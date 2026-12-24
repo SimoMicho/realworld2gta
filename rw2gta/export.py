@@ -19,6 +19,9 @@ from .mesh import MeshBuilder
 # navmesh grid (-6000..9000) and the path-node grid (-8192..8192).
 ORIGIN = (6300.0, -1500.0, 0.0)
 SHADER = "default.sps"
+# The clear water of the game's own swimming pools, with the values of its files. It has no texture and is drawn after solid things.
+POOL_WATER = dict(shader="water_poolenv.sps", render_bucket=6, parameters={
+    "FogColor": (0.2235, 0.4863, 0.5765, 0.075), "SpecularFalloff": 2000.0, "SpecularIntensity": 10.0, "RippleScale": 0.2, "RippleBumpiness": 0.5})
 
 
 @dataclasses.dataclass
@@ -40,7 +43,8 @@ def _mesh_inputs(mesh: MeshBuilder, c, mats: dict):
     for mat, _, pos, uv, nrm, col, tris in mesh.merged():
         p = pos - c
         lo, hi = np.minimum(lo, p.min(0)), np.maximum(hi, p.max(0))
-        mats.setdefault(mat, YdrMaterialInput(name=mat, shader=SHADER, textures={"DiffuseSampler": mat}))
+        mats.setdefault(mat, YdrMaterialInput(name=mat, **POOL_WATER) if mat == "water" else
+                        YdrMaterialInput(name=mat, shader=SHADER, textures={"DiffuseSampler": mat}))
         out.append(YdrMeshInput(positions=_v3(p), indices=tris.ravel().tolist(), material=mat, normals=_v3(nrm),
                                 texcoords=[[Vector2(*q) for q in uv.tolist()]], colours0=[tuple(q) for q in col.tolist()]))
     return out, lo, hi

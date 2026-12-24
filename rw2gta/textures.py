@@ -163,6 +163,10 @@ def _gravel(r, base=(136, 130, 120)):
     return _mix(img, (70, 66, 60), np.clip(-stones - 1.1, 0, 1) * 0.7)
 
 
+def _gravel_of(base):
+    return lambda r: _gravel(r, base)
+
+
 def _soil(base, grain=0.07):
     return lambda r: _paint(base, (band(r, 256, 40, 128), grain), (band(r, 256, 16, 40), grain * 0.45))
 
@@ -174,8 +178,7 @@ def _rock(r):
 
 
 def _water(r):
-    w = band(r, 256, 7, 26)
-    return _paint((46, 72, 78), (w, 0.10), (np.clip(w - 1.2, 0, 2), 0.25), (band(r, 256, 30, 90), 0.04))
+    return _paint((92, 134, 140), (band(r, 256, 7, 26), 0.03))        # only for the preview, the game has a shader for water
 
 
 def _pool(r):
@@ -202,6 +205,8 @@ GROUND = {
     "curb": lambda r: _paint((174, 171, 163), (band(r, 256, 30, 128), 0.045)),
     "grass": _grass, "forest": _forest, "gravel": _gravel, "rock": _rock, "water": _water, "pool": _pool,
     "dirt": _soil((122, 102, 76), 0.09), "sand": _soil((198, 180, 142), 0.045), "seabed": _soil((116, 108, 84), 0.08),
+    "chalk": _mark((214, 216, 206)), "bark": _gravel_of((124, 88, 58)),
+    "court_blue": _soil((62, 92, 122), 0.02), "court_green": _soil((66, 104, 78), 0.02), "court_red": _soil((142, 74, 58), 0.03),
     "planks": _planks, "steel": _soil((92, 98, 102), 0.02),
 }
 

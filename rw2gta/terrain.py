@@ -56,6 +56,9 @@ def grade(w: World) -> None:
         level = np.where(np.isnan(flat[which]), w.dem.ravel() - 0.5, flat[which])
         w.water_z.ravel()[near] = level[near]
         land = np.where(near.reshape(x.shape), np.maximum(land, w.water_z + 0.15), land)
+        bank = w.water_z + 0.15 + 0.3 * np.maximum(far.reshape(x.shape) - w.dem_step, 0.0)      # lawns run down to the pond, no walls
+        built = w.city[1] > 0.5 if w.city else np.zeros(x.shape, bool)
+        land = np.where(near.reshape(x.shape) & ~built, np.minimum(land, bank), land)
     piers = [a.poly.buffer(3) for a in w.areas if a.cls == "pier"]
     piers += [b.poly.buffer(4) for b in w.buildings] if wet.any() else []
     if piers and wet.any():
@@ -69,7 +72,9 @@ def grade(w: World) -> None:
         w.land = np.where((shore < 6) & ~beach & ~np.isfinite(lake_shore) & (w.city[1] > 0.5 if w.city else True), np.maximum(w.land, 1.5), w.land)
     _footbridges(w)
     sea_bed = -np.minimum(0.7 + np.where(np.isfinite(shore), shore, 50.0) * 0.25, 12.0)
-    lake_bed = w.water_z - 0.35 - np.minimum(np.where(np.isfinite(lake_shore), lake_shore, 50.0) * 0.2, 1.6)
+    lake_bed = w.water_z - 0.3 - np.minimum(np.where(np.isfinite(lake_shore), lake_shore, 50.0) * 0.12, 0.7)   # one can wade, not swim
+    if w.pools:
+        lake_bed = np.where(np.isfinite(_distance(pts, w.pools, 3.0)[1]).reshape(x.shape), w.water_z - 1.0, lake_bed)
     w.bed = np.where(np.isfinite(lake_bed) & (in_lake | ~wet), lake_bed, sea_bed)
     w.dem = np.where(wet, w.bed, w.land)
     for r in w.roads:

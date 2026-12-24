@@ -35,6 +35,7 @@ ROAD_WIDTH = {
 WATER_WIDTH = {"river": 24.0, "canal": 12.0, "stream": 3.0}  # of rivers mapped as a line only
 DRIVABLE = {"motorway", "trunk", "primary", "secondary", "tertiary", "residential",
             "unclassified", "living_street", "service"}
+PUDDLE = 90.0               # m2; smaller waters only look like a hole in the ground
 STREETS = DRIVABLE - {"service", "motorway"}
 
 
@@ -84,6 +85,7 @@ class Building:
 class Area:
     poly: Polygon
     cls: str
+    sport: str = ""             # of a pitch
 
 
 @dataclasses.dataclass
@@ -118,6 +120,7 @@ class World:
         self.areas: list[Area] = []
         self.features: list[Feature] = []
         self.water = Polygon()                  # all open water
+        self.pools: list[Polygon] = []          # swimming pools, part of `water` as well
         self.lakes: list[tuple[Polygon, float | None]] = []  # inland part of it: (polygon, level or None if it slopes)
         self.layers: dict[str, Polygon] = {}    # ground cover by name, set by ground.build
         self.strata = None                      # ground.Strata, set by ground.build
@@ -314,6 +317,8 @@ def _kind(b: dict, area: float, landuse: str) -> str:
         return "industrial"
     if landuse in ("commercial", "retail"):
         return "commercial"
+    if landuse == "residential" and area < 800:              # villas
+        return "house"
     return "house" if area < 260 else ("commercial" if area < 1500 else "industrial")
 
 
@@ -356,8 +361,8 @@ def load_vectors(w: World, cache: Path, release: str | None = None, progress=lam
     for r in raw["water"]:
         g, cls = geom(r), r["class"] or ""
         if r["subtype"] in ("physical", "spring") or cls == "swimming_pool":
-            if cls == "swimming_pool" and g.geom_type.endswith("Polygon"):
-                w.areas += [Area(p, "swimming_pool") for p in _polys(g.intersection(ext))]
+            if cls == "swimming_pool" and g.geom_type.endswith("Polygon") and ext.contains(g) and not len(built.query(g, predicate="intersects")):
+                w.pools += [p for p in _polys(g) if p.area > 8]
             continue
         if g.geom_type.endswith("LineString"):
             if cls not in WATER_WIDTH or len(built.query(g, predicate="intersects")):
@@ -370,14 +375,15 @@ def load_vectors(w: World, cache: Path, release: str | None = None, progress=lam
             w.areas += [Area(p, "riverbed") for p in parts]
         else:
             waters += parts
-    w.water = shapely.make_valid(unary_union(waters)) if waters else Polygon()
+    waters = [p for p in _polys(unary_union(waters)) if p.area > PUDDLE] if waters else []
+    w.water = shapely.make_valid(unary_union(waters + w.pools)) if waters + w.pools else Polygon()
 
     for kind in ("land_use", "land"):
         for r in raw[kind]:
             g = geom(r)
             if g.geom_type.endswith("Polygon"):
                 for p in _polys(g.intersection(ext)):
-                    w.areas.append(Area(p, r["class"] or r["subtype"]))
+                    w.areas.append(Area(p, r["class"] or r["subtype"], dict(r.get("source_tags") or {}).get("sport") or ""))
             elif g.geom_type == "Point" and r["class"] == "tree" and ext.contains(g):
                 w.features.append(Feature(g.x, g.y, "tree"))
     for r in raw["infrastructure"]:
@@ -423,6 +429,27 @@ def load_vectors(w: World, cache: Path, release: str | None = None, progress=lam
                 r["facade_color"] or "", r["facade_material"] or "", r["roof_color"] or "",
                 float(r["min_height"] or 0), (r["names"] or {}).get("primary") or "", float(r["roof_height"] or 0))
             w.buildings += _in_parts(whole, [(q, [g for g in _polys(geom(q)) if g.area > 4 and ext.contains(g)]) for q in parts.get(r["id"], ())])
+    widen_main_streets(w)
+
+
+def widen_main_streets(w: World, wide=15.2) -> None:
+    """Two lanes each way where that is likely. The map data has no lane counts, but a street whose other stretch has
+    separate carriageways with several lanes keeps them where the middle strip ends, and so do North American highways.
+    """
+    split = {r.name for r in w.roads if r.name and r.oneway and r.cls in ("trunk", "primary", "secondary") and r.width > 7.5}
+    america = 24 < w.lat0 < 72 and -170 < w.lon0 < -52
+    walls = shapely.STRtree([b.poly for b in w.buildings])
+    groups: dict[str, list[Road]] = {}
+    for r in w.roads:
+        usual = abs(r.width - ROAD_WIDTH.get(r.cls, 0)) < 0.01
+        if usual and not r.oneway and (r.name in split and r.cls in ("trunk", "primary", "secondary", "tertiary") or america and r.cls in ("trunk", "primary")):
+            groups.setdefault(r.name or r.id, []).append(r)
+    for rs in groups.values():
+        pts = np.concatenate([shapely.get_coordinates(shapely.segmentize(shapely.linestrings(r.line), 5.0)) for r in rs])
+        close = np.unique(walls.query(shapely.points(pts), predicate="dwithin", distance=wide / 2 + 2)[0]) if len(w.buildings) else ()
+        if len(close) < 0.05 * len(pts):                     # a narrow old street stays as it is
+            for r in rs:
+                r.width, r.lanes = wide, 4
 
 
 def finalize_heights(w: World) -> None:
@@ -439,7 +466,8 @@ def finalize_heights(w: World) -> None:
             z = np.atleast_1d(w.height(p.representative_point().x, p.representative_point().y))
         bodies.append((p, float(np.median(z)), float(np.ptp(np.percentile(z, (10, 90))))))
     main = max(bodies, key=lambda b: b[0].area, default=None)
-    if main and main[0].area > 0.015 * w.extent.area:
+    share = main[0].area / w.extent.area if main else 0       # a pond is no sea: it gets shallow water of its own
+    if share > 0.12 or share > 0.015 and main[0].distance(w.extent.exterior) < 1:
         w.z_shift = -main[1]
     else:
         main, w.z_shift = None, 4.0 - float(w.dem.min())

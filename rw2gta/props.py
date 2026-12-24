@@ -120,6 +120,9 @@ class Placer:
         self.edge = shapely.get_parts(self.road.segmentize(20.0).boundary)
         self.edge = shapely.STRtree(np.concatenate([_pieces(e) for e in self.edge])) if len(self.edge) else None
         self.area = w.extent.buffer(-1.5).difference(w.water.buffer(0.8, quad_segs=2))
+        play = [a.poly for a in w.areas if a.cls in ("pitch", "playground")]
+        if play:                                             # nothing stands on a sports field but its own goals
+            self.area = self.area.difference(shapely.union_all(play).buffer(1.0, quad_segs=2))
         shapely.prepare(self.road)
         shapely.prepare(self.area)
         self.items: list[tuple[str, float, float, float, float]] = []   # model, x, y, yaw, scale
@@ -279,8 +282,8 @@ def _green(w, p, rng, pal):
     """Forests, parks, gardens and open ground."""
     grass = cover(w, "grass", "forest")
     mapped = lambda names: shapely.union_all([a.poly for a in w.areas if a.cls in names]).intersection(grass)
-    forest, open_ = mapped(FOREST), mapped(OPEN)
-    park = mapped(PARK).difference(forest)
+    forest, open_ = mapped(FOREST), mapped(OPEN).buffer(3.5, quad_segs=2)       # crowns stay off the fields as well
+    park = mapped(PARK).difference(forest).difference(open_)
     for g in (grass, forest, open_, park):
         shapely.prepare(g)
     inside = lambda g, q: shapely.contains_xy(g, q[:, 0], q[:, 1]) if not g.is_empty else np.zeros(len(q), bool)
@@ -317,6 +320,43 @@ def _green(w, p, rng, pal):
     for name, x, y, turn, scale, room in plants:
         if not shapely.contains_xy(walks, x, y):
             p.add(name, x, y, turn, scale, room=room)
+
+
+def _parks(w, p, rng):
+    """Benches, bins and lamps along the paths of parks, picnic tables on the lawns, seats at playgrounds."""
+    parks = [a.poly for a in w.areas if a.cls in PARK]
+    if not parks:
+        return
+    green = shapely.union_all(parks)
+    shapely.prepare(green)
+    for r in w.roads:
+        if r.cls not in ("footway", "path", "pedestrian", "cycleway", "track") or r.bridge or r.tunnel:
+            continue
+        xy, to = _along(r.line, 4.0, r.width / 2 + 0.9)
+        if not len(xy):
+            continue
+        ok = shapely.contains_xy(green, xy[:, 0], xy[:, 1]) & p.clear(xy, wall=1.0, road=1.0)
+        for (x, y), a, c in zip(xy[ok], to[ok], rng.random(ok.sum())):
+            if c < 0.45:
+                p.add("prop_bench_01a", x, y, a - FRONT, room=1.4, same=26.0)
+            elif c < 0.6:
+                p.add("prop_bin_05a", x, y, a - FRONT, room=1.4, same=45.0)
+            elif c > 0.75:
+                p.add("prop_streetlight_03", x, y, a - FRONT, room=1.4, same=30.0)
+    for a in w.areas:
+        if a.cls in ("playground", "pitch"):                 # seats facing it
+            ring = shapely.LineString(shapely.buffer(a.poly, 1.6).simplify(0.8).exterior.coords)
+            for s in np.arange(4.0, ring.length, 19.0):
+                q = ring.interpolate(s)
+                c = a.poly.representative_point()
+                if p.clear([(q.x, q.y)], wall=1.0, road=1.0)[0]:
+                    p.add("prop_bench_01a", q.x, q.y, math.atan2(c.y - q.y, c.x - q.x) - FRONT, room=1.6, same=17.0)
+    lawn = green.intersection(cover(w, "grass")).difference(shapely.union_all([a.poly for a in w.areas if a.cls in OPEN]))
+    shapely.prepare(lawn)
+    q = _jitter(w, 30.0, rng)
+    q = q[shapely.contains_xy(lawn, q[:, 0], q[:, 1]) & p.clear(q, wall=4.0, road=3.0)] if not lawn.is_empty else q[:0]
+    for x, y in q[rng.random(len(q)) < 0.35]:
+        p.add("prop_picnictable_02", x, y, float(rng.random()) * 6.283, room=2.5)
 
 
 def _parking(w, rng):
@@ -375,6 +415,7 @@ def place(w, graph) -> Placer:
     _streets(w, p, rng, pal, busy)
     for x, y in getattr(w, "planters", ()):                  # islands between parking bays
         p.add(pal["street"][int(rng.integers(len(pal["street"])))], x, y, float(rng.random()) * 6.283, 0.8, room=2.0)
+    _parks(w, p, rng)
     _green(w, p, rng, pal)
     p.cars = _parking(w, rng)
     return p

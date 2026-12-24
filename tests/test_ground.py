@@ -8,7 +8,7 @@ import shapely
 from shapely.geometry import LineString, Point, Polygon, box
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from rw2gta import ground, pipeline, roads, terrain, textures  # noqa: E402
+from rw2gta import ground, pipeline, roads, terrain, textures, world  # noqa: E402
 from rw2gta.world import Area, Building, Feature, Road, World  # noqa: E402
 
 HALF = 200.0
@@ -133,6 +133,33 @@ def test_bridge_and_water():
     assert r.z.min() > 1.5 and W.height(-90, 0) < -1               # deck above, river bed below the sea level
     pos = np.concatenate([p for _, mat, _, p, *_ in parts() if mat == "water"])
     assert np.allclose(pos[:, 2], 30.0) and W.height(150, 150) < 29.7
+
+
+def test_people_layer_is_off_the_road():
+    assert W.layers["sidewalk"].area > 100 and W.layers["sidewalk"].intersection(W.layers["road"]).area < 1
+
+
+def test_parks_pools_and_lanes():
+    w = town()
+    w.areas += [Area(box(30, 70, 95, 110), "pitch", "soccer"), Area(box(100, 70, 128, 85), "pitch", "basketball"),
+                Area(box(-60, 120, -36, 131), "pitch", "tennis"), Area(box(100, 95, 125, 115), "playground"),
+                Area(box(120, -150, 180, -90), "pitch", "baseball")]
+    w.pools = [box(50, 150, 60, 155)]
+    w.water = w.water.union(w.pools[0])
+    w.lakes.append((w.pools[0], None))
+    w.roads.append(Road("half", np.array([(-190.0, 60), (-150, 60)]), "secondary", 8.25, 2, True, "Main"))
+    w.roads[2].name = "Main"
+    world.widen_main_streets(w)
+    assert w.roads[2].width == 15.2 and w.roads[0].width == 11.0
+    assert len([1 for at, _, c in roads.lane_plan(w.roads[2], True) if c == "mark_white" and abs(at) < 7]) == 2
+    got = {}
+    for mb in ground.build(w, pipeline.tiles_for(w)):
+        for mat, _, pos, uv, _, _, tris in mb.merged():
+            assert np.isfinite(pos).all() and np.isfinite(uv).all()
+            got.setdefault(mat, []).append(pos)
+    assert {"chalk", "bark", "dirt", "pool", "court_blue", "court_green", "b_t_red", "b_t_white"} <= set(got)
+    assert len(w.gear) == 2 + 2 + 1 + 1 + 1 + 1               # goals, hoops, net and its fence, playground, backstop
+    assert 0.7 < w.surface(55, 160) - w.height(55, 152.5) < 2.0
 
 
 def test_edge_reaches_sea_floor():
