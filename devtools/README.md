@@ -21,3 +21,4 @@ None of this ships with the app. These are quick scripts, kept because they answ
 
 `shading_and_tangents` (vertex colours, normal maps), `shader_registers`, `grass_batches`, `where_is_model`,
 `path_lanes`, `path_nodes`, `navmesh_density`, `pool_water`, `procedural_plants`, `minimap`.
+- `cam.sh`, `go.sh`, `drive.sh`: camera, player and a self-driving car in the running game, through `console.sh`.
