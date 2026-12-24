@@ -651,7 +651,12 @@ def parking(w: World, roadway, blocked):
     lots = unary_union([a.poly for a in w.areas if a.cls == "parking"])
     aisles = sorted((r for r in w.roads if _aisle(r) and not r.bridge and not r.tunnel), key=lambda r: -stations(r.line)[-1])
     paved = unary_union([lots] + [_corridor(r, AISLE - r.width / 2) for r in aisles])
-    paved = paved.buffer(2).buffer(-2).difference(roadway).difference(blocked)
+    paved = paved.buffer(2).buffer(-2)
+    try:
+        paved = paved.difference(roadway).difference(blocked)
+    except shapely.errors.GEOSException:                     # nearly touching outlines, as in Hong Kong: millimetres decide
+        flat = lambda g: shapely.union_all([p for p in shapely.get_parts(shapely.get_parts(shapely.make_valid(g))) if p.geom_type == "Polygon"], grid_size=0.001)
+        paved = shapely.difference(flat(paved), shapely.union(flat(roadway), flat(blocked), grid_size=0.001), grid_size=0.001)
     free = unary_union([lots, *[LineString(r.line).buffer(AISLE, cap_style="flat") for r in aisles]]).intersection(paved)
     rows = []
     for r in aisles:
