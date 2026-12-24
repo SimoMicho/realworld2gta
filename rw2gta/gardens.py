@@ -31,7 +31,9 @@ CUSTOM = {
     "med": (0.9, "render render hedge chain", 0.8, "lowrender lowrender lowhedge"), "france": (0.9, "hedge hedge render chain", 0.75, "lowrender lowhedge hedge"),
     "europe": (0.85, "hedge hedge chain wood", 0.65, "lowhedge hedge rail lowrender"), "alps": (0.4, "rail hedge", 0.3, "rail lowhedge"),
     "balkan": (0.85, "chain wood render", 0.7, "chain lowrender"), "desert": (0.95, "render", 0.9, "render"),
-    "tropic": (0.75, "render block chain", 0.7, "lowrender render"), "asia": (0.85, "block hedge", 0.7, "lowrender lowhedge"), "flat": (0.85, "render block", 0.75, "lowrender render"),
+    "tropic": (0.75, "render block chain", 0.7, "lowrender render"), "asia": (0.85, "block hedge", 0.7, "lowrender lowhedge"), "south_asia": (0.8, "render block", 0.8, "render lowrender"), "latin": (0.9, "render block brick", 0.8, "render rail lowrender"), "china": (0.8, "render block", 0.6, "render lowrender"),
+    "russia": (0.9, "wood wood metal chain", 0.85, "wood rail metal"), "lowlands": (0.85, "hedge hedge wood", 0.75, "lowhedge lowhedge lowbrick"), "oceania": (0.95, "wood wood wood metal", 0.4, "lowbrick lowhedge rail"),
+    "cape": (0.95, "render block brick", 0.9, "render metal brick"), "levant": (0.8, "stone render", 0.8, "stone lowrender"), "flat": (0.85, "render block", 0.75, "lowrender render"),
 }
 HEIGHT = {"wood": 1.8, "chain": 1.25, "rail": 1.15, "block": 1.9, "brick": 1.8, "render": 2.0, "hedge": 1.7, "lowhedge": 0.95, "lowbrick": 0.8, "lowrender": 0.95,
           "metal": 1.5, "stone": 1.1}

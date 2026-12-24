@@ -10,7 +10,7 @@ import numpy as np
 import shapely
 from shapely.geometry import Point, Polygon
 
-from . import boats, plans, roofs, rooms, special, supports
+from . import boats, plans, roofs, rooms, special, styles, supports
 from .elevations import Elevation, Opening, bay_texture, mouldings
 from .facades import cell, pattern
 from .mesh import MeshBuilder
@@ -144,16 +144,17 @@ def _flat(sink: Sink, plan: Plan, tier: Tier, last: bool, hole, detail: bool):
 
 
 CROWNS = {"pyramidal": [(1, 0), (0, 1)], "cone": [(1, 0), (0, 1)], "dome": [(np.cos(a), np.sin(a)) for a in np.linspace(0, np.pi / 2, 7)],
+          "shikhara": [(1, 0), (0.97, 0.22), (0.86, 0.45), (0.68, 0.68), (0.44, 0.87), (0.2, 0.96), (0.26, 0.97), (0.26, 1.0), (0, 1.06)],
           "onion": [(1, 0), (0.98, 0.15), (0.86, 0.33), (0.6, 0.52), (0.3, 0.68), (0.1, 0.82), (0, 1)]}
 
 
-def _crown(sink: Sink, plan: Plan, ring, z, collide):
+def _crown(sink: Sink, plan: Plan, ring, z, collide, crown=None, skin=""):
     """Domes, onions and pyramids: the outline shrinks towards its middle on the way up."""
-    shape, high = plan.crown
+    shape, high = crown or plan.crown
     mid = np.asarray(Polygon(ring).centroid.coords[0])
     size = np.hypot(*(np.roll(ring, -1, 0) - ring).T)
     along = np.concatenate(([0], np.cumsum(size)))
-    skin = "b_r_" + (plan.look.skin if not plan.look.skin.startswith("tile") or shape == "pyramidal" else "seam_grey")
+    skin = skin or "b_r_" + (plan.look.skin if not plan.look.skin.startswith("tile") or shape == "pyramidal" else "seam_grey")
     reach, run = float(np.hypot(*(ring - mid).T).max()), 0.0
     for (k0, h0), (k1, h1) in zip(CROWNS[shape][:-1], CROWNS[shape][1:]):
         a, b = mid + (ring - mid) * k0, mid + (ring - mid) * k1
@@ -237,7 +238,7 @@ def _rooftop(sink: Sink, plan: Plan, deck, z):
         return None
 
     wall = plan.look.wall if pattern("b_w_" + plan.look.wall) != "curtain" else "concrete_dark"
-    if floors >= 3 and deck.area > 110 and (f := place(3.0, 4.2)):
+    if floors >= 3 and deck.area > 110 and plan.kind != "religious" and (f := place(3.0, 4.2)):
         f.box("b_w_" + wall, 0, 0, -2.1, 3.0, 2.5, 2.1, "fklr", "CONCRETE")
         f.box("b_t_grey", -0.1, 2.5, -2.2, 3.1, 2.65, 2.2, "fklrt", "CONCRETE")
         f.front("b_door", 1.0, 0.05, 1.9, 2.1, 2.12, cell("b_door", 4, 1))
@@ -249,9 +250,24 @@ def _rooftop(sink: Sink, plan: Plan, deck, z):
             if f := place(wide, 1.5):
                 f.box("b_hvac", 0, 0.2, -0.75, wide, high, 0.75, "fklrt")
                 f.box("b_t_dark", 0.1, 0, -0.65, wide - 0.1, 0.2, 0.65, "fklr")
+    if plan.where in ("south_asia", "latin", "desert", "tropic", "levant", "med") and plan.kind not in ("shed", "religious", "industrial"):
+        for _ in range(rnd.choice((1, 1, 2, 3)) if deck.area > 60 else 1):
+            if f := place(1.5, 1.5):
+                _cistern(f, rnd.choice({"south_asia": ("black", "black", "black", "white"), "latin": ("blue", "blue", "black"), "levant": ("white", "white", "black")}.get(plan.where, ("white", "blue", "black"))))
     for _ in range(min(5, 1 + int(deck.area / 120))):
         if f := place(0.4, 0.4):
             f.box("b_t_steel", 0, 0, -0.2, 0.4, rnd.uniform(0.5, 0.9), 0.2, "fklrt")
+
+
+def _cistern(f: Frame, tone: str):
+    """Plastic water tank on a low stand, as on every other roof between Mexico and Manila."""
+    c, n, mat = f.at(0.75, 0, 0), 8, "b_t_" + tone
+    f.box("b_t_concrete", 0.05, 0, -0.7, 1.45, 0.35, 0.7, "fklrt")
+    p = lambda k, z, r: (c[0] + np.cos(k * 2 * np.pi / n) * r, c[1] + np.sin(k * 2 * np.pi / n) * r, c[2] + z)
+    for r0, z0, r1, z1 in ((0.62, 0.35, 0.62, 1.45), (0.62, 1.45, 0.25, 1.68)):
+        for k in range(n):
+            f.sink.face(mat, [p(k, z0, r0), p(k + 1, z0, r0), p(k + 1, z1, r1), p(k, z1, r1)], [(0, 0), (0.4, 0), (0.4, -1), (0, -1)])
+    f.sink.face(mat, [p(k, 1.68, 0.25) for k in range(n)], [p(k, 0, 0.25)[:2] for k in range(n)])
 
 
 def _tank(f: Frame):
@@ -273,16 +289,50 @@ def _tank(f: Frame):
 def _church_tower(plan: Plan):
     """(frame corners, side, height) of the tower at the entrance, or None."""
     edge = next(e for e in plan.tiers[0].edges[0] if e.front)
-    if plan.kind != "religious" or plan.b.parent or plan.crown or plan.tiers[-1].top < 3.5 or edge.length < 6 or plan.b.poly.area < 140:
+    kind = styles.faith(plan.b, plan.where) if plan.kind == "religious" else ""
+    if kind in ("temple", "hall"):
         return None
-    side = float(np.clip(edge.length * 0.36, 3.2, 7.0))
+    if plan.kind != "religious" or plan.b.parent or plan.crown or plan.tiers[-1].top < (2.4 if kind == "mosque" else 3.5) or edge.length < (4 if kind == "mosque" else 6) or plan.b.poly.area < (60 if kind == "mosque" else 140):
+        return None
+    side = float(np.clip(edge.length * 0.36, 3.2, 7.0)) if kind == "church" else 2.4
     u = (edge.b - edge.a) / edge.length
     n = np.array((u[1], -u[0]))
     mid = (edge.a + edge.b) / 2 + n * 0.7
+    if kind == "mosque":                                     # a minaret at the corner
+        mid = edge.a + u * side / 2
     a = mid - u * side / 2
     ring = np.array([a, a + u * side, a + u * side - n * side, a - n * side])
     rise = plan.wings[0].rise if plan.wings else 0.0
+    if kind == "mosque":
+        return ring, side, plan.tiers[-1].top * 1.3 + 9.0
     return ring, side, (plan.tiers[-1].top + rise) * 1.12 + 3.5
+
+
+def _shrine(sink: Sink, plan: Plan, detail: bool):
+    """The dome of a mosque or the tower of an Indian temple, in the middle of a flat roof."""
+    if plan.kind != "religious" or plan.b.parent or plan.crown or plan.wings or plan.sheet or plan.b.poly.area < 60:
+        return
+    kind = styles.faith(plan.b, plan.where)
+    if kind not in ("mosque", "temple"):
+        return
+    body, z = Polygon(plan.tiers[-1].rings[0], plan.tiers[-1].rings[1:]), plan.z + plan.tiers[-1].top
+    c = body.centroid if body.buffer(-1.5).contains(body.centroid) else body.representative_point()
+    r = min(c.distance(body.boundary) * 0.72, 0.28 * body.area ** 0.5, 9.0)
+    if r < 1.2:
+        return
+    n = 16 if kind == "mosque" else 4
+    e = plan.tiers[0].edges[0][0]
+    turn = np.arctan2(*(e.b - e.a)[::-1]) + np.pi / n
+    ring = np.array([(c.x + r * np.cos(turn + a), c.y + r * np.sin(turn + a)) for a in np.arange(n) * 2 * np.pi / n])
+    wall, collide = "b_w_" + plan.look.wall, None if detail else "CONCRETE"
+    drum = 0.35 * r + 0.6
+    for i in range(n):
+        f = Frame(sink, ring[i], ring[(i + 1) % n], z)
+        f.front(wall, 0, 0, f.length, drum, 0.0, None, collide)
+    if kind == "mosque":
+        _crown(sink, plan, ring, z + drum, collide, ("dome", r), "b_r_" + ("seam_green", "seam_grey", "flat_light", "flat_light")[plan.seed % 4])
+    else:
+        _crown(sink, plan, ring, z + drum, collide, ("shikhara", 2.3 * r), wall)
 
 
 def _tower(sink: Sink, plan: Plan, detail: bool):
@@ -311,11 +361,11 @@ def _tower(sink: Sink, plan: Plan, detail: bool):
         for z0, z1, d in ((high - 0.3, high, 0.22), (high - 3.9, high - 3.7, 0.12)):
             ring_box(sink, trim, ring, offset(ring, d), plan.z + z0, plan.z + z1)
     eave = offset(ring, 0.28)
-    tip = (*ring.mean(0), top + side * (1.5 if look.pitch > 0.7 else 0.55))
+    tip = (*ring.mean(0), top + side * (1.5 if side < 3 or look.pitch > 0.7 else 0.55))
     run = float(np.hypot(side / 2, tip[2] - top))
     for i in range(4):
         a, b = eave[i], eave[(i + 1) % 4]
-        sink.face("b_r_" + look.skin, [(*a, top), (*b, top), tip], [(0, 0), (side, 0), (side / 2, -run)], None if detail else "ROOF_TILE")
+        sink.face("b_r_" + (look.skin if side > 2.5 else "seam_green"), [(*a, top), (*b, top), tip], [(0, 0), (side, 0), (side / 2, -run)], None if detail else "ROOF_TILE")
 
 
 # ---------------------------------------------------------------- whole buildings
@@ -341,6 +391,7 @@ def _detailed(sink: Sink, site: Site, plan: Plan):
     if plan.wings or plan.sheet:
         _pitched(sink, plan, True)
     _tower(sink, plan, True)
+    _shrine(sink, plan, True)
     for r in plan.rooms:
         rooms.draw(sink, plan, r)
     _underside(sink, site.w, plan)
@@ -400,6 +451,7 @@ def _simple(sink: Sink, site: Site, plan: Plan):
     if plan.wings or plan.sheet:
         _pitched(sink, plan, False)
     _tower(sink, plan, False)
+    _shrine(sink, plan, False)
     _underside(sink, site.w, plan, "CONCRETE")
 
 

@@ -167,11 +167,17 @@ def fill(w: World, cache: Path) -> int:
         fronts = _fronts(w)
         chosen = _choose(w, photos, fronts) if photos and fronts else {}
 
+        missed = []
+
         def look(n):
+            if len(missed) > 8:                              # that server is out of reach: do not knock at the door for minutes
+                return None
             try:
                 img = np.asarray(Image.open(io.BytesIO(overture._get(photos[n]["url"]))).convert("RGB"))
             except (OSError, ValueError):
+                missed.append(n)
                 return None
+            missed.clear()
             return measure(w, photos[n], img, [fronts[k] for k in chosen[n]])
 
         found, lost = {}, 0

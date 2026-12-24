@@ -97,8 +97,9 @@ can walk into, the F10 map with waypoint, route and directions. 60 frames per se
   so walls with a doorway get theirs from `solid_wall` (material `x_solid`, never drawn). Check first in the game: walking
   through a door, how bright rooms are by day and night (`rooms.SKY`, `INDOOR`), whether shop glass (`d_glass`, decal shader) looks
   right, frames per second downtown. No people inside, no navmesh, no lights of their own yet; door leaves are only a picture.
-- Still open here: roof colours outside the ten countries (idea: Sentinel-2, 10 m pixels), a look of its own for South Asia (Mumbai comes
-  out like Europe), Flanders' photo terms were not read (the page did not load).
+- `styles.py` picks a look by country (`COUNTRIES`), else by place on the globe (`_region`). `faith` decides church, mosque, Indian temple or
+  hall; without a word in the data it guesses from the region. `streets.small_homes`: tiny buildings are homes where the map is full of them.
+- Still open here: roof colours outside the ten countries (idea: Sentinel-2, 10 m pixels), Flanders' photo terms were not read (the page did not load).
 
 ## Lessons that cost time
 

@@ -13,7 +13,7 @@ from shapely.affinity import rotate, translate
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fivefury import read_ydr, read_ytd  # noqa: E402
 
-from rw2gta import aerial, buildings, facades, lidar, panorama, pipeline, roofs, rooms, rsc, styles  # noqa: E402
+from rw2gta import aerial, buildings, facades, lidar, panorama, pipeline, roofs, rooms, rsc, streets, styles  # noqa: E402
 from rw2gta.export import Asset, export  # noqa: E402
 from rw2gta.textures import to_gta  # noqa: E402
 from rw2gta.world import DEFAULT_FLOORS, Area, Building, Road, World  # noqa: E402
@@ -28,8 +28,9 @@ SHAPES = {
     "odd": lambda a, b: Polygon([(0, 0), (a, 0), (a * 1.2, b * 0.6), (a * 0.5, b), (0, b * 0.7)]),
 }
 ROOF_SHAPES = ("", "gabled", "hipped", "half_hipped", "gambrel", "mansard", "skillion", "flat", "dome", "onion", "pyramidal")
-PLACES = {"us": (46.2, -123.8), "us_sw": (34.0, -118.0), "uk": (52.5, -1.5), "europe": (49.9, 10.9), "france": (48.85, 2.35), "med": (41.9, 12.5), "nordic": (60.0, 15.0), "asia": (35.7, 139.7), "flat": (-23.0, -46.0), "us_midwest": (42.0, -88.0),
-          "us_mountain": (39.2, -106.8), "alps": (47.5, 13.6), "balkan": (50.0, 20.0), "desert": (24.7, 46.7), "tropic": (6.5, 3.4)}
+PLACES = {"us": (46.2, -123.8), "us_sw": (34.0, -118.0), "uk": (52.5, -1.5), "europe": (49.9, 10.9), "france": (48.85, 2.35), "med": (41.9, 12.5), "nordic": (60.0, 15.0), "asia": (35.7, 139.7), "us_midwest": (42.0, -88.0),
+          "us_mountain": (39.2, -106.8), "alps": (47.5, 13.6), "balkan": (50.0, 20.0), "desert": (24.7, 46.7), "tropic": (6.5, 3.4),
+          "south_asia": (18.9, 72.8), "latin": (19.4, -99.1), "china": (30.6, 104.0), "russia": (55.7, 37.6), "lowlands": (52.4, 4.9), "oceania": (-33.9, 151.2), "cape": (-33.9, 18.4), "levant": (31.9, 35.9)}
 
 
 def world(place="us", roof_shapes=("",), kinds=tuple(KINDS)) -> World:
@@ -113,6 +114,23 @@ def test_styles_name_real_materials():
                 known = {"wall": facades.WALLS, "base": facades.WALLS, "gable": facades.WALLS, "foot": facades.WALLS, "skin": facades.ROOFS, "deck": facades.ROOFS, "trim": facades.TRIMS}
                 for o in options.split() if field in known else ():
                     assert o == "same" or o in known[field], (region, kind, field, o)
+
+
+def test_regions():
+    for name, spot in PLACES.items():
+        assert styles.region(*spot) in (name, "europe") if name == "alps" else styles.region(*spot) == name, (name, styles.region(*spot))
+    named = " ".join(styles.COUNTRIES.values()).split()
+    assert len(named) == len(set(named)) and set(styles.COUNTRIES) <= set(styles.REGIONS)
+
+
+def test_small_homes():
+    """Forty huts without a class are homes, four garden sheds beside houses are not."""
+    w = world()
+    w.buildings = [Building(f"h{i}", box(7 * (i % 8), 7 * (i // 8), 7 * (i % 8) + 5, 7 * (i // 8) + 5), 3.0, 1, "shed", False) for i in range(40)]
+    w.buildings += [Building(f"s{i}", box(200 + 25 * i, 0, 204 + 25 * i, 4), 2.5, 1, "shed", False) for i in range(4)]
+    w.buildings += [Building(f"m{i}", box(200 + 25 * i, 10, 210 + 25 * i, 22), 6.0, 2, "house", False) for i in range(4)]
+    streets.settle(w)
+    assert [b.kind for b in w.buildings] == ["house"] * 40 + ["shed"] * 4 + ["house"] * 4
 
 
 def test_deterministic():

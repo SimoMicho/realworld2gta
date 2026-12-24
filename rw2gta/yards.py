@@ -94,7 +94,7 @@ def outbuildings(w: World) -> list:
     found: dict[int, list[int]] = {}
     for i, b in enumerate(w.buildings):
         size = b.poly.area
-        if b.kind not in ("house", "shed") or b.parent or size > 95 or (b.kind == "house" and b.height_known and b.height > 6):
+        if b.kind not in ("house", "shed") or b.dwelling or b.parent or size > 95 or (b.kind == "house" and b.height_known and b.height > 6):
             continue
         homes = [j for j in ways.houses.query(b.poly, predicate="dwithin", distance=BEHIND)
                  if j != i and w.buildings[j].kind == "house" and ways.polys[j].area > 1.5 * size]

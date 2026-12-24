@@ -645,6 +645,8 @@ class Elevation:
             f.box(t, o.s0 - w, z0, 0, o.s0, o.z1, d, "fl" if rich else "f")
             f.box(t, o.s1, z0, 0, o.s1 + w, o.z1, d, "fr" if rich else "f")
             f.box(t, o.s0 - w - 0.03, o.z1, 0, o.s1 + w + 0.03, o.z1 + w + 0.03, d + 0.02, "fb" if rich else "f")
+        elif style == "shade":                               # concrete slab against sun and monsoon
+            f.box("b_t_concrete", max(0, o.s0 - 0.2), o.z1 + 0.1, 0, min(self.length, o.s1 + 0.2), o.z1 + 0.18, 0.5 if self.edge.street > 0.8 else 0.25, "flrtb" if rich else "ftb")
         elif style == "lintel":
             f.box(t, o.s0 - 0.14, o.z1, 0, o.s1 + 0.14, o.z1 + 0.22, 0.04, "fb" if rich else "f")
         if rich and look.shutters != "none" and o.kind == "win" and o.z1 - o.z0 < 1.9 and self.edge.length > 3:

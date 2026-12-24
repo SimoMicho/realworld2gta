@@ -46,7 +46,25 @@ def era(area, corners, gap, sheds, floors) -> str:
     return "estate" if area > 215 else "ranch" if area > 165 else "postwar"
 
 
+def small_homes(w: World) -> None:
+    """Outbuildings are not much more frequent than houses. Where the map is full of small buildings that nobody has classified, people
+    live in them: they become houses, and `yards` does not make garages of them."""
+    tiny = [b for b in w.buildings if b.kind in ("house", "shed") and not b.known and not b.special and not b.parent and 12 <= b.poly.area < 95]
+    large = [b.poly.centroid for b in w.buildings if b.kind != "shed" and not b.parent and b.poly.area >= 95]
+    if len(tiny) < 12:
+        return
+    small, large = shapely.STRtree([b.poly.centroid for b in tiny]), shapely.STRtree(large) if large else None
+    for b in tiny:
+        spot = b.poly.centroid
+        around = len(small.query(spot, predicate="dwithin", distance=60.0))
+        if around >= 10 and around > 2 * (len(large.query(spot, predicate="dwithin", distance=60.0)) if large else 0):
+            b.kind, b.dwelling = "house", True
+            if not b.height_known:
+                b.height = max(b.height, 3.2 * b.floors)
+
+
 def settle(w: World) -> None:
+    small_homes(w)
     homes = [b for b in w.buildings if b.kind in ("house", "apartments") and not b.special and not b.parent and b.min_height == 0 and b.poly.area > 35]
     if not homes:
         return

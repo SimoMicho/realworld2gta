@@ -93,6 +93,7 @@ class Building:
     model: str = ""             # shared by houses of one design in different colours, see `streets`
     era: str = ""               # old | postwar | ranch | estate
     seen_from_above: bool = False    # the roof colour comes from an aerial photo
+    dwelling: bool = False      # small, but surely no garage
     wall_seen: tuple = ()       # wall colour in a street photo
     scan: object = None         # lidar.Scan: the roof as a laser saw it
     special: str = ""           # not a building with walls and windows, see `special`
