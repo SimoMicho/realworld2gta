@@ -40,6 +40,7 @@ class App:
         self.job: dict = {}             # state shown in the window
         self.process: subprocess.Popen | None = None
         self.asked, self.answers = 0.0, {}
+        self.seen = time.time()         # last sign of life of the window
         try:
             self.settings = json.loads(self.settings_file.read_text("utf-8"))
         except (OSError, ValueError):
@@ -226,6 +227,7 @@ def handler(app: App):
             """Other web pages open in a browser must not be able to use this server."""
             if self.headers.get("Host") != f"127.0.0.1:{self.server.server_port}":
                 return self.reply(b'{"error":"wrong host"}', code=403)
+            app.seen = time.time()
             try:
                 work()
             except (ConnectionError, TimeoutError):

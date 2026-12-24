@@ -5,11 +5,14 @@ import os
 import subprocess
 import sys
 import time
+import traceback
 import urllib.request
 import webbrowser
 from pathlib import Path
 
 from .server import PORT, serve
+
+CLOSED_AFTER = 150                 # seconds without a sign of life
 
 
 def edge() -> Path | None:
@@ -36,27 +39,38 @@ def show(exe: Path, url: str, data: Path) -> None:
                     "--no-first-run", "--no-default-browser-check", "--disable-sync"])
 
 
-def main() -> None:
-    data = Path(os.environ.get("RW2GTA_DATA") or Path(os.environ.get("LocalAppData") or Path.home()) / "RealWorld2GTA")
-    data.mkdir(parents=True, exist_ok=True)
+def run(data: Path) -> None:
     note, exe = data / "address.txt", edge() if sys.platform == "win32" else None
     if exe and (url := already_open(note)):
         return show(exe, url, data)
     app, server = serve(data, int(os.environ.get("RW2GTA_PORT", PORT)))
     url = f"http://127.0.0.1:{server.server_port}/"
     note.write_text(url)
+    print(time.strftime("%Y-%m-%d %H:%M:%S"), "serving", url, "window:", exe or "default browser", flush=True)
     if exe:
         show(exe, url, data)
-        while app.busy():               # a closed window does not break off an installation
-            if app.job["kind"] == "generate":
-                app.cancel()
-            time.sleep(0.2)
-    else:
-        if not os.environ.get("RW2GTA_NO_WINDOW"):
-            webbrowser.open(url)
-        print(url, flush=True)
-        while True:
-            time.sleep(3600)
+        print(time.strftime("%H:%M:%S"), "Edge handed over or closed", flush=True)
+    elif not os.environ.get("RW2GTA_NO_WINDOW"):
+        webbrowser.open(url)
+    # Edge may pass the window on to another process and end at once, so the page itself tells whether it is open.
+    # It asks for news all the time, at least once a minute while it is in the background.
+    while not exe or time.time() - app.seen < CLOSED_AFTER or app.job.get("kind") not in (None, "generate") and app.busy():
+        time.sleep(1)
+    app.cancel()
+
+
+def main() -> None:
+    data = Path(os.environ.get("RW2GTA_DATA") or Path(os.environ.get("LocalAppData") or Path.home()) / "RealWorld2GTA")
+    data.mkdir(parents=True, exist_ok=True)
+    if sys.platform == "win32":                              # pythonw has no console: keep what it says in a file
+        sys.stdout = sys.stderr = open(data / "app.log", "a", encoding="utf-8", buffering=1)
+    try:
+        run(data)
+    except Exception as e:
+        traceback.print_exc()
+        if sys.platform == "win32":
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, f"The app could not start.\n\n{type(e).__name__}: {e}\n\nDetails: {data / 'app.log'}", "RealWorld2GTA", 16)
 
 
 if __name__ == "__main__":
