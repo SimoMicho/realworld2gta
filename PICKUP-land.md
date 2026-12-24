@@ -1,7 +1,6 @@
 # Pick-up note: land and nature (branch claude/project-thread-dkri4c)
 
-Paused 24 December 2026, before any generator code was written: VLAD wants two, at most three threads running at once, and buildings
-and roads go first. Continue when the coordinator says so. Delete this file when the work is merged.
+Paused again 24 December 2026, to save VLAD's usage (few threads at once). Continue when the coordinator says so. Delete this file when the work is merged.
 
 ## The job, for any place in the world
 Back yards from data instead of odd gaps; trees where they really are (example: behind a condominium in the Chicago
@@ -15,18 +14,23 @@ suburb); climates including extreme ones, with mountains and matching weather; t
 - VLAD's first Paris picture shows large buildings floating over a slope on blocks (foundations: buildings thread).
   The second shows a steep plank footbridge and a slab end standing out of a lawn (bridges: roads thread).
 
-## Data that can be reached without a key (listed; no pixels read yet)
-| Data | Where | Use |
-|---|---|---|
-| Canopy height, about 1 m, Meta/WRI v2 | `dataforgood-fb-data.s3.amazonaws.com/forests/v2/global/dinov3_global_chm_v2_ml3/chm/<10-digit quadkey>.tif` (v1: `forests/v1/alsgedi_global_v6_float/chm/`) | position and height of real trees |
-| ESA WorldCover 10 m, 2021 | `esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_N00E006_Map.tif` | bare, snow, shrub, crops, wetland |
-| Copernicus 30 m elevation | `copernicus-dem-30m.s3.amazonaws.com` | mountains where Terrain Tiles only have SRTM |
-| Koeppen-Geiger climate, about 3 km | PyPI `kgcpy` 1.1.8, `kgcpy/kmz_int_reshape.png` (450 KB; package BSD, data Rubel et al. 2016) | climate of a place, as an asset |
+## Done
+`rw2gta/raster.py` (new, nothing in the generator uses it yet) reads all three rasters by range request with numpy and zlib only:
+`canopy(w, cache)`, `cover(w, cache)`, `dem30(w, cache)`, each a `Picture` with `.value(x, y)` and `.smooth(x, y)` in local metres,
+or None without data. Read without errors, 1 to 4 s each on first use, for Chicago, Paris, Zermatt (46.02 7.749), Longyearbyen (78.22 15.65),
+Abu Dhabi (24.47 54.37) and Manaus (-3.1 -60.02). Tree heights above 2 m cover 23 % of the Chicago square and 12 % of Paris.
+`devtools/checks/tree_heights.py LAT LON SIZE PICTURE.png` draws tree heights with buildings and roads on top.
 
-Still to check: licences and credits of each, how the TIFFs are compressed, v2 quality against v1.
+Not yet done: **look at that picture** to confirm that the trees line up with houses and the condominium; no test in `tests/`;
+`dem30` returns None beyond 50 degrees latitude, where its files are narrower.
+
+- Canopy: Meta/WRI v2, `dataforgood-fb-data` bucket. CC BY 4.0 according to the catalogue the buildings thread read, credit needed.
+- ESA WorldCover 2021 and Copernicus GLO-30: check licence pages, then add credits to README, LICENSES.md and `attribution` in `pipeline.py`.
+- Climate: PyPI `kgcpy` 1.1.8, `kgcpy/kmz_int_reshape.png` (450 KB, about 3 km; package BSD, data Rubel et al. 2016). Not opened yet.
+- The buildings thread adds `lidar.py` (US laser scans, package lazrs) and offers its vegetation points; it also loads businesses into `w.places`.
 
 ## Plan
-1. A small reader for tiled GeoTIFFs by range request with numpy and zlib only (no new package without asking VLAD).
+1. Check the alignment picture and add a test for `raster.py` with a small made-up TIFF.
 2. Trees: peaks of the canopy height, clear of roofs and roads; heights choose model and scale; random planting only without data.
 3. Yards: plots from houses and streets, then fences, hedges, patios and sheds, never across drives or walks.
 4. Climate: class from the raster plus height above sea; ground colours, plants, snow line, weather and time.
