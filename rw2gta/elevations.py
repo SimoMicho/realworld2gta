@@ -117,7 +117,7 @@ class Elevation:
             for k in range(1, below + 1):
                 self._windows(-BASEMENT * k, -BASEMENT * (k - 1), -k)
         self._skin(bottom, wall_top, lv, below, top_real)
-        self._corners(bottom, top_real if painted else lv[-1])
+        self._corners(max(bottom, -BASEMENT * below - 0.02) if self.ground_tier else lv[0], top_real if painted else lv[-1])
         for o in self.openings:
             self._fill(o)
 
@@ -309,7 +309,11 @@ class Elevation:
     def _porch_gable(self, roof, s0, s1, z, deep, pitch):
         f = self.f
         p = lambda s, d: np.array(f.at(s, 0, d)[:2])
-        w = roofs.Wing(p(s0, -0.3), p(s0, deep), p(s1, -0.3), p(s1, deep), ("inside", "gable"), (s1 - s0) / 2 * pitch)
+        rise = (s1 - s0) / 2 * pitch
+        back = -0.3                                          # above low eaves it runs on into the main roof
+        if self.plan.wings:
+            back -= max(0.0, z + rise - self.tier.top) / max(self.look.pitch, 0.3)
+        w = roofs.Wing(p(s0, back), p(s0, deep), p(s1, back), p(s1, deep), ("inside", "gable"), rise)
         wall = self.trim if self.kind == "civic" else "b_w_" + (self.look.gable or self.look.wall)
         roofs.wing(self.sink, w, f.z + z, roof, self.trim, over=0.22, rake=0.2, gable=lambda _, g, line: g.wall(wall, line))
 
@@ -477,7 +481,7 @@ class Elevation:
         sill = look.sill
         if k == "industrial":
             sill = max(2.7, zb - za - 1.8)
-        h = min(self.h, zb - za - sill - (0.34 if zb < self.tier.top - 0.01 or look.cornice == "none" else 0.62))
+        h = min(self.h, zb - za - sill - (0.34 if zb < self.tier.top - 0.01 else {"none": 0.34, "plain": 0.55}.get(look.cornice, 0.85)))
         if h < 0.6:
             sill, h = 0.5, zb - za - 0.95
         if h < 0.45:
@@ -630,11 +634,10 @@ class Elevation:
 
     # ------------------------------------------------------------ corners
 
-    def _corners(self, bottom, top):
+    def _corners(self, low, top):
         kind, f, ln = self.look.corner, self.f, self.length
         if kind == "none" or ln < 1.6:
             return
-        low = max(bottom, -0.02) if self.ground_tier else self.tier.levels[0]
         e = self.edge
         if kind == "pilaster" and self.kind != "religious" and ln > 7 and e.street < 18 and len(self.tier.levels) > 2:
             centres, step = _split(ln, self.look.bay, 0.4)

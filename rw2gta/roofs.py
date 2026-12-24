@@ -134,6 +134,7 @@ def wings(ring: np.ndarray, pitch: float, end: str, max_rise: float, ridge=None)
     half = (m[3] - m[1] if mx else m[2] - m[0]) / 2
     rise = min(half * pitch, max_rise)
     out = [_fit_ends(_rect_wing(m, mx, (end, end), rise, 0.0, back))]
+    placed = [(mx, m)]
     for i, r in enumerate(rects[1:], 1):
         r = list(r)
         px, py = max(m[0] - r[0], r[2] - m[2]), max(m[1] - r[1], r[3] - m[3])
@@ -145,8 +146,16 @@ def wings(ring: np.ndarray, pitch: float, end: str, max_rise: float, ridge=None)
             r[hi], ends[1] = stop if stop is not None else m[lo] + 0.4, "inside"
         elif r[lo] >= m[lo] - 0.05:
             r[lo], ends[0] = stop if stop is not None else m[hi] - 0.4, "inside"
-        if r[hi] - r[lo] < 0.5:
+        side, far = 1 - lo, 3 - lo                            # across the ridge
+        for other_x, q in placed:                            # two gables in one plane would overlap: keep the uncovered part
+            if other_x == along_x and min(abs(q[lo] - r[lo]), abs(q[hi] - r[hi])) < 0.1 and q[side] < r[far] and q[far] > r[side]:
+                if q[side] <= r[side] + 0.05:
+                    r[side] = q[far]
+                elif q[far] >= r[far] - 0.05:
+                    r[far] = q[side]
+        if r[hi] - r[lo] < 0.5 or r[far] - r[side] < 0.5:
             continue
+        placed.append((along_x, r))
         h = (r[3] - r[1] if along_x else r[2] - r[0]) / 2
         w = _rect_wing(r, along_x, tuple(ends), min(h * pitch * 0.96, rise * 0.97), 0.03 * i, back)
         out.append(_fit_ends(w))
