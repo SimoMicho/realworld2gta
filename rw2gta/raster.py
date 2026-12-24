@@ -1,7 +1,7 @@
 """Free worldwide pictures of the ground: tree heights, land cover and elevation, read a few tiles at a time.
 
 All three are tiled, deflate-compressed GeoTIFFs in public buckets, so a place needs a few hundred kilobytes of files that
-are hundreds of megabytes long. Only what these files use is supported: one band, no old-style LZW or JPEG.
+are hundreds of megabytes long. Only what these files use is supported: bands one after the other, no old-style LZW or JPEG.
 
 - Tree canopy height, about 1 m, Meta and World Resources Institute (CC BY 4.0)
 - ESA WorldCover 2021, 10 m land cover (CC BY 4.0)
@@ -82,6 +82,7 @@ class Tiff:
         self.step, self.corner = (float(t[33550][0]), float(t[33550][1])), (float(t[33922][3]), float(t[33922][4]))
 
     def _tile(self, k: int) -> np.ndarray:
+        """Internal tile number `k`; with several bands those of the second follow all of the first."""
         n, size = self.tile, int(self.tags[325][k])
         if not size:
             return np.zeros((n, n), self.type)
@@ -94,13 +95,14 @@ class Tiff:
         a = np.frombuffer(raw, self.type).reshape(n, n)
         return np.cumsum(a, axis=1, dtype=self.type) if predictor == 2 else a
 
-    def window(self, x0: int, y0: int, x1: int, y1: int) -> np.ndarray:
+    def window(self, x0: int, y0: int, x1: int, y1: int, band: int = 0) -> np.ndarray:
         """Pixels [y0, y1) x [x0, x1), clipped to the picture by repeating nothing: outside is zero."""
         out, n, across = np.zeros((y1 - y0, x1 - x0), self.type.newbyteorder("=")), self.tile, -(-self.width // self.tile)
+        skip = band * across * -(-self.height // n)
         jobs = [(i, j) for i in range(max(y0, 0) // n, (min(y1, self.height) - 1) // n + 1)
                 for j in range(max(x0, 0) // n, (min(x1, self.width) - 1) // n + 1)]
         with cf.ThreadPoolExecutor(6) as pool:
-            for (i, j), t in zip(jobs, pool.map(lambda q: self._tile(q[0] * across + q[1]), jobs)):
+            for (i, j), t in zip(jobs, pool.map(lambda q: self._tile(skip + q[0] * across + q[1]), jobs)):
                 a, b, c, d = max(y0, i * n), min(y1, i * n + n, self.height), max(x0, j * n), min(x1, j * n + n, self.width)
                 out[a - y0:b - y0, c - x0:d - x0] = t[a - i * n:b - i * n, c - j * n:d - j * n]
         return out

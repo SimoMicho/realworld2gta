@@ -13,7 +13,7 @@ from shapely.affinity import rotate, translate
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fivefury import read_ydr, read_ytd  # noqa: E402
 
-from rw2gta import aerial, buildings, facades, lidar, panorama, pipeline, roofs, rooms, rsc, streets, styles  # noqa: E402
+from rw2gta import aerial, buildings, facades, lidar, measured, openbuildings, panorama, pipeline, roofs, rooms, rsc, streets, styles  # noqa: E402
 from rw2gta.export import Asset, export  # noqa: E402
 from rw2gta.textures import to_gta  # noqa: E402
 from rw2gta.world import DEFAULT_FLOORS, Area, Building, Road, World  # noqa: E402
@@ -131,6 +131,24 @@ def test_small_homes():
     w.buildings += [Building(f"m{i}", box(200 + 25 * i, 10, 210 + 25 * i, 22), 6.0, 2, "house", False) for i in range(4)]
     streets.settle(w)
     assert [b.kind for b in w.buildings] == ["house"] * 40 + ["shed"] * 4 + ["house"] * 4
+
+
+def test_heights():
+    """Fillers of an import give way to a measurement, real low houses do not, and the atlas is put right by mapped neighbours."""
+    e, n = openbuildings.utm(-79.387139, 43.642567, 17, False)      # the CN Tower in Toronto
+    assert abs(e - 630_084) < 3 and abs(n - 4_833_439) < 3
+    paris = measured.corrected([12.0], [(19.8, 12.1)] * 200)[0]
+    assert 13 < measured.corrected([12.0])[0] < 16 and 18 < paris < 21
+    w = world()
+    row = lambda name, i, y, height, known=True: Building(f"{name}{i}", box(14 * i, y, 14 * i + 10, y + 10), height, 1, "house", known, known=True)
+    w.buildings = [row("filler", i, 0, 3.76) for i in range(24)] + [row("floors", i, 20, 3.3) for i in range(24)] + [row("none", i, 40, 6.6, False) for i in range(24)]
+    old = openbuildings.load, measured.fetch
+    try:
+        openbuildings.load, measured.fetch = (lambda w, cache: lambda x, y: np.where(y < 60, 12.0, 0.0)), (lambda bbox, cache: np.zeros((0, 3)))
+        measured.fill(w, None)
+        assert {b.id.rstrip("0123456789"): round(b.height, 1) for b in w.buildings} == {"filler": 12.0, "floors": 3.3, "none": 12.0}
+    finally:
+        openbuildings.load, measured.fetch = old
 
 
 def test_deterministic():
