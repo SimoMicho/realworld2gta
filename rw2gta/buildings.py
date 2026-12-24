@@ -10,7 +10,7 @@ import numpy as np
 import shapely
 from shapely.geometry import Point, Polygon
 
-from . import boats, plans, roofs
+from . import boats, plans, roofs, supports
 from .elevations import Elevation, Opening, bay_texture, mouldings
 from .facades import cell, pattern
 from .mesh import MeshBuilder
@@ -320,8 +320,9 @@ def _tower(sink: Sink, plan: Plan, detail: bool):
 
 # ---------------------------------------------------------------- whole buildings
 
-def _underside(sink, plan, collide=None):
+def _underside(sink, w, plan, collide=None):
     if plan.raised:
+        supports.draw(sink, w, plan, collide is None)
         flat_face(sink, "b_t_concrete", Polygon(plan.tiers[0].rings[0], plan.tiers[0].rings[1:]), plan.z, collide, up=False)
 
 
@@ -333,17 +334,17 @@ def _detailed(sink: Sink, site: Site, plan: Plan):
             for e in edges:
                 count += 1
                 if e.length > 0.05:
-                    Elevation(sink, site, plan, tier, e, count, k == 0, last).draw(_wall_top(plan, tier, e, last))
-        mouldings(sink, plan, tier, last, k == 0)
+                    Elevation(sink, site, plan, tier, e, count, k == 0 and not plan.raised, last).draw(_wall_top(plan, tier, e, last))
+        mouldings(sink, plan, tier, last, k == 0 and not plan.raised)
         if not (last and (plan.wings or plan.sheet)):
             _flat(sink, plan, tier, last, None if last else plan.tiers[k + 1].rings[0], True)
     if plan.wings or plan.sheet:
         _pitched(sink, plan, True)
     _tower(sink, plan, True)
-    _underside(sink, plan)
+    _underside(sink, site.w, plan)
 
 
-def _simple(sink: Sink, plan: Plan):
+def _simple(sink: Sink, site: Site, plan: Plan):
     """Flat painted walls and bare roofs, with no two faces in the same plane."""
     look, z = plan.look, plan.z
     wall, bay = "b_w_" + look.wall, bay_texture(plan)
@@ -385,7 +386,7 @@ def _simple(sink: Sink, plan: Plan):
     if plan.wings or plan.sheet:
         _pitched(sink, plan, False)
     _tower(sink, plan, False)
-    _underside(sink, plan, "CONCRETE")
+    _underside(sink, site.w, plan, "CONCRETE")
 
 
 def _per_tile(w, tiles, progress, message, draw) -> list[MeshBuilder]:
@@ -416,4 +417,4 @@ def build(w: World, tiles, progress=lambda *_: None) -> list[MeshBuilder]:
 
 def build_lod(w: World, tiles, progress=lambda *_: None) -> list[MeshBuilder]:
     """Cheap buildings for the distance, with the collision of the walls and roofs."""
-    return _per_tile(w, tiles, progress, "Simplifying distant buildings", lambda sink, _, plan: _simple(sink, plan))
+    return _per_tile(w, tiles, progress, "Simplifying distant buildings", _simple)

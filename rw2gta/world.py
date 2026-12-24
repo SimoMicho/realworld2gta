@@ -77,6 +77,7 @@ class Building:
     name: str = ""
     roof_height: float = 0.0
     parent: str = ""            # id of the building this is a part of
+    family: str = ""            # shared by buildings that were built as one and so look alike
     front: tuple = ()           # point on the front wall, if something already decided which one it is
     garage: bool = False        # a garage of its own, with a drive to its door
 
@@ -327,7 +328,7 @@ def _in_parts(b: Building, parts) -> list[Building]:
     out = []
     for r, polys in parts:
         height = float(r["height"] or (r["num_floors"] or 0) * 3.3 or b.height)
-        low = float(r["min_height"] or 0)
+        low = float(r["min_height"] or (r["min_floor"] or 0) * 3.3)
         if height - low < 1:
             continue
         for i, p in enumerate(polys):
@@ -427,7 +428,7 @@ def load_vectors(w: World, cache: Path, release: str | None = None, progress=lam
             whole = Building(
                 r["id"], p, float(np.clip(height, 2.4, 600)), int(floors), kind, known, r["roof_shape"] or "",
                 r["facade_color"] or "", r["facade_material"] or "", r["roof_color"] or "",
-                float(r["min_height"] or 0), (r["names"] or {}).get("primary") or "", float(r["roof_height"] or 0))
+                float(r["min_height"] or (r["min_floor"] or 0) * 3.3), (r["names"] or {}).get("primary") or "", float(r["roof_height"] or 0))
             w.buildings += _in_parts(whole, [(q, [g for g in _polys(geom(q)) if g.area > 4 and ext.contains(g)]) for q in parts.get(r["id"], ())])
     widen_main_streets(w)
 

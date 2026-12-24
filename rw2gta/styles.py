@@ -100,6 +100,11 @@ ASIA = dict(wall="stucco_white stucco_grey stucco_tan siding_tan metal_white con
             sash="casement single", dormers="no", chimney="no", casing="none", porch="hood")
 FLAT = dict(wall=RENDER + " stucco_terracotta stucco_terracotta concrete_light", roof="flat flat flat gable", skin="tile_orange seam_grey", pitch="0.35", porch="stoop hood", chimney="no", dormers="no")
 
+# slabs and towers of the last seventy years look much the same everywhere
+MODERN = dict(wall="concrete_light concrete_light glass_grey glass_blue metal_white metal_grey stone_lime", base="", trim="steel grey dark", frame="dark white", sash="single", roof="flat",
+              cornice="none", band="yes no", casing="none", corner="none pilaster", arch="flat", size="2.0x1.6 1.6x1.7", bay="2.6 3.0", sill="0.85", shutters="none", balcony="no",
+              dormers="no", chimney="no", bayw="no", tower="plain", porch="hood", awning="none")
+
 REGIONS = {
     "us": dict(house=US_HOUSE, commercial=MAIN_STREET, shed=dict(skin=SHINGLES),
                apartments=dict(wall=BRICKS + " siding_cream siding_grey siding_tan siding_white", sash="double", casing="lintel board", cornice="plain bracket", tower="plain stepped"),
@@ -163,8 +168,8 @@ def _nearest(table, color, pattern=None):
 
 
 def seed(b: Building) -> np.random.Generator:
-    if b.parent:                                              # all parts of a building look alike
-        return np.random.default_rng(zlib.crc32(b.parent.encode()))
+    if b.parent or b.family:                                  # all parts of a building look alike
+        return np.random.default_rng(zlib.crc32((b.parent or b.family).encode()))
     p = b.poly.representative_point()
     return np.random.default_rng(zlib.crc32(f"{p.x:.0f},{p.y:.0f},{b.poly.area:.0f}".encode()))
 
@@ -182,6 +187,9 @@ def style(w: World, b: Building, rng: np.random.Generator, terraced=False) -> Lo
     if where == "us" and b.kind == "house" and terraced and b.floors >= 3:       # brownstones and row houses
         table |= dict(wall="brick_red brick_dark stone_brown stone_brown brick_brown stone_lime", roof="flat", cornice="bracket", corner="none", casing="lintel surround",
                       porch="stoop", garage="no", gable="", bayw="no no yes", foot="stone_brown", shutters="none")
+    if not b.parent and (b.min_height > 2.2 or b.floors > 9 or b.height > 34) and b.kind in ("civic", "commercial", "office", "apartments", "industrial"):
+        homes = b.kind == "apartments"                        # stands on pillars, or too tall for a traditional roof
+        table |= {k: v for k, v in MODERN.items() if not (homes and k in ("wall", "balcony", "sash"))} if where != "us" or b.min_height > 2.2 else {}
     look = Look()
     for f in dataclasses.fields(Look):
         options = str(table[f.name]).split() if f.name in table else []

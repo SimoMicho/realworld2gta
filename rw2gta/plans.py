@@ -10,7 +10,7 @@ import shapely
 from shapely.geometry import LineString, Point, Polygon
 from shapely.geometry.polygon import orient
 
-from . import roofs
+from . import roofs, supports
 from .shapes import offset_ok
 from .styles import Look, region, seed, style
 from .world import STREETS, Building, World
@@ -67,6 +67,8 @@ class Plan:
     attic: list[np.ndarray] | None = None                    # upper outline of a steep zinc storey on top
     door: float | None = None                                # entrance, metres along the front wall (set by `yards`)
     garage: tuple[float, float] | None = None                # middle and width of a garage door in the front wall
+    posts: list = dataclasses.field(default_factory=list)    # pillars and stair cores below a raised building (supports.design)
+    cores: list = dataclasses.field(default_factory=list)
 
     def basements(self, edge: Edge) -> int:
         """Storeys a slope exposes below the floor level on one side."""
@@ -76,7 +78,7 @@ class Plan:
 
     def shops(self, edge: Edge) -> bool:
         """Shopfronts face the street, but not up a long flight of steps."""
-        return self.kind == "commercial" and (edge.front or edge.street < 16) and edge.length > 2.6 and abs(sum(edge.ground)) < 2.6
+        return not self.raised and self.kind == "commercial" and (edge.front or edge.street < 16) and edge.length > 2.6 and abs(sum(edge.ground)) < 2.6
 
     def rnd(self, salt=0) -> random.Random:
         return random.Random(self.seed * 31 + salt)
@@ -94,6 +96,8 @@ class Site:
                 x, y = np.asarray(b.poly.exterior.coords).T
                 self.base[b.parent] = max(self.base.get(b.parent, -math.inf), float(np.max(w.height(x, y))) + 0.2)
         self.tree = shapely.STRtree(self.polys)
+        self.levels = {id(w.buildings[i]): z for i, z in supports.base_levels(w).items()}
+        self._ways = None
         streets = [r for r in w.roads if r.cls in STREETS and not r.tunnel and len(r.line) > 1] or \
                   [r for r in w.roads if r.drivable and len(r.line) > 1]
         self.lines = [LineString(r.line) for r in streets]
@@ -111,6 +115,15 @@ class Site:
             return True
         near = self.roads.query(poly.buffer(9))
         return all(self.lines[i].distance(poly) > self.widths[i] / 2 + street_gap for i in near)
+
+    def passages(self, poly):
+        """Roads and paths below a raised building, where no pillar may stand. None if there are none."""
+        if self._ways is None:
+            lines = [LineString(r.line) for r in self.w.roads if not r.tunnel and len(r.line) > 1]
+            self._ways = lines, [r.width / 2 for r in self.w.roads if not r.tunnel and len(r.line) > 1], shapely.STRtree(lines)
+        lines, half, tree = self._ways
+        hit = tree.query(poly, predicate="intersects")
+        return shapely.union_all([lines[i].buffer(half[i] + 0.7) for i in hit]) if len(hit) else None
 
     def neighbour_top(self, me: Building, p) -> float:
         """Roof height (above ground) of another building at a point, 0 if there is none."""
@@ -294,11 +307,11 @@ def make(site: Site, b: Building) -> Plan | None:
     z = max((max(ends) if kind in HOMELY else 0.7 * max(ends) + 0.3 * min(ends)) + raise_, hi + 0.1 - (0.9 if kind in HOMELY else 1.8))
     if kind == "shed" and poly.area < 40:                     # small enough to stand in the slope instead of on top of it
         z = min(z, (lo + hi) / 2 + 0.1)
-    raised = b.min_height > 2.2
+    raised = b.min_height > supports.RAISED
     if b.parent:
         z = site.base[b.parent]
     if raised:
-        z = (site.base[b.parent] if b.parent else lo) + b.min_height
+        z = site.base[b.parent] + b.min_height if b.parent else site.levels.get(id(b), lo + b.min_height)
 
     parapet = 0.0 if look.roof != "flat" else 0.35 if kind in ("house", "shed") else 0.9 if kind in ("commercial", "civic") else 0.7
     if attic:
@@ -334,6 +347,10 @@ def make(site: Site, b: Building) -> Plan | None:
         wg.party = (site.neighbour_top(b, ends[0] - d * 0.45) > 0, site.neighbour_top(b, ends[1] + d * 0.45) > 0)
     if party or kind == "shed":
         look.over = min(look.over, 0.2)
-    return Plan(b, kind, look, where, number, z, lo - z, tiers, wings, sheet, parapet, raised, crown, attic)
+    plan = Plan(b, kind, look, where, number, z, lo - z, tiers, wings, sheet, parapet, raised, crown, attic)
+    if raised:
+        long = max(edges, key=lambda e: e.length)
+        plan.posts, plan.cores = supports.design(site, b, poly, (long.b - long.a) / max(long.length, 0.1))
+    return plan
 
 
