@@ -10,7 +10,7 @@ import shapely
 import shapely.ops
 from shapely.geometry import box
 
-from . import buildings, chart, climate, decals, facades, ground, life, look, nature, preview, rooms, routes, signs, textures, world
+from . import buildings, chart, climate, decals, facades, ground, life, look, nature, night, preview, rooms, routes, signs, textures, world
 from .export import ORIGIN, Asset, export
 from .mesh import MeshBuilder
 
@@ -38,6 +38,8 @@ def make_texture(name: str, weather=None) -> np.ndarray:
         return climate.dress(name, make_texture(name), weather)
     if name == "d_glass":
         return rooms.glass()
+    if name.startswith("n_"):
+        return night.texture(name)
     if name.startswith("i_"):
         return rooms.texture(name)
     if name.startswith("d_"):
@@ -88,6 +90,7 @@ def _generate(w, out: Path, name: str, progress) -> dict:
     signs.build(w, tiles, g)
     look.shade(w, g, near, far)
     rooms.light(near)
+    night.paint([*near, *far])
     assets, coll = [], {}
     for i, t in enumerate(tiles):
         c = (t.centroid.x, t.centroid.y)
@@ -133,6 +136,7 @@ def _generate(w, out: Path, name: str, progress) -> dict:
     info["climate"] = {"zone": c.zone, "kind": c.group, "weather": c.weather, "snow": c.winter}
     if c.weather:
         info["plugin"] = info.get("plugin", []) + ["weather " + c.weather]
+    info["plugin"] = info.get("plugin", []) + rooms.lamps(w, ORIGIN)
     (out / "streets.txt").write_text(routes.text(w, ORIGIN), "ascii")
     (out / "map.json").write_text(json.dumps(info, indent=2))
     progress("Done", 1.0)

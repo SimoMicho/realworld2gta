@@ -10,7 +10,7 @@ import numpy as np
 import shapely
 from shapely.geometry import Point, Polygon
 
-from . import boats, plans, roofs, rooms, special, styles, supports
+from . import boats, night, plans, roofs, rooms, special, styles, supports
 from .elevations import Elevation, Opening, bay_texture, mouldings
 from .facades import cell, pattern
 from .mesh import MeshBuilder
@@ -479,8 +479,11 @@ def _per_tile(w, tiles, progress, message, draw) -> list[MeshBuilder]:
     for b in w.boats:
         for i in tree.query(b.poly.representative_point(), predicate="intersects")[:1]:
             boats.draw(sinks[i], w, b)
+    if detail:
+        w.lit = [[] for _ in tiles]
     out = []
-    for sink in sinks:
+    for sink, lit in zip(sinks, w.lit):
+        (night.windows if detail else night.distant)(sink, lit)
         mb = MeshBuilder()
         sink.flush(mb)
         out.append(mb)

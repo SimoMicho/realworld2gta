@@ -57,6 +57,14 @@ def signed_volume(mesh) -> float:
                for _, _, pos, _, _, _, t in mesh.merged())
 
 
+def test_windows_are_lit_at_night():
+    w = world("us", ("",))
+    tiles = [b.poly.buffer(0.01) for b in w.buildings]
+    near, far = buildings.build(w, tiles), buildings.build_lod(w, tiles)
+    count = lambda meshes: sum(len(t) for m in meshes for mat, _, _, _, _, _, t in m.merged() if mat.startswith("n_win"))
+    assert count(near) == count(far) > 20                    # the same windows from near and far
+
+
 def check_meshes(place, shapes, kinds=tuple(KINDS)):
     w = world(place, shapes, kinds)
     tiles = [b.poly.buffer(0.01) for b in w.buildings]
@@ -83,7 +91,7 @@ def check_meshes(place, shapes, kinds=tuple(KINDS)):
             low = min(pos[:, 2].min() for _, _, pos, *_ in mesh.merged())
             assert low < ground.min() + 0.01, f"floating: {what}"
         assert signed_volume(lod) > 0, f"inside out: {what}"
-        solid = {c for _, c in lod.parts}
+        solid = {c for m, c in lod.parts if not m.startswith("n_")}
         assert None not in solid and solid, what
         assert lod.triangle_count < 700 and hd.triangle_count < 16000, f"budget {what} {lod.triangle_count} {hd.triangle_count}"
     return sum(m.triangle_count for m in near), sum(m.triangle_count for m in far), {m for q in near + far for m, _ in q.parts}

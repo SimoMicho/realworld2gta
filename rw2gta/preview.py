@@ -55,7 +55,7 @@ def write(w, assets, images: dict, out: Path) -> None:
     groups: dict[str, list] = {}
     for a in assets:
         for mat, _, pos, uv, _, col, tris in (a.mesh if near or a.far is None else a.far).merged():
-            if mat != "x_solid":
+            if mat != "x_solid" and not mat.startswith("n_"):        # collision, and light of the night
                 groups.setdefault(mat, []).append((np.column_stack((pos, col[:, 0])), uv, tris))
     for mat, *part in _placed(w):
         groups.setdefault(mat, []).append((np.column_stack((part[0], np.full(len(part[0]), 0.8))), *part[1:]))

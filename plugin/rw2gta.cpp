@@ -3,7 +3,7 @@
 // While the player is there, a minimap of the town covers the game's empty radar. F10 opens a map over the whole screen, where a
 // click sets a waypoint; the fastest way there is drawn on both maps, with directions at every turn.
 // Reads <GTA>\rw2gta.txt: "x y z heading", the name of the place, "west north size" of the map picture, then optional lines
-// ("miles", "weather NAME") and the streets as rw2gta/routes.py writes them.
+// ("miles", "weather NAME", "room X Y Z REACH") and the streets as rw2gta/routes.py writes them.
 // Built without a Windows SDK: see plugin/build.sh.
 typedef unsigned long long u64;
 typedef unsigned long DWORD;
@@ -38,6 +38,8 @@ static char dir[600], text[8 << 20];
 static const char* place = "the generated map";
 static float target[4], home[4], chart[3];      // chart: west and north edge of the picture, its size in metres
 static bool miles = false;
+static float room[256][4];                      // lamps in rooms one can walk into: position and reach
+static int rooms = 0;
 static const char* weather = 0;                 // of the climate, or 0 for the game's own
 
 static u64 arg(float v) { return *(unsigned*)&v; }
@@ -112,6 +114,7 @@ static bool load() {
         q = route::cut(q);
         if (starts(line, "miles")) miles = true;
         if (starts(line, "weather ")) weather = line + 8;
+        if (starts(line, "room ") && rooms < 256) numbers(line + 5, room[rooms++], 4);
     }
     return true;
 }
@@ -300,6 +303,19 @@ static void draw_route(const Window& m, float aspect, float size) {
     }
 }
 
+// Driving against the route: a new route often begins behind the car.
+static bool wrong_way() {
+    u64 me = *call(0xD80958FC74E988A6);                             // PLAYER_PED_ID
+    if (real(*call(0xD5037BA82E12416F, me)) < 3) return false;      // GET_ENTITY_SPEED
+    float a[2], b[2];
+    route::place(travelled, a);
+    route::place(travelled + 10, b);
+    float d = route::gap(a, b);
+    if (d < 4) return false;
+    float x = real(*call(0x8BB4EF4214E0E6D5, me)), y = real(*call(0x866A4A5FAE349510, me));              // GET_ENTITY_FORWARD_X, _Y
+    return ((b[0] - a[0]) * x + (b[1] - a[1]) * y) / d < -0.7f;
+}
+
 static void draw_directions(float aspect) {
     if (!have_goal || !routed) return;
     int i = 0;
@@ -307,7 +323,10 @@ static void draw_directions(float aspect) {
     float total = route::along[route::length - 1];
     Writer line, rest;
     int way = 0;
-    if (i < route::turns) {
+    bool back = wrong_way();
+    if (back) {
+        line.add("Turn around");
+    } else if (i < route::turns) {
         const route::Turn& t = route::turn[i];
         static const char* words[] = {"Sharp left", "Turn left", "Keep left", "Straight on", "Keep right", "Turn right", "Sharp right"};
         way = t.way;
@@ -321,7 +340,7 @@ static void draw_directions(float aspect) {
     float x = 0.5f, y = 0.93f, w = 0.62f / aspect * 1.2f;
     rect(x, y, w, 0.075f, 10, 170);
     static const float angle[] = {-135, -90, -40, 0, 40, 90, 135};
-    shape("arrow", x - w / 2 + 0.04f / aspect, y, 0.045f, aspect, angle[way + 3], WHITE);
+    shape("arrow", x - w / 2 + 0.04f / aspect, y, 0.045f, aspect, back ? 180 : angle[way + 3], WHITE);
     label(x + 0.02f / aspect, y - 0.034f, 0.46f, line.to);
     label(x + 0.02f / aspect, y + 0.001f, 0.34f, rest.to, true, {200, 200, 200, 255});
 }
@@ -478,6 +497,19 @@ static void calm_water() {
     }
 }
 
+// The game's sun does not reach into rooms, and their own lamps are only pictures: this lights what stands inside.
+static void light_rooms() {
+    if (!rooms) return;
+    u64* q = call(0x3FEF770D40960D5A, *call(0xD80958FC74E988A6), 1);            // GET_ENTITY_COORDS
+    float me[2] = {real(q[0]), real(q[1])};
+    int lit = 0;
+    for (int i = 0; i < rooms && lit < 8; i++) {
+        if (route::gap(me, room[i]) > 45) continue;
+        call(0xF2A1B2771A01DBD4, room[i][0], room[i][1], room[i][2], 255, 214, 170, room[i][3], 2.0f);       // DRAW_LIGHT_WITH_RANGE
+        lit++;
+    }
+}
+
 static void main_loop() {
     if (!load()) return;
     scriptWait(8000);
@@ -492,6 +524,7 @@ static void main_loop() {
         draw_chart();
         guide();
         calm_water();
+        light_rooms();
         if (!key(0x78)) continue;
         if (!away) {
             u64* p = call(0x3FEF770D40960D5A, *call(0xD80958FC74E988A6), 1);         // GET_ENTITY_COORDS

@@ -514,6 +514,18 @@ LAYOUTS = {"shop": _shop, "clothes": _clothes, "barber": _barber, "cafe": _cafe,
 
 # ---------------------------------------------------------------- light and pictures
 
+def lamps(w, origin) -> list[str]:
+    """Lines for the plugin, which lights the rooms near the player: position of the lamp and how far it reaches."""
+    out = []
+    for plan in w.building_plans[1]:
+        for r in plan.rooms:
+            f, high = Frame(Sink(), r.edge.a, r.edge.b, plan.z + r.floor), r.high - r.floor
+            x, y, z = f.at((r.x0 + r.x1) / 2, high - 0.5, -WALL - r.deep / 2)
+            reach = max(r.x1 - r.x0, r.deep) / 2 + 2.5
+            out.append(f"room {x + origin[0]:.2f} {y + origin[1]:.2f} {z:.2f} {reach:.1f}")
+    return out
+
+
 def light(meshes) -> None:
     """Vertex colours inside: a little daylight, much lamp light. Runs after `look.shade`, which paints everything as if outside."""
     for mb in meshes:

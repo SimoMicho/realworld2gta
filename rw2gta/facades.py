@@ -101,7 +101,7 @@ def pattern(name: str) -> str:
 @functools.lru_cache(None)
 def metres(name: str) -> float:
     """Size in metres of one repeat of a tiling texture (1 for atlases, whose UVs are ready-made)."""
-    if name in ATLAS or name.startswith("b_l_") or pattern(name) == "curtain":
+    if name in ATLAS or name.startswith(("b_l_", "n_")) or pattern(name) == "curtain":
         return 1.0
     return _METRES.get(pattern(name), 1.0)
 
@@ -331,9 +331,9 @@ def _interior(img, kind, r):
     return img
 
 
-def _window(style, kind, frame, r, h=128, w=128):
+def _window(style, kind, frame, r, h=128, w=128, behind=None):
     f = np.asarray(frame, float)
-    img = _interior(_glass(h, w, r), kind, r)
+    img = _interior(_glass(h, w, r) if behind is None else behind, kind, r)
     m, b = 4, 9
     if style == "double":
         _rect(img, 0, h * 0.5 - 4, w, h * 0.5 + 4, f)

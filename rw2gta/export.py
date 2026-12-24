@@ -12,7 +12,7 @@ from fivefury import (ArchetypeAssetType, BoundMaterial, BoundMaterialType, DlcP
                       build_bound_from_triangles, create_ydr)
 from fivefury.ydr.defs import YdrLod
 
-from . import look, rsc
+from . import look, night, rsc
 from .mesh import MeshBuilder
 
 # Map centre in GTA world space. Empty ocean east of San Andreas, inside both the
@@ -50,6 +50,9 @@ def _mesh_inputs(mesh: MeshBuilder, c, mats: dict, plain=None):
             made = YdrMaterialInput(name=key, **POOL_WATER)
         elif mat.startswith("d_"):
             made = YdrMaterialInput(name=key, shader="decal.sps", render_bucket=2, textures={"DiffuseSampler": mat})
+        elif night.glow(mat):
+            made = YdrMaterialInput(name=key, shader="emissivenight_geomnightonly.sps" if mat.startswith("n_") else "emissivenight.sps",
+                                    textures={"DiffuseSampler": mat}, parameters={"emissiveMultiplier": night.glow(mat)})
         elif not lean and look.relief_of(mat):
             made = YdrMaterialInput(name=key, shader="normal.sps", textures={"DiffuseSampler": mat, "BumpSampler": mat + "_n"}, parameters=look.MATTE)
             rich = [Vector4(*q) for q in look.tangents(p, uv, nrm, tris).tolist()]
