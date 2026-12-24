@@ -4,6 +4,10 @@ The plane is partitioned into patches (paint, road, sidewalk, land cover, water)
 borders plus a regular grid are noded together and polygonised, so neighbouring triangles
 always share their vertices. Where two patches differ in height, such as kerbs, quays and
 bridge abutments, the shared edge gets a vertical face.
+
+Water: z = 0 is the game's own ocean, so the sea is just ground below zero. Lakes and rivers
+above it get a flat textured sheet without collision over a shallow bed; it only looks like
+water, nobody can swim in it. Tunnels are left out.
 """
 from __future__ import annotations
 
