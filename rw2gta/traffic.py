@@ -16,6 +16,8 @@ from shapely.geometry import LineString
 from fivefury import Vector2, Vector3
 from fivefury.ynd import YndJunction, YndLink, YndNetwork, YndNode, YndNodeSpecialType
 
+from .ground import CURB
+
 CELL, GRID_MIN, GRID_N = 512.0, -8192.0, 32
 STEP = 22.0          # longest gap between nodes
 MIN_GAP = 4.0        # nodes stay further apart than this
@@ -31,6 +33,11 @@ GROUP = 2                                   # value of nearly every vanilla node
 NO_BIG_VEHICLES = 32
 JUNCTION, HIGHWAY, ALLEY = 4, 64, 128 | 16 | 1   # alley: switched off (now and by default), not for GPS
 NARROW, INTO_DEAD_END, FROM_DEAD_END = 2, 4, 8
+
+
+def cover(w, *names):
+    """Union of the ground layers with these names, as far as they exist."""
+    return shapely.union_all([w.layers[n] for n in names if n in w.layers])
 
 
 @dataclasses.dataclass
@@ -68,8 +75,9 @@ class Graph:
     def __init__(self, w):
         self.xy: list[tuple[float, float]] = []
         self.links: list[Link] = []
-        surface = w.layers.get("road")
-        roads = [r for r in w.roads if r.drivable and not r.bridge and not r.tunnel and len(r.line) > 1]
+        decks = {id(d.road): d for d in getattr(getattr(w, "strata", None), "decks", ())}    # bridges that get built
+        roads = [r for r in w.roads if r.drivable and not r.tunnel and len(r.line) > 1 and (not r.bridge or id(r) in decks)]
+        self.deck: dict[int, object] = {}       # nodes on a bridge
         # connectors used by several roads, or in the middle of one, become shared nodes
         uses: dict[str, int] = {}
         for r in roads:
@@ -82,7 +90,10 @@ class Graph:
                 for key, at in r.connectors:
                     arms[key] = arms.get(key, 0) + (1 if at < 1e-6 or at > 1 - 1e-6 else 2)
                     main[key] = max(main.get(key, 0.0), r.width / 2)
-        area = w.extent.buffer(-2.0) if surface is None else surface.buffer(0.6).intersection(w.extent.buffer(-2.0))
+        area = w.extent.buffer(-2.0).difference(w.water)
+        area = area.difference(shapely.union_all([b.poly for b in w.buildings if b.min_height < 4.0]))
+        above = w.extent.buffer(-2.0)
+        shapely.prepare(above)
         shapely.prepare(area)
         ids: dict[object, int] = {}
         for k, r in enumerate(roads):
@@ -103,13 +114,18 @@ class Graph:
                 dist += [*inner, s[i]]
                 key += [(k, float(x)) for x in inner] + [stops[s[i]]]
             pts = shapely.get_coordinates(shapely.line_interpolate_point(line, dist))[:, :2]
-            inside = shapely.contains_xy(area, pts[:, 0], pts[:, 1])
+            deck = decks.get(id(r))
+            room = above if deck else area
+            inside = shapely.contains_xy(room, pts[:, 0], pts[:, 1])
+            free = shapely.covers(room, shapely.linestrings(np.stack((pts[:-1], pts[1:]), 1)))
             f, b, narrow, width = lanes(r)
             for i in range(len(pts)):
                 if inside[i] and key[i] not in ids:
                     ids[key[i]] = len(self.xy)
                     self.xy.append(tuple(pts[i]))
-                if i and inside[i] and inside[i - 1]:
+                if inside[i] and deck:
+                    self.deck[ids[key[i]]] = deck
+                if i and inside[i] and inside[i - 1] and free[i - 1]:
                     self._link(ids[key[i - 1]], ids[key[i]], r, f, b, narrow, width)
         self._connect()
         self._describe(w)
@@ -165,6 +181,7 @@ class Graph:
         for l in links:
             l.a, l.b = new[l.a], new[l.b]
         self.links = links
+        self.deck = {new[i]: d for i, d in self.deck.items() if i in new}
 
     def _describe(self, w):
         n = len(self.xy)
@@ -272,19 +289,19 @@ def _heightmap(w, surface, origin, centre, half):
 
 def _crossings(g, w):
     """Pairs of points on both sides of a street where pedestrians cross, one pair per junction arm."""
-    walks, road = w.layers.get("sidewalk"), w.layers.get("road")
-    if walks is None or road is None or walks.is_empty:
-        return []
+    walks = cover(w, "sidewalk", "drive")
     shapely.prepare(walks)
     out = []
     for i, arms in g.junction.items():
         reach = max(a.width for a in arms) / 2
         for a in arms:
-            mid = g.xy[i] + a.direction * (reach + 2.0)
             side = np.array((-a.direction[1], a.direction[0])) * (a.width / 2 + 1.1)
-            p = np.array((mid + side, mid - side))
-            if shapely.contains_xy(walks, p[:, 0], p[:, 1]).all():
-                out.append(p)
+            for back in (2.0, 4.0, 6.0, 8.0):       # behind the rounding of the corner
+                mid = g.xy[i] + a.direction * (reach + back)
+                p = np.array((mid + side, mid - side))
+                if shapely.contains_xy(walks, p[:, 0], p[:, 1]).all():
+                    out.append(p)
+                    break
     return out
 
 
@@ -301,7 +318,12 @@ def build(w, g: Graph, surface, origin) -> dict[str, bytes]:
         z = np.round((surface(xy[:, 0], xy[:, 1]) + origin[2]) * 32) / 32
         return np.column_stack((p, z))
 
+    def on_deck(deck):
+        return lambda x, y: deck.z(x, y) - CURB
+
     pos = place(g.xy)
+    for i, d in g.deck.items():
+        pos[i, 2] = np.round((on_deck(d)(*g.xy[i]) + origin[2]) * 32) / 32
     approach = {a.next for i in g.signals for a in g.junction[i] if a.inbound and len(g.near[a.next]) == 2}
     special = YndNodeSpecialType
     nodes = []
@@ -341,7 +363,7 @@ def build(w, g: Graph, surface, origin) -> dict[str, bytes]:
             movement_flags=NO_BIG_VEHICLES if RANK[road.cls] == 0 or road.cls == "living_street" else 0,
             state_flags=state, special=kind, speed=SPEED.get(road.cls, 1), distance_hash=run.get(i, 0),
             density=DENSITY[road.cls], dead_endness=7 if g.dead[i] else 0, links=links,
-            junction=_heightmap(w, surface, origin, g.xy[i], max(a.width for a in g.junction[i]) / 2 + 5.0)
+            junction=_heightmap(w, on_deck(g.deck[i]) if i in g.deck else surface, origin, g.xy[i], max(a.width for a in g.junction[i]) / 2 + 5.0)
             if i in g.junction else None))
     for p in _crossings(g, w):
         q = place(p)

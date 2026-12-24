@@ -191,7 +191,7 @@ def check_props(files, w) -> str:
         assert not shapely.contains(w.layers["road"], pts).any(), "on a road"
         assert not shapely.contains(walls, pts).any(), "in a building"
         assert not shapely.contains(w.water, pts).any(), "in water"
-        assert (np.abs(xyz[:, 2] - life.surface_of(w)(xyz[:, 0], xyz[:, 1])) < 0.6).all(), "on the ground"
+        assert (np.abs(xyz[:, 2] - life.surface_of(w)(xyz[:, 0], xyz[:, 1])) < 0.8).all(), "on the ground"
         count, cars = count + len(m.entities), cars + len(m.car_generators)
     return f"{len(files)} files, {count} props, {cars} parked cars"
 

@@ -17,6 +17,7 @@ import shapely
 from shapely.geometry import LineString
 
 from . import rsc
+from .traffic import cover
 
 CELL, GRID_MIN, GRID_N = 150.0, -6000.0, 100
 STEP = 15.0               # lines of the regular grid, so that polygons follow the terrain
@@ -34,14 +35,19 @@ VFT = {"root": 0x4061E7E8, "vertices": 0x4061E8F8, "indices": 0x4061E8D8, "edges
 
 def _faces(w, origin):
     """Non-overlapping walkable faces in local coordinates with their ground class."""
-    names = [n for n in ("sidewalk", "road", "grass", "concrete") if n in w.layers and not w.layers[n].is_empty]
+    walks, drive = cover(w, "sidewalk"), cover(w, "drive")
+    closed = walks.buffer(2.0, join_style="mitre").buffer(-2.0, join_style="mitre")
+    ground = {"sidewalk": walks.union(drive.intersection(closed)),       # pavements run on across driveways
+              "road": cover(w, "road"), "grass": cover(w, "grass", "forest", "dirt", "sand", "gravel"),
+              "concrete": cover(w, "concrete", "paving", "parking", "lot", "drive")}
+    names = [n for n, g in ground.items() if not g.is_empty]
     walls = shapely.union_all([b.poly.buffer(BODY, join_style="mitre", mitre_limit=2.0) for b in w.buildings
                                if b.min_height < 2.0]) if w.buildings else None
     area = w.extent.buffer(-1.0)
     lines = [area.boundary]
     if walls is not None:
         lines.append(walls.simplify(0.25).boundary)
-    lines += [w.layers[n].simplify(0.3).boundary for n in names]
+    lines += [ground[n].simplify(0.3).boundary for n in names]
     x0, y0, x1, y1 = area.bounds
     for axis, lo, hi in ((0, x0, x1), (1, y0, y1)):
         first = math.ceil((lo + origin[axis] - GRID_MIN) / STEP)
@@ -54,8 +60,8 @@ def _faces(w, origin):
     probe = shapely.point_on_surface(faces)
     kind = np.full(len(faces), "", dtype=object)
     for n in reversed(names):
-        shapely.prepare(w.layers[n])
-        kind[shapely.contains(w.layers[n], probe)] = n
+        shapely.prepare(ground[n])
+        kind[shapely.contains(ground[n], probe)] = n
     if walls is not None:
         shapely.prepare(walls)
         kind[shapely.contains(walls, probe)] = ""

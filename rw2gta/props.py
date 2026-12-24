@@ -15,6 +15,7 @@ import shapely
 
 from fivefury import CarGen, Quaternion, Vector3, Ymap, YmapEntityFlags, YmapLodLevel, jenk_hash
 
+from .traffic import cover
 from .world import STREETS
 
 
@@ -64,6 +65,8 @@ MODELS: dict[str, Model] = {
 REACH = 150.0            # streaming distance assumed for models that bring their own
 CELL = 300.0
 MAX_PLANTS, MAX_CARS = 9000, 300
+MODULE = 16.6             # an aisle with bays on both sides, as painted by the parking texture
+BAY = MODULE / 6
 VANILLA_FLAGS = 1572864  # set on practically every entity of the game's own files
 LOW_PRIORITY = 2
 CAR_FLAGS = 3680         # the most common value: day and night, both game modes
@@ -101,16 +104,23 @@ def palettes(lat: float, lon: float) -> dict[str, list[str]]:
             "park": broad + needle[2:], "forest": forest, "bush": hedge + bush, "under": under + bush}
 
 
+@dataclasses.dataclass
+class Bays:
+    geom: shapely.Polygon
+    origin: np.ndarray
+    angle: float
+
+
 class Placer:
     """Accepts placements that stay clear of roads, buildings and each other."""
 
     def __init__(self, w):
         self.w = w
-        self.road = w.layers.get("road", shapely.Polygon())
+        self.road = cover(w, "road", "parking", "drive")
         self.walls = shapely.STRtree([b.poly for b in w.buildings]) if w.buildings else None
         self.edge = shapely.get_parts(self.road.segmentize(20.0).boundary)
         self.edge = shapely.STRtree(np.concatenate([_pieces(e) for e in self.edge])) if len(self.edge) else None
-        self.area = w.extent.buffer(-1.5).difference(w.water)
+        self.area = w.extent.buffer(-1.5).difference(w.water.buffer(0.8, quad_segs=2))
         shapely.prepare(self.road)
         shapely.prepare(self.area)
         self.items: list[tuple[str, float, float, float, float]] = []   # model, x, y, yaw, scale
@@ -268,10 +278,10 @@ def _jitter(w, step, rng):
 
 def _green(w, p, rng, pal):
     """Forests, parks, gardens and open ground."""
-    grass = w.layers.get("grass", shapely.Polygon())
-    cover = lambda names: shapely.union_all([a.poly for a in w.areas if a.cls in names]).intersection(grass)
-    forest, open_ = cover(FOREST), cover(OPEN)
-    park = cover(PARK).difference(forest)
+    grass = cover(w, "grass", "forest")
+    mapped = lambda names: shapely.union_all([a.poly for a in w.areas if a.cls in names]).intersection(grass)
+    forest, open_ = mapped(FOREST), mapped(OPEN)
+    park = mapped(PARK).difference(forest)
     for g in (grass, forest, open_, park):
         shapely.prepare(g)
     inside = lambda g, q: shapely.contains_xy(g, q[:, 0], q[:, 1]) if not g.is_empty else np.zeros(len(q), bool)
@@ -303,39 +313,44 @@ def _green(w, p, rng, pal):
     plants += scatter(q, inside(grass, q) & close & (rng.random(len(q)) < 0.3), pal["bush"], 0.7, 1.0, 1.1, 1.0, 1.0)
     if len(plants) > budget:                     # thin out evenly instead of leaving a bare corner
         plants = [plants[i] for i in np.sort(rng.permutation(len(plants))[:max(budget, 0)])]
-    walks = w.layers.get("sidewalk", shapely.Polygon())
+    walks = cover(w, "sidewalk")
     shapely.prepare(walks)
     for name, x, y, turn, scale, room in plants:
         if not shapely.contains_xy(walks, x, y):
             p.add(name, x, y, turn, scale, room=room)
 
 
-def _parking(w, p, rng):
-    """Bays of parked cars on mapped car parks: (x, y, direction)."""
+def _parking(w, rng):
+    """Parked cars (x, y, direction) in the bays the ground paints: 6 per 16.6 m on both sides of an aisle."""
+    bays = [q for q in getattr(getattr(w, "strata", None), "patches", ()) if q.material == "parking"] 
+    if not bays:
+        bays = [Bays(a.poly, *_aisle(a.poly)) for a in w.areas if a.cls == "parking" and a.poly.area > 150]
+    streets, walls = w.layers["road"], shapely.union_all([b.poly for b in w.buildings])
     out = []
-    for a in w.areas:
-        if a.cls != "parking" or a.poly.area < 150:
-            continue
-        box = shapely.oriented_envelope(a.poly)
-        c = shapely.get_coordinates(box)
-        if len(c) < 5:
-            continue
-        u, v = c[1] - c[0], c[2] - c[1]
-        if np.hypot(*u) < np.hypot(*v):
-            c = np.roll(c[:4], -1, 0)
-            u, v = c[1] - c[0], c[2] - c[1]
-        lu, lv = np.hypot(*u), np.hypot(*v)
-        u, v = u / lu, v / lv
-        inner = a.poly.buffer(-1.0)
+    for q in bays:
+        inner = q.geom.difference(walls).difference(streets)
         shapely.prepare(inner)
-        rows = [(d, side) for k in range(int(lv // 17) + 1) for d, side in ((3.0 + 17 * k, 1), (14.0 + 17 * k, -1)) if d < lv - 2.5]
-        for d, side in rows:
-            s = np.arange(2.0, lu - 2.0, 2.8)
-            q = c[0] + u * s[:, None] + v * d
-            ends = [shapely.contains_xy(inner, *(q + v * e).T) & p.clear(q + v * e, wall=1.2, road=0.5) for e in (-2.2, 2.2)]
-            for k in np.flatnonzero(ends[0] & ends[1] & (rng.random(len(q)) < 0.45)):
-                out.append((*q[k], math.atan2(*(v * side)[::-1]) + (math.pi if rng.random() < 0.3 else 0.0)))
-    return out[:MAX_CARS]
+        u = np.array((math.cos(q.angle), math.sin(q.angle)))
+        v = np.array((-u[1], u[0]))
+        c = shapely.get_coordinates(q.geom) - q.origin
+        s = (np.arange(math.floor((c @ u).min() / BAY), math.ceil((c @ u).max() / BAY)) + 0.5) * BAY
+        for row in range(math.floor((c @ v).min() / MODULE), math.ceil((c @ v).max() / MODULE) + 1):
+            for side in (-1, 1):
+                at = q.origin + u * s[:, None] + v * (row * MODULE + side * 5.6)
+                car = shapely.linestrings(np.stack((at - 2.1 * v, at + 2.1 * v), 1)).tolist()
+                ok = shapely.covers(inner, shapely.buffer(car, 0.8, cap_style="flat")) if car else []
+                for k in np.flatnonzero(ok & (rng.random(len(s)) < 0.45)):
+                    out.append((*at[k], math.atan2(*(v * side)[::-1]) + (math.pi if rng.random() < 0.3 else 0.0)))
+    return [out[i] for i in np.sort(rng.permutation(len(out))[:MAX_CARS])]
+
+
+def _aisle(poly):
+    """Middle and direction of the aisle of a plain car park."""
+    c = shapely.get_coordinates(shapely.oriented_envelope(poly))[:4]
+    if np.hypot(*(c[1] - c[0])) < np.hypot(*(c[2] - c[1])):
+        c = np.roll(c, -1, 0)
+    along, across = c[1] - c[0], c[2] - c[1]
+    return c[0] + across / np.hypot(*across) * MODULE / 2, math.atan2(*along[::-1])
 
 
 def _finish(m: Ymap, lo, hi, reach) -> bytes:
@@ -360,7 +375,7 @@ def place(w, graph) -> Placer:
     _mapped(w, p, rng, pal)
     _streets(w, p, rng, pal, busy)
     _green(w, p, rng, pal)
-    p.cars = _parking(w, p, rng)
+    p.cars = _parking(w, rng)
     return p
 
 
@@ -374,8 +389,11 @@ def build(w, graph, surface, origin, name: str, props: bool = True, cars: bool =
         z = surface(xy[:, 0], xy[:, 1])
         # a trunk on a slope must not show a gap on the downhill side
         ring = np.array([surface(xy[:, 0] + dx, xy[:, 1] + dy) for dx, dy in ((0.4, 0), (-0.4, 0), (0, 0.4), (0, -0.4))])
+        drop = z - ring.min(0)
         cells: dict[tuple[int, int], list[int]] = {}
         for i, (x, y) in enumerate(xy):
+            if drop[i] > 0.7 and MODELS[p.items[i][0]].kind in ("tree", "bush"):
+                continue                    # on the edge of a wall
             cells.setdefault((int((x + w.half_w) // CELL), int((y + w.half_h) // CELL)), []).append(i)
         guid = jenk_hash(name) & 0x7FFF0000
         for k, (_, members) in enumerate(sorted(cells.items())):
@@ -384,7 +402,7 @@ def build(w, graph, surface, origin, name: str, props: bool = True, cars: bool =
                 model, x, y, yaw, scale = p.items[i]
                 info = MODELS[model]
                 plant = info.kind in ("tree", "bush")
-                pos = origin + (x, y, min(z[i], ring[:, i].min()) - 0.05 if plant else z[i])
+                pos = origin + (x, y, z[i] - max(drop[i], 0.0) - 0.05 if plant else z[i])
                 # the file stores the inverse of the world rotation
                 m.entity(model, position=Vector3(*map(float, pos)),
                          rotation=Quaternion(0.0, 0.0, -math.sin(yaw / 2), math.cos(yaw / 2)),
