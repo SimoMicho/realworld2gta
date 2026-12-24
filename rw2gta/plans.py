@@ -14,6 +14,7 @@ from . import roofs
 from .styles import Look, region, seed, style
 from .world import STREETS, Building, World
 
+BASEMENT = 2.75
 HOMELY = ("house", "shed", "religious")
 
 
@@ -59,6 +60,16 @@ class Plan:
     sheet: roofs.Sheet | None
     parapet: float
     raised: bool                                             # stands clear of the ground (min_height)
+
+    def basements(self, edge: Edge) -> int:
+        """Storeys a slope exposes below the floor level on one side."""
+        if self.raised or self.kind == "shed":
+            return 0
+        return max(0, int((0.2 - edge.ground[0]) / BASEMENT))
+
+    def shops(self, edge: Edge) -> bool:
+        """Shopfronts face the street, but not up a long flight of steps."""
+        return self.kind == "commercial" and (edge.front or edge.street < 16) and edge.length > 2.6 and abs(sum(edge.ground)) < 2.6
 
     def rnd(self, salt=0) -> random.Random:
         return random.Random(self.seed * 31 + salt)

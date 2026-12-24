@@ -80,6 +80,9 @@ def export(name: str, assets: list[Asset], collisions: dict[str, list[MeshBuilde
            out: Path, extra_files: dict[str, object] | None = None, progress=lambda *_: None) -> Path:
     """Build every asset, write loose copies under out/stream and the pack at out/dlcpacks/<name>/dlc.rpf."""
     from .textures import to_gta
+    missing = {m for a in assets for mesh in (a.mesh, a.far) if mesh for m, _ in mesh.parts} - set(textures)
+    if missing:
+        raise ValueError(f"no texture for {sorted(missing)}")
     stream = out / "stream"
     stream.mkdir(parents=True, exist_ok=True)
     for old in stream.iterdir():

@@ -13,7 +13,7 @@ from shapely.geometry import Polygon
 
 from . import roofs
 from .facades import SASHES, cell, pattern
-from .plans import Edge, Plan, Site, Tier
+from .plans import BASEMENT, Edge, Plan, Site, Tier
 from .shapes import Frame, Sink, arch, offset, ring_box
 
 MODELLED = 17.0                  # above this height windows are painted, not built
@@ -105,9 +105,7 @@ class Elevation:
             self._skin(bottom, wall_top, [])
             return
         glassy = pattern(self.wall) == "curtain"
-        below = 0
-        if self.ground_tier and not glassy and self.kind != "shed" and not self.plan.raised:
-            below = max(0, int((-e.ground[0] + 0.2) / 2.75))         # a slope exposes a lower storey
+        below = self.plan.basements(e) if self.ground_tier and not glassy else 0
         painted = [z for z in lv if z >= max(MODELLED, lv[0] + 0.1)]
         top_real = lv[-1] if glassy or not painted else painted[0]
         if self.ground_tier:
@@ -117,7 +115,7 @@ class Elevation:
                 if zb <= top_real + 0.01:
                     self._windows(za, zb, j)
             for k in range(1, below + 1):
-                self._windows(-2.75 * k, -2.75 * (k - 1), -k)
+                self._windows(-BASEMENT * k, -BASEMENT * (k - 1), -k)
         self._skin(bottom, wall_top, lv, below, top_real)
         self._corners(bottom, top_real if painted else lv[-1])
         for o in self.openings:
@@ -130,7 +128,7 @@ class Elevation:
         zones = []
         start = bottom
         if self.ground_tier and not self.plan.raised:
-            foot = min([-2.75 * below, *(o.z0 for o in self.openings)]) - 0.02   # garage doors reach below the floor
+            foot = min([-BASEMENT * below, *(o.z0 for o in self.openings)]) - 0.02   # garage doors reach below the floor
             if bottom < foot - 0.02:
                 self.f.box("b_w_" + self.look.foot, -0.05, bottom, 0, ln + 0.05, foot + 0.02, 0.05, "ft")
             start = max(foot - 0.03, bottom)
@@ -194,8 +192,7 @@ class Elevation:
         e, lv, k = self.edge, self.tier.levels, self.kind
         top = lv[1]
         public = e.front or e.street < 16
-        level = abs(self.ground(self.length / 2)) < 1.3       # no shops up a long flight of steps
-        if k == "commercial" and public and level and self.length > 2.6 and pattern(self.wall) != "curtain":
+        if self.plan.shops(e) and pattern(self.wall) != "curtain":
             self._shopfront(top)
             return
         if pattern(self.wall) == "curtain":
@@ -224,7 +221,7 @@ class Elevation:
             return
         floor = 0.0
         if below and self.ground(self.length / 2, 1.0) < -2.0:
-            floor = -2.75 * min(below, round(-self.ground(self.length / 2, 1.0) / 2.75))
+            floor = -BASEMENT * min(below, round(-self.ground(self.length / 2, 1.0) / BASEMENT))
         self._entrance(floor)
 
     def _entrance(self, floor):

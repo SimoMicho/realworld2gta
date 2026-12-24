@@ -72,7 +72,7 @@ def _generate(w, out: Path, name: str, progress) -> dict:
         # the far version is the collision shape; near ones add what one can stand on
         coll[f"{name}_c{i:03d}"] = [g[i], *(m for k in mine for m in (near[k], far[k]))]
     extra = life.build(w, tiles, name, progress)
-    mats = sorted({m for a in assets for m, _ in a.mesh.parts})
+    mats = sorted({m for a in assets for mesh in (a.mesh, a.far) if mesh for m, _ in mesh.parts})
     path = export(name, assets, coll, {m: make_texture(m) for m in mats}, out, extra_files=extra, progress=progress)
     info = {"place": w.place, "lat": w.lat0, "lon": w.lon0, "size_m": [2 * w.half_w, 2 * w.half_h],
             "spawn": spawn_point(w), "buildings": len(w.buildings), "roads": len(w.roads),

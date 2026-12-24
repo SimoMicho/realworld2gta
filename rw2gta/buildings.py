@@ -283,12 +283,16 @@ def _simple(sink: Sink, plan: Plan):
             quad = lambda mat, z0, z1, uv=None: f.front(mat, 0, z0, ln, z1, 0.0, uv, "CONCRETE")
             line = _wall_top(plan, tier, e, last)
             if k == 0 and not plan.raised:
-                quad("b_w_" + look.foot, min(e.ground[0], 0) - 0.4, 0.0)
+                below = 0 if glassy else plan.basements(e)
+                bottom = -plans.BASEMENT * below
+                quad("b_w_" + look.foot, min(e.ground[0], bottom) - 0.4, bottom)
+                if below:
+                    quad(bay, bottom, 0.0, (0, 0, max(1, round(ln / look.bay)), below))
             if e.blank > tier.top - 0.5 or ln < 1.6 or plan.kind == "shed":
                 f.wall(wall if not glassy else "b_w_concrete_dark", [(0, lv[0]), (ln, lv[0]), *reversed(line)], collide="CONCRETE")
                 continue
             start = lv[0]
-            if k == 0 and plan.kind == "commercial" and not glassy and (e.front or e.street < 16) and len(lv) > 2:
+            if k == 0 and plan.shops(e) and not glassy and len(lv) > 2:
                 n, head = max(1, round(ln / 7)), min(2.9, lv[1] - 0.7)
                 for i in range(n):
                     f.front("b_shop", ln * i / n, 0, ln * (i + 1) / n, head, 0.0, cell("b_shop", (plan.seed + i) % 4, i % 2), "CONCRETE")
