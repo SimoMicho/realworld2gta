@@ -18,7 +18,7 @@ import shapely
 from shapely.geometry import LineString, Polygon, box
 from shapely.ops import unary_union
 
-from . import bridges, climate, look, nature, roads, sports, terrain
+from . import bridges, climate, gardens, look, nature, roads, sports, terrain
 from .mesh import MeshBuilder
 from .world import World
 
@@ -45,7 +45,7 @@ MATERIAL = {
     "mark_white": (2.0, "TARMAC"), "mark_yellow": (2.0, "TARMAC"), "zebra": (1.2, "TARMAC"), "drive": (4.0, "CONCRETE"),
     "cobble": (4.0, "COBBLESTONE"), "paving": (4.0, "PAVING_SLAB"), "concrete": (6.0, "CONCRETE"), "grass": (8.0, "GRASS"), "forest": (7.0, "SOIL"),
     "dirt": (7.0, "DIRT_TRACK"), "sand": (7.0, "SAND_LOOSE"), "gravel": (5.0, "GRAVEL_SMALL"), "rock": (9.0, "ROCK"),
-    "snow": (12.0, "SNOW_LOOSE"), "meadow": (9.0, "GRASS_LONG"), "scrub": (9.0, "GRASS_SHORT"), "field": (9.0, "SOIL"), "marsh": (9.0, "MARSH"),
+    "snow": (12.0, "SNOW_LOOSE"), "meadow": (9.0, "GRASS_LONG"), "scrub": (9.0, "GRASS_SHORT"), "field": (9.0, "MUD_HARD"), "planks": (2.4, "WOOD_SOLID_MEDIUM"), "marsh": (9.0, "MARSH"),
     "moss": (9.0, "ROCK_MOSSY"), "desert": (11.0, "SAND_COMPACT"),
     "seabed": (10.0, "SAND_UNDERWATER"), "pool": (4.0, "CONCRETE"),
     "chalk": (2.0, "GRASS"), "bark": (4.0, "SAND_LOOSE"), "court_blue": (6.0, "TARMAC"), "court_green": (6.0, "TARMAC"), "court_red": (6.0, "TARMAC"),
@@ -291,6 +291,10 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
             for p in shapely.get_parts(area):
                 claim(p, "field", angle=_long_side(p))
         claim(area, name)
+    hard = unary_union([g for g in (roadway, walks, lots, drives, paths) if g is not None])
+    for material, shapes in gardens.plan(w, yards, hard, unary_union([walks, roadway])).items():
+        for shape, turn in shapes:
+            claim(shape.intersection(yards), material, angle=turn)
     claim(yards, nature.floor_of_yards(w))
     patches.append(Patch(_clean(left), nature.floor_of_yards(w)))
     w.ground = {name: shapely.union_all([q for p in patches if p.material == name for q in shapely.get_parts(p.geom)])
@@ -453,6 +457,7 @@ def build(w: World, tiles: list[Polygon], progress=lambda *_: None) -> list[Mesh
         out.append(mb)
     bridges.build(w, s, tiles, out)
     sports.build(w, tiles, out)
+    gardens.build(w, tiles, out)
     return out
 
 
@@ -549,9 +554,12 @@ def _tile(w, s: Strata, tile, near, heading, mb):
         laid[free] = _laid(heading, street[face[free]], xy[tri[free]])
     origin = np.array([q.origin for q in s.patches])[label]
 
+    snowy = climate.of(w).winter
     for m in np.unique(mats):
         k = mats == m
         size, col = MATERIAL[m]
+        if snowy and m in climate.WILD:                      # the game grows green plants on grass
+            col = "SNOW_LOOSE"
         place, o = xy[tri[k]].reshape(-1, 2), np.repeat(origin[k], 3, axis=0)
         a, d = np.repeat(np.where(free[k], 0.0, angle[k]), 3), place - o
         uv = np.column_stack((d[:, 0] * np.cos(a) + d[:, 1] * np.sin(a), d[:, 1] * np.cos(a) - d[:, 0] * np.sin(a)))

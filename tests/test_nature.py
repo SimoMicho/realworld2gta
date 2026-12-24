@@ -11,7 +11,7 @@ from shapely.geometry import box
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from rw2gta import climate, ground, nature, pipeline, props, raster, traffic, world  # noqa: E402
+from rw2gta import climate, gardens, ground, nature, pipeline, props, raster, traffic, world  # noqa: E402
 import test_ground as base  # noqa: E402
 
 TOWNS = {"Chicago": (42.06, -87.98, "cold"), "Paris": (48.85, 2.35, "mild"), "Abu Dhabi": (24.47, 54.37, "desert"), "Manaus": (-3.1, -60.02, "jungle"),
@@ -119,6 +119,26 @@ def test_desert_has_no_lawns():
     w = town(lat=24.47, lon=54.37)
     ground.build(w, pipeline.tiles_for(w))
     assert w.climate.group == "desert" and w.ground["desert"].area > 5 * sum(w.ground[k].area for k in ("grass",) if k in w.ground)
+
+
+def test_yards():
+    w = town()
+    w.barriers = [(shapely.LineString([(100, 40), (140, 40)]), "hedge", {}), (shapely.LineString([(100, 60), (100, 90)]), "fence", {"fence_type": "chain_link"})]
+    meshes = ground.build(w, pipeline.tiles_for(w))
+    kinds = {k for _, k, *_ in w.fences}
+    assert {"hedge", "chain"} <= kinds and len(w.fences) > 4
+    made = shapely.union_all([f[0] for f in w.fences])
+    solid = shapely.union_all([w.layers["road"], w.layers["sidewalk"], *(b.poly for b in w.buildings)])
+    assert made.intersection(solid).length < 0.5
+    plans = [p for p in w.building_plans[1] if p.kind == "house"]
+    land = gardens._parcels(plans, w.extent.difference(solid), w.extent)
+    assert sum(a.intersection(b).area for i, a in enumerate(land) for b in land[:i]) < 5     # nobody shares a yard
+    for p, q in zip(plans, land):
+        assert q.distance(p.b.poly) < 0.1 and q.area > 100
+    mats = {m for mb in meshes for m, _ in mb.parts}
+    assert "y_hedge" in mats
+    p = props.place(w, traffic.Graph(w))
+    assert all(shapely.distance(made, shapely.Point(i[1], i[2])) > 0.4 for i in p.items if props.MODELS[i[0]].kind == "tree")
 
 
 if __name__ == "__main__":

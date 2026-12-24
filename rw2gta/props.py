@@ -107,6 +107,8 @@ class Placer:
         self.road = cover(w, "road", "parking", "drive")
         solid = [b.poly for b in w.buildings] + list(getattr(w, "obstacles", ()))
         self.walls = shapely.STRtree(solid) if solid else None
+        lines = [f[0] for f in getattr(w, "fences", ())]
+        self.fences = shapely.STRtree(lines) if lines else None
         self.edge = shapely.get_parts(self.road.segmentize(20.0).boundary)
         self.edge = shapely.STRtree(np.concatenate([_pieces(e) for e in self.edge])) if len(self.edge) else None
         self.area = w.extent.buffer(-1.5).difference(w.water.buffer(0.8, quad_segs=2))
@@ -128,7 +130,7 @@ class Placer:
             return np.zeros(0, bool)
         pts = shapely.points(xy)
         ok = shapely.contains_xy(self.area, xy[:, 0], xy[:, 1]) & ~shapely.contains_xy(self.road, xy[:, 0], xy[:, 1])
-        for tree, gap in ((self.walls, wall), (self.edge, road)):
+        for tree, gap in ((self.walls, wall), (self.edge, road), (self.fences, 0.45)):
             if tree is not None:
                 ok[tree.query(pts, predicate="dwithin", distance=gap)[0]] = False
         return ok
@@ -447,6 +449,9 @@ def place(w, graph) -> Placer:
     for model, x, y, yaw in getattr(w, "pumps", ()):          # gas pumps stand on their islands, whatever is around
         p.items.append((model, x, y, yaw, 1.0))
         p.grid.setdefault((int(x // 10), int(y // 10)), []).append((x, y, 2.0, "pump"))
+    for model, x, y, yaw in getattr(w, "yard_gear", ()):
+        p.items.append((model, float(x), float(y), float(yaw), 1.0))
+        p.grid.setdefault((int(x // 10), int(y // 10)), []).append((float(x), float(y), 1.2, "yard"))
     _mapped(w, p, rng, pal)
     _streets(w, p, rng, pal, busy)
     for x, y in getattr(w, "planters", ()):                  # islands between parking bays
