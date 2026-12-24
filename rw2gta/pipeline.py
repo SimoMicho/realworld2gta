@@ -1,6 +1,7 @@
 """End-to-end generation: location in, installable GTA V pack out."""
 from __future__ import annotations
 
+import gc
 import json
 from pathlib import Path
 
@@ -42,6 +43,17 @@ def spawn_point(w) -> tuple[float, float, float]:
 
 
 def generate(w, out: Path, name: str = "rw2gta", progress=lambda *_: None) -> dict:
+    """Run every stage. Millions of small live objects make the cyclic collector take half the time, so it is off."""
+    collecting = gc.isenabled()
+    gc.disable()
+    try:
+        return _generate(w, out, name, progress)
+    finally:
+        if collecting:
+            gc.enable()
+
+
+def _generate(w, out: Path, name: str, progress) -> dict:
     out = Path(out)
     tiles = tiles_for(w)
     g = ground.build(w, tiles, progress)

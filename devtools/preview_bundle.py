@@ -1,7 +1,7 @@
 """Read an exported pack back from its binary files and bundle it for Blender.
 
-usage: python devtools/preview_bundle.py out/dlcpacks/NAME/dlc.rpf bundle_dir
-Only the closest detail level is read. Everything comes from the packed .ydr/.ytd/.ymap, never from the generator's memory, so
+usage: python devtools/preview_bundle.py out/dlcpacks/NAME/dlc.rpf bundle_dir [medium]
+Reads the close-up detail level, or with "medium" the distant one where a model has it. Everything comes from the packed .ydr/.ytd/.ymap, never from the generator's memory, so
 what Blender shows is what was exported. blender_view.py loads the result.
 """
 import sys
@@ -12,7 +12,7 @@ from fivefury import jenk_hash, read_ydr, read_ymap, read_ytd
 from fivefury.rpf.archive import RpfArchive
 
 
-def bundle(pack: Path, out: Path) -> dict:
+def bundle(pack: Path, out: Path, level: str = "high") -> dict:
     out.mkdir(parents=True, exist_ok=True)
     inner = RpfArchive.from_path(pack).load_nested_archives(strict=True)[0]
     files = {e.name: e for e in inner.iter_entries()}
@@ -28,7 +28,8 @@ def bundle(pack: Path, out: Path) -> dict:
             if key is None:
                 continue  # a game prop
             p = ent.position
-            for mesh in read_ydr(files[key].read_standalone()).iter_meshes(lod="high"):
+            ydr = read_ydr(files[key].read_standalone())
+            for mesh in list(ydr.iter_meshes(lod=level)) or ydr.iter_meshes(lod="high"):
                 texture = mesh.texture_names[0] if mesh.texture_names else "none"
                 groups.setdefault(texture, []).append(
                     (np.asarray(mesh.positions, np.float32) + np.array([p.x, p.y, p.z], np.float32),
@@ -45,4 +46,4 @@ def bundle(pack: Path, out: Path) -> dict:
 
 
 if __name__ == "__main__":
-    print(bundle(Path(sys.argv[1]), Path(sys.argv[2])))
+    print(bundle(Path(sys.argv[1]), Path(sys.argv[2]), *sys.argv[3:]))

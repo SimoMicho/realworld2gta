@@ -130,11 +130,11 @@ def _flat(sink: Sink, plan: Plan, tier: Tier, last: bool, hole, detail: bool):
         return
     wall = "b_w_" + (look.wall if pattern("b_w_" + look.wall) != "curtain" else "concrete_dark")
     for ring, back in zip(tier.rings, inner):
-        ring_box(sink, wall, back, ring, z, z + height, "k")
+        ring_box(sink, wall, back, ring, z, z + height, "k", None if detail else "CONCRETE")
         if detail:
             ring_box(sink, "b_t_" + (look.trim if look.trim != "wood" else "dark"), offset(ring, -0.33), offset(ring, 0.05), z + height, z + height + 0.09, "fktb")
         else:
-            ring_box(sink, wall, back, ring, z, z + height, "t")
+            ring_box(sink, wall, back, ring, z, z + height, "t", "CONCRETE")
     if detail:
         _rooftop(sink, plan, deck, z)
 
@@ -245,9 +245,9 @@ def _tower(sink: Sink, plan: Plan, detail: bool):
 
 # ---------------------------------------------------------------- whole buildings
 
-def _underside(sink, plan):
+def _underside(sink, plan, collide=None):
     if plan.raised:
-        flat_face(sink, "b_t_concrete", Polygon(plan.tiers[0].rings[0], plan.tiers[0].rings[1:]), plan.z, up=False)
+        flat_face(sink, "b_t_concrete", Polygon(plan.tiers[0].rings[0], plan.tiers[0].rings[1:]), plan.z, collide, up=False)
 
 
 def _detailed(sink: Sink, site: Site, plan: Plan):
@@ -306,7 +306,7 @@ def _simple(sink: Sink, plan: Plan):
     if plan.wings or plan.sheet:
         _pitched(sink, plan, False)
     _tower(sink, plan, False)
-    _underside(sink, plan)
+    _underside(sink, plan, "CONCRETE")
 
 
 def _plans(w: World, progress):

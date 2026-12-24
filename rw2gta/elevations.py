@@ -64,7 +64,7 @@ class Elevation:
         self.openings: list[Opening] = []
         self.wooden = pattern(self.wall) in WOODEN
         self.w, self.h = (float(v) for v in self.look.size.split("x"))
-        self.rich = edge.front or edge.street < 22           # walls seen from the street get full frames
+        self.rich = edge.front or edge.street < 18           # walls seen from the street get full frames
 
     # ------------------------------------------------------------ helpers
 
@@ -87,7 +87,7 @@ class Elevation:
             return False
         if self.ground_tier and max(self.ground(s0), self.ground(s1)) > z0 + (0.25 if kind != "win" else 0.1):
             return False
-        if z0 < self.edge.blank + 0.4 or any(s0 < o.s1 + 0.1 and s1 > o.s0 - 0.1 and z0 < o.z1 + 0.05 and z1 > o.z0 - 0.05 for o in self.openings):
+        if z0 < self.edge.blank + 0.4 or any(s0 < o.s1 + 0.09 and s1 > o.s0 - 0.09 and z0 < o.z1 + 0.05 and z1 > o.z0 - 0.05 for o in self.openings):
             return False
         self.openings.append(Opening(s0, z0, s1, z1, kind, min(rise, (s1 - s0) / 2, (z1 - z0) * 0.6), column))
         return True
@@ -191,7 +191,8 @@ class Elevation:
         e, lv, k = self.edge, self.tier.levels, self.kind
         top = lv[1]
         public = e.front or e.street < 16
-        if k == "commercial" and public and self.length > 2.6 and pattern(self.wall) != "curtain":
+        level = abs(self.ground(self.length / 2)) < 1.3       # no shops up a long flight of steps
+        if k == "commercial" and public and level and self.length > 2.6 and pattern(self.wall) != "curtain":
             self._shopfront(top)
             return
         if pattern(self.wall) == "curtain":
@@ -465,7 +466,7 @@ class Elevation:
         look, ln, k = self.look, self.length, self.kind
         if k == "shed" and (self.edge.front or ln < 2.5):
             return
-        centres, step = _split(ln, look.bay * (1.35 if k == "house" and not self.edge.front else 1), 0.4)
+        centres, step = _split(ln, look.bay * (1 if self.edge.front else 1.35 if k == "house" else 1 if self.rich else 1.3), 0.4)
         w = min(self.w, step - 0.5 if step > 1.4 else ln - 0.7)
         if w < 0.45 or ln < 1.5:
             return
@@ -479,7 +480,7 @@ class Elevation:
             return
         rise = w / 2 if look.arch == "round" else 0.18 if look.arch == "segment" else 0.0
         balcony = look.balcony == "yes" and k == "apartments" and j >= 1 and ln > 6
-        skip = 0.25 if k == "house" and not self.edge.front else 0.0
+        skip = 0.28 if k == "house" and not self.edge.front else 0.15 if k == "commercial" and not self.rich else 0.0
         bay = look.bayw == "yes" and self.edge.front and j in (0, 1) and k in ("house", "apartments")
         for i, s in enumerate(centres):
             if self.rnd.random() < skip or (k == "religious" and self.edge.front and abs(s - ln / 2) < ln * 0.2 + w):
@@ -552,9 +553,11 @@ class Elevation:
         look = self.look
         shop = o.kind in ("shop", "glassdoor")
         deep = {"dock": 0.35, "garage": 0.22, "gate": 0.4, "shop": 0.16, "glassdoor": 0.32}.get(o.kind, 0.12 if self.wooden else 0.18)
+        if not self.rich and o.kind == "win" and look.casing != "none" and not o.rise:
+            deep = 0.0                                       # walls away from the street save their reveals
         side = self.trim if self.wooden or shop or plain else self.wall
         line = arch(o.s0, o.z0, o.s1, o.z1, o.rise)
-        for p, q in zip(line, line[1:] + line[:1]):
+        for p, q in zip(line, line[1:] + line[:1]) if deep else ():
             if o.kind not in ("win", "shop", "louvre") and p[1] == q[1] == o.z0:
                 f.quad("b_t_concrete", (*p, 0), (*q, 0), (*q, -deep), (*p, -deep), None, "CONCRETE")
                 continue
@@ -599,9 +602,9 @@ class Elevation:
             w, d = (0.11, 0.035) if style == "board" else (0.15, 0.05)
             f.box(t, o.s0 - w, z0, 0, o.s0, o.z1, d, "fl" if rich else "f")
             f.box(t, o.s1, z0, 0, o.s1 + w, o.z1, d, "fr" if rich else "f")
-            f.box(t, o.s0 - w - 0.03, o.z1, 0, o.s1 + w + 0.03, o.z1 + w + 0.03, d + 0.02, "flrb" if rich else "f")
+            f.box(t, o.s0 - w - 0.03, o.z1, 0, o.s1 + w + 0.03, o.z1 + w + 0.03, d + 0.02, "fb" if rich else "f")
         elif style == "lintel":
-            f.box(t, o.s0 - 0.14, o.z1, 0, o.s1 + 0.14, o.z1 + 0.22, 0.04, "flrb" if rich else "f")
+            f.box(t, o.s0 - 0.14, o.z1, 0, o.s1 + 0.14, o.z1 + 0.22, 0.04, "fb" if rich else "f")
         if rich and look.shutters != "none" and o.kind == "win" and o.z1 - o.z0 < 1.9 and self.edge.length > 3:
             w = (o.s1 - o.s0) / 2 * 0.92
             pad = 0.0 if style in ("none", "lintel") else 0.16
@@ -629,7 +632,7 @@ class Elevation:
             return
         low = max(bottom, -0.02) if self.ground_tier else self.tier.levels[0]
         e = self.edge
-        if kind == "pilaster" and self.kind != "religious" and ln > 7 and e.street < 20 and len(self.tier.levels) > 2:
+        if kind == "pilaster" and self.kind != "religious" and ln > 7 and e.street < 18 and len(self.tier.levels) > 2:
             centres, step = _split(ln, self.look.bay, 0.4)
             z0 = self.tier.levels[1] + 0.12 if self.kind == "commercial" else low
             for i in range(2, len(centres) - 1, 2):
@@ -652,7 +655,7 @@ class Elevation:
                 w, d = (0.13, 0.03) if kind == "board" else (0.42, 0.12)
                 mat = self.trim if kind == "board" else self.wall
                 a, b = (-d, w) if at_start else (ln - w, ln + d)
-                f.box(mat, a, low, 0, b, top, d, "flrt")
+                f.box(mat, a, low, 0, b, top, d, "fr" if at_start else "fl")
 
 
 # ---------------------------------------------------------------- whole-building mouldings
@@ -662,12 +665,12 @@ def bay_texture(plan: Plan) -> str:
     look = plan.look
     frame = "dark" if look.frame == "dark" else "white"
     if plan.kind in ("house", "shed"):
-        return f"b_l_{look.wall}.white.{frame}.{0 if look.sash in ('double', 'grid') else 2}.36.30.78"
+        return f"b_l_{look.wall}-white-{frame}-{0 if look.sash in ('double', 'grid') else 2}-36-30-78"
     if plan.kind == "office":
-        return f"b_l_{look.wall}.grey.dark.3.70.28.84"
+        return f"b_l_{look.wall}-grey-dark-3-70-28-84"
     if plan.kind == "industrial":
-        return f"b_l_{look.wall}.grey.dark.1.50.64.90"
-    return f"b_l_{look.wall}.stone.{frame}.0.38.28.80"
+        return f"b_l_{look.wall}-grey-dark-1-50-64-90"
+    return f"b_l_{look.wall}-stone-{frame}-0-38-28-80"
 
 
 def mouldings(sink: Sink, plan: Plan, tier: Tier, last: bool, first: bool):

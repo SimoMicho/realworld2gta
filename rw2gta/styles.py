@@ -82,7 +82,7 @@ US_HOUSE = dict(wall=SIDINGS + " shake_brown shake_grey batten_white batten_gree
                 bayw="yes no no", shutters="none none none dark green blue", bay="3.4 3.0", size="1.0x1.5 0.9x1.5 1.2x1.5", foot="concrete_light rubble_grey")
 SW_HOUSE = dict(US_HOUSE, wall="stucco_cream stucco_tan stucco_white stucco_pink stucco_terracotta", gable="same", roof="hip gable gable flat", skin="tile_orange tile_red tile_brown",
                 pitch="0.35 0.42", corner="none", casing="none surround", garage="yes yes no", dormers="no", foot="stucco_tan")
-MAIN_STREET = dict(wall=BRICKS + " brick_red brick_white stucco_cream stucco_tan stone_sand", cornice="bracket bracket plain", arch="flat flat segment round",
+MAIN_STREET = dict(wall=BRICKS + " brick_red brick_white stucco_cream stucco_tan stone_sand", cornice="bracket bracket plain", arch="flat flat flat segment round",
                    casing="lintel surround", sash="double", corner="none pilaster pilaster")
 EU_HOUSE = dict(wall=RENDER, base="same same same rubble_grey stone_sand", trim="white stone cream", frame="white white dark", sash="casement casement grid",
                 roof="gable gable gable halfhip hip", skin="tile_red tile_red tile_orange tile_brown", pitch="0.95 1.1 0.85", over="0.3 0.35", casing="surround surround none",
@@ -180,6 +180,10 @@ def style(w: World, b: Building, rng: np.random.Generator, terraced=False) -> Lo
             setattr(look, f.name, float(v) if isinstance(f.default, float) else "" if v == "same" else v)
     if b.roof_shape:
         look.roof = _SHAPE.get(b.roof_shape, look.roof)
+    if b.floors > 4 and WALLS[look.wall][0] in ("siding", "shake", "batten"):
+        look.wall, look.casing = str(rng.choice(BRICKS.split())), "lintel"
+    if b.height > 45 and b.kind in ("commercial", "apartments") and rng.random() < (0.55 if b.kind == "commercial" else 0.25):
+        look.wall, look.trim, look.balcony = str(rng.choice([k for k, v in WALLS.items() if v[0] == "curtain"])), "steel", "no"
     pattern, color = _MATERIAL.get(b.facade_material), rgb(b.facade_color)
     if pattern in {v[0] for v in WALLS.values()}:
         look.wall = _nearest(WALLS, color, pattern) if color else rng.choice([k for k, v in WALLS.items() if v[0] == pattern])

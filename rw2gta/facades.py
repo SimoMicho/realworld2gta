@@ -459,9 +459,10 @@ def _shrink(img, h, w):
 def _bay(name, size=256):
     """Flat facade for upper floors and distant buildings: one bay by one storey of a wall with its window.
 
-    Name: b_l_<wall>.<trim>.<frame>.<sash row>.<window width %>.<sill %>.<head %> of the bay and storey.
+    Name: b_l_<wall>-<trim>-<frame>-<sash row>-<window width %>-<sill %>-<head %> of the bay and storey.
+    (No dots: texture names are cut at a dot when a model is written.)
     """
-    wall, trim, frame, sash, width, sill, head = name[4:].split(".")
+    wall, trim, frame, sash, width, sill, head = name[4:].split("-")
     img = np.resize(_shrink(texture("b_w_" + wall), 128, 128), (128, 128, 3)).astype(float)
     img = np.tile(img, (2, 2, 1))[:size, :size]
     t = np.asarray(TRIMS[trim], float)

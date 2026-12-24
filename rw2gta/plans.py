@@ -97,7 +97,9 @@ class Site:
     def edges(self, me: Building, ring: np.ndarray, z: float) -> list[Edge]:
         out = []
         nxt = np.roll(ring, -1, 0)
-        turn = [_cross(ring[i] - ring[i - 1], nxt[i] - ring[i]) > 1e-9 for i in range(len(ring))]
+        side = nxt - ring
+        size = np.maximum(np.hypot(*side.T), 1e-9)
+        turn = [_cross(side[i - 1], side[i]) > 0.4 * size[i - 1] * size[i] for i in range(len(ring))]
         for i, (a, b) in enumerate(zip(ring, nxt)):
             e = b - a
             ln = float(np.hypot(*e))
