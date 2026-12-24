@@ -74,7 +74,7 @@ $("search").onsubmit = async e => {
 // ---------------------------------------------------------------- jobs and maps
 
 $("generate").onclick = act(() => post("generate", { lat: centre.lat, lon: centre.lng, size: +$("size").value,
-  quality: document.querySelector("[name=quality]:checked").value, place, rooms: $("rooms").checked }));
+  quality: document.querySelector("[name=quality]:checked").value, place, rooms: $("rooms").checked, winter: $("winter").checked }));
 $("rooms").checked = localStorage.getItem("rooms") !== "no";
 $("rooms").onchange = () => localStorage.setItem("rooms", $("rooms").checked ? "yes" : "no");
 $("cancel").onclick = act(() => post("cancel"));
@@ -97,14 +97,14 @@ function showMaps() {
     const live = state.installed === m.id, size = (m.size_m[0] / 1000).toFixed(1);
     return el("li", {},
       el("strong", { textContent: m.place || "Unnamed place" }), live ? el("span", { className: "tag", textContent: "  In the game" }) : null,
-      el("div", { className: "meta", textContent: `${size} × ${size} km, ${m.buildings.toLocaleString()} buildings, ${m.quality || "balanced"} quality` + (m.rooms ? `, ${m.rooms} to walk into` : "") }),
+      el("div", { className: "meta", textContent: `${size} × ${size} km, ${m.buildings.toLocaleString()} buildings, ${m.quality || "balanced"} quality` + (m.rooms ? `, ${m.rooms} to walk into` : "") + (m.climate?.snow ? ", snow" : "") }),
       el("div", { className: "row" },
         el("button", { className: "quiet", textContent: "View in 3D", onclick: () => openViewer(m) }),
         live ? el("button", { className: "quiet", textContent: "Remove from GTA V", disabled: busy, onclick: act(() => post("uninstall")) })
              : el("button", { className: "quiet", textContent: "Install in GTA V", disabled: busy || !state.game, onclick: () => installMap(m) }),
         el("button", { className: "quiet", textContent: "Regenerate", disabled: busy, onclick: act(async () => {
           pick(m.lat, m.lon, m.place); $("size").value = Math.round(m.size_m[0]); drawArea(true);
-          await post("generate", { lat: m.lat, lon: m.lon, size: Math.round(m.size_m[0]), quality: document.querySelector("[name=quality]:checked").value, place: m.place, rooms: $("rooms").checked });
+          await post("generate", { lat: m.lat, lon: m.lon, size: Math.round(m.size_m[0]), quality: document.querySelector("[name=quality]:checked").value, place: m.place, rooms: $("rooms").checked, winter: $("winter").checked });
         }) }),
         el("button", { className: "quiet", textContent: "Delete", disabled: busy, onclick: act(async () => {
           if (await ask("Delete this map?", `"${m.place}" is deleted from this PC.` + (live ? " The copy inside GTA V stays until you remove it." : ""), "Delete map")) await post("delete", { id: m.id });

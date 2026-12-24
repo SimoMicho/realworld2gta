@@ -8,8 +8,8 @@ import numpy as np
 from PIL import Image
 
 MAX_TRIANGLES = 2_500_000       # beyond this the distant version of the buildings is shown
-GREEN, DARK, METAL = "_leaves", "_needles", "_metal"
-COLOURS = {GREEN: (74, 104, 48), DARK: (44, 72, 44), METAL: (86, 88, 90)}
+GREEN, DARK, SNOWY, METAL = "_leaves", "_needles", "_snowy", "_metal"
+COLOURS = {GREEN: (74, 104, 48), DARK: (44, 72, 44), SNOWY: (206, 214, 218), METAL: (86, 88, 90)}
 
 
 def _solid(sections):
@@ -34,8 +34,8 @@ def _placed(w):
     groups: dict[str, list] = {}
     for kind, model, x, y, yaw, scale, height in getattr(w, "placed", ()):
         if kind in ("tree", "bush"):
-            conifer = any(k in model for k in ("cedar", "pine", "cypress"))
-            groups.setdefault(DARK if conifer else GREEN, []).append((CONE if conifer else ROUND, x, y, height * scale))
+            conifer = any(k in model for k in ("cedar", "pine", "cypress", "snow"))
+            groups.setdefault(SNOWY if "snow" in model else DARK if conifer else GREEN, []).append((CONE if conifer else ROUND, x, y, height * scale))
         elif kind in ("light", "signal", "pole"):
             groups.setdefault(METAL, []).append((POLE, x, y, height))
     for mat, items in groups.items():

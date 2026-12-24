@@ -37,9 +37,8 @@ LOOKS = {
     "tundra": ((98, 98, 62), (92, 86, 62), (112, 104, 68), (118, 108, 94), 0.3),
     "ice": ((104, 102, 74), (110, 104, 88), (126, 118, 92), (124, 118, 108), 0.0),
 }
-# the game's weather that stands for a usual day; snowy places use the snow weather only when snow lies
-WEATHER = {"jungle": "CLOUDS", "savanna": "CLEAR", "steppe": "EXTRASUNNY", "prairie": "CLEAR", "desert": "EXTRASUNNY", "colddesert": "EXTRASUNNY",
-           "warm": "CLEAR", "mild": "CLOUDS", "dry": "EXTRASUNNY", "cold": "CLEAR", "taiga": "OVERCAST", "tundra": "OVERCAST", "ice": "SNOWLIGHT"}
+# only where one kind of weather rules; everywhere else the game's own changing weather stays
+WEATHER = {"desert": "EXTRASUNNY", "colddesert": "EXTRASUNNY", "tundra": "CLOUDS", "ice": "SNOWLIGHT"}
 WILD = ("grass", "forest", "dirt", "sand", "gravel", "rock", "snow", "meadow", "scrub", "field", "marsh", "moss", "desert")   # natural ground
 
 
@@ -62,8 +61,12 @@ class Climate:
         return LOOKS[self.group]
 
     @property
-    def weather(self) -> str:
-        return "XMAS" if self.winter else WEATHER[self.group]
+    def weather(self) -> str | None:
+        return "XMAS" if self.winter else WEATHER.get(self.group)
+
+    @property
+    def treeless(self) -> bool:
+        return self.altitude + 5.0 > 1.15 * self.tree_line
 
 
 def zone_at(lat: float, lon: float) -> str:
@@ -180,6 +183,7 @@ def species(tags: dict) -> list[str] | None:
 
 SOILS = {"grass": 0, "forest": 1, "meadow": 2, "scrub": 2, "dirt": 3, "desert": 3}
 BASE = {"grass": (80, 92, 50), "forest": (80, 78, 48), "meadow": (104, 106, 56), "scrub": (138, 124, 82), "dirt": (122, 102, 76), "desert": (184, 156, 116)}
+ROCK = {"desert": (166, 128, 94), "colddesert": (158, 126, 98), "steppe": (148, 126, 100), "dry": (142, 124, 102), "savanna": (138, 110, 88)}      # elsewhere grey
 SNOWED = {**dict.fromkeys(WILD, 0.95), "road": 0.10, "lot": 0.3, "parking": 0.22, "cobble": 0.3, "sidewalk": 0.35, "paving": 0.35, "drive": 0.35, "concrete": 0.45,
           "chalk": 0.95, "bark": 0.8, "court_blue": 0.8, "court_green": 0.8, "court_red": 0.8, "curb": 0.2, "planks": 0.5, "wall": 0.12, "y_hedge": 0.45, "zebra": 0.1}
 
@@ -190,6 +194,11 @@ def dress(name: str, img: np.ndarray, c: Climate) -> np.ndarray:
     if name in SOILS and (c.group != "mild" or name not in ("grass", "forest")):
         f = np.asarray(c.look[SOILS[name]], float) / BASE[name]
         img = np.clip(img[..., :3] * f, 0, 255).astype(np.uint8)
+    if name == "rock":
+        red = 31 < c.lat < 40 and -115 < c.lon < -103        # Colorado plateau
+        tone = (160, 116, 88) if red else ROCK.get(c.group)
+        if tone:
+            img = np.clip(img[..., :3] * (np.asarray(tone, float) / img[..., :3].mean((0, 1))), 0, 255).astype(np.uint8)
     if not c.winter:
         return img
     share = 0.85 if name.startswith("b_r_") else SNOWED.get(name, 0.0)
