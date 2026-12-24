@@ -12,7 +12,8 @@ Rockstar Games.
 ## Use it (Windows 10 or 11)
 
 1. Unpack the ZIP and start `RealWorld2GTA.exe`. Nothing else has to be installed to generate and view maps.
-2. Search for a place or click the map, choose the area and quality, and press **Generate map**. A 1.5 km area takes about
+2. Search for a place or click the map, choose the area and quality, and press **Generate map**. **Enterable buildings**
+   opens shops, cafes, barbers, police stations and more; switch it off for a lighter map. A 1.5 km area takes about
    two minutes. The 3D preview opens when it is done.
 3. Press **Install in GTA V**. The game folder needs [ScriptHookV](http://www.dev-c.com/gtav/scripthookv/) and, from
    OpenIV > Tools > ASI Manager, the ASI Loader and OpenIV.ASI. The app tells you what is missing.
@@ -34,7 +35,9 @@ Generated maps are stored in `%LocalAppData%\RealWorld2GTA`.
 |---|---|
 | Map data | `overture.py`, `world.py` |
 | Ground, streets, water, bridges | `terrain.py`, `ground.py`, `roads.py`, `bridges.py`, `textures.py` |
-| Buildings | `styles.py`, `plans.py`, `elevations.py`, `roofs.py`, `facades.py`, `buildings.py` |
+| Buildings | `styles.py`, `plans.py`, `elevations.py`, `roofs.py`, `facades.py`, `buildings.py`, `supports.py` |
+| Real building data | `places.py` (businesses), `special.py` (gas stations, tanks and more), `lidar.py`, `measured.py`, `aerial.py`, `panorama.py`, `streets.py` |
+| Rooms one can enter | `rooms.py` |
 | Living world | `props.py`, `traffic.py`, `navmesh.py`, `life.py` |
 | Game files | `export.py`, `rsc.py`, `rpfedit.py`, `game.py` |
 | App | `app/`, `preview.py`; in-game F9 plugin and launcher in `plugin/` |
