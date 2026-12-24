@@ -9,7 +9,7 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 
-from .server import serve
+from .server import PORT, serve
 
 
 def edge() -> Path | None:
@@ -42,7 +42,7 @@ def main() -> None:
     note, exe = data / "address.txt", edge() if sys.platform == "win32" else None
     if exe and (url := already_open(note)):
         return show(exe, url, data)
-    app, server = serve(data, int(os.environ.get("RW2GTA_PORT", 0)))
+    app, server = serve(data, int(os.environ.get("RW2GTA_PORT", PORT)))
     url = f"http://127.0.0.1:{server.server_port}/"
     note.write_text(url)
     if exe:

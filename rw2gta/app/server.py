@@ -267,10 +267,16 @@ def handler(app: App):
     return Handler
 
 
+PORT = 47815
+
+
 def serve(data: Path, port: int = 0) -> tuple[App, ThreadingHTTPServer]:
     for ext, kind in ((".js", "text/javascript"), (".css", "text/css"), (".png", "image/png")):
         mimetypes.add_type(kind, ext)       # the Windows registry sometimes says otherwise
     app = App(data)
-    server = ThreadingHTTPServer(("127.0.0.1", port), handler(app))
+    try:
+        server = ThreadingHTTPServer(("127.0.0.1", port), handler(app))
+    except OSError:                         # taken by another program
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler(app))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return app, server

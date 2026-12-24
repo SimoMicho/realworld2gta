@@ -3,7 +3,8 @@
 Pick a real place, get an explorable GTA V map: real streets, terrain and building footprints, turned into clean game
 models with road markings, trees, street furniture, parked cars, traffic paths and walkable ground.
 
-![Astoria, Oregon, in GTA V](docs/images/astoria-aerial.jpg)
+![San Francisco in GTA V](docs/images/san-francisco-skyline.jpg)
+![Street level](docs/images/san-francisco-street.jpg)
 
 **For GTA V Legacy, Story Mode only.** Never go online with mods installed. Non-commercial project, not affiliated with
 Rockstar Games.
