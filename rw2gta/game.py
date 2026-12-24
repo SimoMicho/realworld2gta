@@ -97,12 +97,8 @@ def _register(game: Path, on: bool, progress=lambda *_: None) -> None:
     rpf.replace(DLCLIST, text.encode("utf-8"))
 
 
-def install(game: Path, pack: Path, info: dict, progress=lambda *_: None) -> None:
-    if running():
-        raise RuntimeError("GTA V is running. Close the game first.")
-    _copy(pack, game / f"mods/update/x64/dlcpacks/{NAME}/dlc.rpf", progress, "Copying the map")
-    _register(game, True, progress)
-    shutil.copyfile(Path(__file__).parent / "assets/rw2gta.asi", game / "rw2gta.asi")
+def plugin_text(pack: Path, info: dict) -> str:
+    """What the plugin in the game reads: where the map lies, its name, its picture, settings and streets."""
     x, y, z = info["spawn"]
     place = (info.get("place") or "the generated map").encode("ascii", "ignore").decode()
     text = f"{x:.3f} {y:.3f} {z:.3f} 0\n{place}\n"
@@ -110,7 +106,16 @@ def install(game: Path, pack: Path, info: dict, progress=lambda *_: None) -> Non
         text += " ".join(f"{v:.2f}" for v in info["chart"]) + "\n" + "".join(line + "\n" for line in info.get("plugin", ()))
         streets = pack.parents[2] / "streets.txt" if len(pack.parents) > 2 else pack
         text += streets.read_text("ascii") if streets.name == "streets.txt" and streets.exists() else ""      # older maps have none
-    (game / "rw2gta.txt").write_text(text, "ascii", newline="\n")
+    return text
+
+
+def install(game: Path, pack: Path, info: dict, progress=lambda *_: None) -> None:
+    if running():
+        raise RuntimeError("GTA V is running. Close the game first.")
+    _copy(pack, game / f"mods/update/x64/dlcpacks/{NAME}/dlc.rpf", progress, "Copying the map")
+    _register(game, True, progress)
+    shutil.copyfile(Path(__file__).parent / "assets/rw2gta.asi", game / "rw2gta.asi")
+    (game / "rw2gta.txt").write_text(plugin_text(pack, info), "ascii", newline="\n")
     progress("Installed", 1.0)
 
 

@@ -106,6 +106,12 @@ def metres(name: str) -> float:
     return _METRES.get(pattern(name), 1.0)
 
 
+def nearest_trim(wall: str, lighter: float = 1.08) -> str:
+    """The plain trim closest in colour to a wall, a little lighter: corner stones match their house."""
+    c = np.array((WALLS.get(wall[4:]) or ("", (190, 182, 164)))[1], float) * lighter
+    return min(("white", "cream", "grey", "stone", "concrete", "wood", "red"), key=lambda t: float(np.abs(np.array(TRIMS[t]) - c).sum()))
+
+
 def cell(name: str, col: int, row: int) -> tuple[float, float, float, float]:
     """UV rectangle (u0, v0, u1, v1) of an atlas cell, inset so mipmaps do not bleed; v0 is the top."""
     c, r = ATLAS[name]

@@ -12,7 +12,7 @@ import numpy as np
 from shapely.geometry import Polygon
 
 from . import places, roofs
-from .facades import SASHES, cell, pattern
+from .facades import SASHES, cell, nearest_trim, pattern
 from .plans import BASEMENT, Edge, Plan, Site, Tier
 from .shapes import Frame, Sink, arch, offset, ring_box
 
@@ -62,6 +62,7 @@ class Elevation:
         self.wall = "b_w_" + self.look.wall
         self.base = "b_w_" + (self.look.base or self.look.wall)
         self.trim = "b_t_" + self.look.trim
+        self.quoin = "b_t_" + nearest_trim(self.wall)
         self.openings: list[Opening] = []
         self.blocked: list[tuple] = []                       # (s0, z0, s1, z1) where a porch roof meets the wall
         self.wooden = pattern(self.wall) in WOODEN
@@ -672,7 +673,7 @@ class Elevation:
                 while z < top - 0.3:
                     w = 0.52 if i % 2 else 0.34
                     a, b = (-0.045, w) if at_start else (ln - w, ln + 0.045)
-                    f.box("b_t_stone", a, z + 0.02, 0, b, min(z + 0.36, top), 0.045, "flrtb")
+                    f.box(self.quoin, a, z + 0.02, 0, b, min(z + 0.36, top), 0.045, "flrtb")
                     z, i = z + 0.38, i + 1
             else:
                 w, d = (0.13, 0.03) if kind == "board" else (0.42, 0.12)
