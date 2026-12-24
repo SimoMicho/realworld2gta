@@ -431,10 +431,7 @@ def load_vectors(w: World, cache: Path, release: str | None = None, progress=lam
             w.features.append(Feature(g.x, g.y, r["class"] or "", dict(r.get("source_tags") or {})))
         elif g.geom_type.endswith("Polygon") and r["class"] in ("parking", "pier", "platform"):
             w.areas += [Area(p, r["class"]) for p in _polys(g.intersection(ext))]
-    try:
-        add_signs(w, osm.signs(w.bbox, cache))
-    except OSError:                                          # Overture's own stop signs and the rules have to do
-        progress("Single road signs could not be downloaded", 0.93)
+    add_signs(w, osm.signs(w.bbox))
 
     source = lambda r: [(*(x["between"] or (0.0, 1.0)), int(x["record_id"][1:].split("@")[0])) for x in r["sources"] or []
                         if x["dataset"] == "OpenStreetMap" and re.match(r"w\d+@", x["record_id"] or "")]

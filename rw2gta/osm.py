@@ -10,9 +10,6 @@ import concurrent.futures as cf
 import json
 import math
 import re
-import time
-import urllib.parse
-import urllib.request
 import zlib
 from pathlib import Path
 
@@ -151,8 +148,8 @@ def way_tags(ids, cache: Path, progress=lambda *_: None) -> dict[int, dict[str, 
 
 # ---------------------------------------------------------------- signs mapped one by one
 
-OVERPASS = ("https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter",
-            "https://overpass.private.coffee/api/interpreter")
+CELL = 5000                                                  # width of a map cell of the file in hundred-thousandths of a degree
+SIGNS = SHIPPED.with_name("signs.npz")                       # written by tools/index_signs.py
 # number of a sign in its country's catalogue; a speed sign carries its limit in brackets or behind a dash
 CODES = {
     "speed": "DE:274 FR:B14 GB:670 US:R2-1 ES:R301 NL:A1 PL:B-33 CZ:B20a BE:C43 IT:II.50",
@@ -175,6 +172,8 @@ POINTS = "N NNE NE ENE E ESE SE SSE S SSW SW WSW W WNW NW NNW".split()
 
 def sign_kind(tags: dict[str, str]) -> str | None:
     """What a mapped sign shows, such as "stop" or "speed:30 mph"; None for signs we do not make."""
+    if "shows" in tags:
+        return tags["shows"]
     country = ""
     for part in re.split(r"[;,|]", tags.get("traffic_sign", "")):
         m = re.match(r"\s*(?:([A-Z]{2}):)?\s*([^\[\s]+)\s*(?:\[([^\]]*)\])?", part)
@@ -210,32 +209,27 @@ def facing(tags: dict[str, str]) -> float | None:
     return v % 360 if math.isfinite(v) else None
 
 
-def signs(bbox, cache: Path) -> list[tuple[float, float, dict[str, str]]]:
-    """(longitude, latitude, tags) of the signs mapped one by one in (west, south, east, north). Kept in the cache.
-    Raises OSError if none of the query servers answers."""
-    west, south, east, north = (round(float(v), 5) for v in bbox)
-    store = cache / "osm_signs" / f"{west}_{south}_{east}_{north}.json"
-    try:
-        return [tuple(x) for x in json.loads(store.read_text(encoding="utf-8"))]
-    except (OSError, ValueError):
-        pass
-    query = f'[out:json][timeout:10];node["traffic_sign"]({south},{west},{north},{east});out body;'
-    got, end = None, time.monotonic() + 40
-    for url in OVERPASS * 2:                                 # they are often busy for a moment
-        try:
-            if time.monotonic() > end:
-                break
-            ask = urllib.request.Request(url, urllib.parse.urlencode({"data": query}).encode(), {"User-Agent": "map-generator/1.0"})
-            with urllib.request.urlopen(ask, timeout=12) as r:
-                answer = json.loads(r.read())
-            if "error" in str(answer.get("remark", "")):     # it gave up half way
+def signs(bbox) -> list[tuple[float, float, dict[str, str]]]:
+    """(longitude, latitude, tags) of the signs mapped one by one in (west, south, east, north), from the file that comes with
+    the app. `shows` is their `sign_kind`, `direction` a bearing, "forward", "backward" or missing."""
+    if not SIGNS.is_file():
+        return []
+    west, south, east, north = (round(v * 1e5) for v in bbox)
+    west, south, east, north = west + 18000000, south + 9000000, east + 18000000, north + 9000000
+    out = []
+    with np.load(SIGNS) as f:
+        cells, ends = np.cumsum(f["cells"], dtype=np.int64), np.cumsum(f["counts"], dtype=np.int64)
+        x, y, kind, look, kinds = (f[k] for k in ("x", "y", "kind", "look", "kinds"))
+    for row in range(south // CELL, north // CELL + 1):
+        for column in range(west // CELL, east // CELL + 1):
+            k = np.searchsorted(cells, row * 40000 + column)
+            if k == len(cells) or cells[k] != row * 40000 + column:
                 continue
-            got = [(x["lon"], x["lat"], x.get("tags", {})) for x in answer["elements"]]
-            break
-        except (OSError, ValueError, KeyError):
-            continue
-    if got is None:
-        raise OSError("no server for mapped signs answers")
-    store.parent.mkdir(parents=True, exist_ok=True)
-    store.write_text(json.dumps(got, ensure_ascii=False), encoding="utf-8")
-    return got
+            for i in range(ends[k - 1] if k else 0, ends[k]):
+                a, b = column * CELL + int(x[i]), row * CELL + int(y[i])
+                if west <= a <= east and south <= b <= north:
+                    tags = {"shows": str(kinds[kind[i]])}
+                    if look[i] < 74:
+                        tags["direction"] = str(5 * int(look[i])) if look[i] < 72 else ("forward", "backward")[look[i] - 72]
+                    out.append(((a - 18000000) / 1e5, (b - 9000000) / 1e5, tags))
+    return out

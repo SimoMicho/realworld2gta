@@ -184,21 +184,45 @@ def _along(line, step, offset):
     return xy, np.arctan2(to[:, 1], to[:, 0])
 
 
+NARROW = 2.2                 # a sidewalk needs this width before anything stands on it
+
+
+def _aside(p, walks, xy, to):
+    """Points on narrow sidewalks moved behind them. Returns the points and which of them block a sidewalk nevertheless."""
+    if not len(xy):
+        return xy, np.zeros(0, bool)
+    d = np.arange(-12, 13) * 0.2
+    out = -np.column_stack((np.cos(to), np.sin(to)))
+    q = xy[:, None] + out[:, None] * d[None, :, None]
+    on = shapely.contains_xy(walks, q[..., 0], q[..., 1])
+    mid = len(d) // 2
+    back = np.cumprod(on[:, mid:], 1).sum(1)                 # steps on the sidewalk away from the road
+    front = np.cumprod(on[:, mid::-1], 1).sum(1)
+    tight = on[:, mid] & ((back + front - 1) * 0.2 < NARROW)
+    behind = xy + out * (back * 0.2 + 0.45)[:, None]
+    free = tight & p.clear(behind, wall=0.5, road=0.35) & ~shapely.contains_xy(walks, behind[:, 0], behind[:, 1])
+    kerb = xy - out * np.maximum(front - 1, 0)[:, None] * 0.2
+    kerb = np.where((tight & p.clear(kerb, wall=0.3, road=0.35))[:, None], kerb, xy)
+    return np.where(free[:, None], behind, kerb), tight & ~free
+
+
 def _streets(w, p, rng, pal, busy):
-    """Lights, trees, hydrants and bins on the kerb side of the sidewalks."""
-    rows = {}
+    """Lights, trees, hydrants and bins on the kerb side of the sidewalks, behind narrow ones. Only lamps may narrow a sidewalk."""
+    rows, walks = {}, cover(w, "sidewalk")
+    shapely.prepare(walks)
     for r in w.roads:
         if r.cls in STREETS and not r.bridge and not r.tunnel:
             xy, to = _along(r.line, 2.0, r.width / 2 + 0.55)
             ok = p.clear(xy, wall=0.5, road=0.35)
-            rows[r.id] = (r, xy[ok], to[ok])
-    for r, xy, to in rows.values():
+            rows[r.id] = (r, *_aside(p, walks, xy[ok], to[ok]), to[ok])
+    for r, xy, _, to in rows.values():
         big = r.cls in ("trunk", "primary", "secondary", "tertiary")
         for (x, y), a in zip(xy, to):
             p.add("prop_streetlight_01" if big else "prop_streetlight_03", x, y, a - FRONT, room=1.5,
                   same=28.0 if big else 38.0)
     known = any(f.cls == "fire_hydrant" for f in w.features)
-    for r, xy, to in rows.values():
+    for r, xy, tight, to in rows.values():
+        xy, to = xy[~tight], to[~tight]
         shops = busy(xy)
         chance = rng.random((len(xy), 4))
         for k, ((x, y), a) in enumerate(zip(xy, to)):
@@ -280,6 +304,9 @@ def _mapped(w, p, rng, pal):
     ring = np.array([(r * math.cos(t), r * math.sin(t)) for r in (0.0, 1.0, 2.0, 3.5, 5.0, 7.0) for t in np.arange(0, 6.2, 0.52)])
     streets = [r for r in w.roads if r.drivable]
     tree = shapely.STRtree([shapely.LineString(r.line) for r in streets]) if streets else None
+    paths = [r for r in w.roads if not r.drivable and not r.tunnel and len(r.line) > 1]
+    trails, lots = shapely.STRtree([shapely.LineString(r.line).buffer(r.width / 2 + 0.6, quad_segs=2) for r in paths]), cover(w, "parking", "lot")
+    shapely.prepare(lots)
     for f in w.features:
         name = pal["park"][int(rng.random() * len(pal["park"]))] if f.cls == "tree" else MAPPED.get(f.cls)
         if not name:
@@ -290,6 +317,13 @@ def _mapped(w, p, rng, pal):
         ok = np.flatnonzero(p.clear(pts, wall=gap, road=gap))
         if not len(ok):
             continue
+        if kind in ("bench", "bin", "table"):                # beside a path, not across it
+            on = np.zeros(len(pts), bool)
+            on[trails.query(shapely.points(pts), predicate="within")[0]] = True
+            beside = ok[~on[ok]]
+            if not len(beside) and lots.dwithin(shapely.Point(f.x, f.y), 4.0):
+                continue
+            ok = beside if len(beside) else ok
         x, y = pts[ok[0]]
         yaw = rng.random() * 6.283
         if tree is not None and kind != "tree":

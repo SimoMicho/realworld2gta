@@ -396,10 +396,13 @@ def markings(w: World, roadway) -> tuple[dict, list]:
         for colour, polys in got.items():
             if polys:
                 painted[colour].append(unary_union(polys).difference(shape))
-    for k, seam in _dividers(w, main):
-        lane = _lane_lines(w.roads[k], blocked[k], yellow, [(seam, False, "mark_yellow" if yellow else "mark_white")])
-        for colour, polys in lane.items():
-            painted[colour] += polys
+    for k, seam, opposed in _dividers(w, main):
+        lane = _lane_lines(w.roads[k], blocked[k], yellow, [(seam, False, "mark_yellow" if yellow and opposed else "mark_white")])
+        across = [strip(w.roads[j].line, 0, lines[j].length, 0, w.roads[j].width) for j in (main[q] for q in tree.query(lines[k], predicate="dwithin", distance=12))
+                  if j != k and _crosses(lines[k], lines[j])]
+        across = unary_union([o for o in across if o.is_valid]) if across else EMPTY
+        for colour, polys in lane.items():                   # no line through a junction, and no stubs beside it
+            painted[colour] += [p for q in polys for p in shapely.get_parts(q.difference(across)) if p.length > 2 * min(8.0, 0.9 * lines[k].length)]
     for k, s, by in bends:
         r = w.roads[k]
         if r.oneway or RANK[r.cls] < 2 or r.layout and not r.layout.painted:
@@ -413,10 +416,21 @@ def markings(w: World, roadway) -> tuple[dict, list]:
     return {c: unary_union(v).intersection(inside) for c, v in painted.items() if v}, crossings
 
 
-def _dividers(w: World, main):
-    """Left edge line of one-way carriageways beside their counterpart: [(road, offset at each station)].
+def _crosses(line, other) -> bool:
+    """Whether another road runs across this one, not along it."""
+    at = line.project(shapely.shortest_line(line, other).interpolate(0))
+    if line.intersects(other):
+        at = line.project(line.intersection(other).representative_point())
+    p = line.interpolate(at)
+    u, v = (np.subtract(g.interpolate(min(g.length, s + 6.0)).coords[0], g.interpolate(max(0.0, s - 6.0)).coords[0]) for g, s in ((line, at), (other, other.project(p))))
+    return abs(u @ v) < 0.6 * np.hypot(*u) * np.hypot(*v)
 
-    Halves of a street that touch thereby get the usual double line between them.
+
+def _dividers(w: World, main):
+    """Left edge line of one-way carriageways: [(road, (stations, offset at each), whether the traffic beyond comes towards it)].
+
+    Halves of a street that touch thereby get the usual double line between them, from the point where they part.
+    Beside a carriageway of the same direction, such as a turn lane drawn as a road of its own, it is a lane line.
     """
     own = [k for k in main if w.roads[k].oneway and not w.roads[k].bridge]
     lines = [LineString(w.roads[k].line) for k in own]
@@ -424,11 +438,12 @@ def _dividers(w: World, main):
     out = []
     for k, line in zip(own, lines):
         r = w.roads[k]
-        at = np.linspace(0, line.length, max(2, round(line.length / 6)) + 1)
+        at = np.linspace(0, line.length, max(2, round(line.length / 3)) + 1)
         p = shapely.get_coordinates(shapely.line_interpolate_point(line, at))
         t = np.gradient(p, axis=0)
         t /= np.maximum(np.hypot(*t.T), 1e-9)[:, None]
-        gap = np.full(len(p), np.nan)
+        gap, lane = np.full(len(p), np.nan), np.full(len(p), np.nan)
+        between = np.zeros(len(p), bool)                     # the next lane on the left goes the same way
         for q in tree.query(line, predicate="dwithin", distance=30.0):
             o = w.roads[own[q]]
             if own[q] == k:
@@ -440,13 +455,19 @@ def _dividers(w: World, main):
             to, way = a - p, b - c
             left = t[:, 0] * to[:, 1] - t[:, 1] * to[:, 0]
             along = np.abs((t * to).sum(1))
-            facing = (t * way).sum(1) < -0.8 * np.hypot(*way.T)
-            ok = facing & (left > 2.0) & (along < 0.3 * left + 0.5)
-            share = left * r.width / (r.width + o.width) - 0.12       # touching halves share the space
-            gap = np.where(ok, np.fmin(gap, np.minimum(share, r.width / 2 - 0.2)), gap)
-        for run in np.split(np.arange(len(p)), np.flatnonzero(np.diff(np.isnan(gap))) + 1):
-            if len(run) > 2 and not np.isnan(gap[run[0]]):
-                out.append((k, (at[run], gap[run])))
+            turn = (t * way).sum(1) / np.maximum(np.hypot(*way.T), 1e-9)
+            beside, half = along < 0.3 * np.maximum(left, 0) + 0.5, (r.width + o.width) / 2
+            share = left * r.width / (r.width + o.width)     # touching halves share the space
+            ok = (turn < np.where(left < 8, -0.6, -0.8)) & (left > -0.05) & (beside | (left < 8) & (along < left + 0.5))
+            gap = np.where(ok, np.fmin(gap, np.minimum(share - 0.12, r.width / 2 - 0.2)), gap)
+            same = (turn > 0.8) & (left > 0.5) & (left < half + 1.0) & beside
+            between |= same
+            lane = np.where(same & (left > 0.6 * half), np.fmin(lane, np.minimum(share, r.width / 2)), lane)
+        gap[between] = np.nan
+        for seam, opposed in ((gap, True), (lane, False)):
+            for run in np.split(np.arange(len(p)), np.flatnonzero(np.diff(np.isnan(seam))) + 1):
+                if len(run) > 2 and not np.isnan(seam[run[0]]):
+                    out.append((k, (at[run], seam[run]), opposed))
     return out
 
 

@@ -2,6 +2,7 @@
 import math
 import struct
 import sys
+import tempfile
 import time
 import zlib
 from pathlib import Path
@@ -10,7 +11,8 @@ import numpy as np
 import shapely
 from shapely.geometry import LineString, Point, box
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parents[1] / "tools")]
+import index_signs  # noqa: E402
 from rw2gta import ground, junctions, lanes, mesh, osm, pipeline, props, roads, signs, terrain, traffic  # noqa: E402
 from rw2gta.world import Building, Feature, Road, World, add_signs  # noqa: E402
 
@@ -150,6 +152,47 @@ def test_single_signs():
     w = crossing(features=[Feature(0, -14, "stop")])
     add_signs(w, [(w.lon0, w.lat0 - 16 / 111320, {"traffic_sign": "US:R1-1"})])
     assert sum(f.cls == "stop" for f in w.features) == 1
+
+
+def test_sign_file():
+    """Signs of the file that comes with the app are found by place, also at the border of its cells."""
+    with tempfile.TemporaryDirectory() as d:
+        shipped, osm.SIGNS = osm.SIGNS, Path(d) / "signs.npz"
+        try:
+            index_signs.pack([(-88.00001, 42.0, {"traffic_sign": "US:R2-1[30]", "direction": "W"}), (-87.9999, 42.0001, {"traffic_sign": "stop", "direction": "forward"}),
+                              (-88.0, 41.9999, {"traffic_sign": "city_limit"}), (12.5, -33.2, {"traffic_sign": "maxspeed", "maxspeed": "60"})])
+            got = osm.signs((-88.001, 41.999, -87.999, 42.001))
+            assert {(x, y, *sorted(t.items())) for x, y, t in got} == {(-88.00001, 42.0, ("direction", "270"), ("shows", "speed:30 mph")),
+                                                                      (-87.9999, 42.0001, ("direction", "forward"), ("shows", "stop"))}, got
+            assert len(osm.signs((12.4, -33.3, 12.6, -33.1))) == 1 and not osm.signs((0, 0, 0.1, 0.1))
+        finally:
+            osm.SIGNS = shipped
+
+
+def test_lines_open_where_a_road_divides():
+    w = crossing()
+    both = dict(cls="secondary", name="Main Street")
+    w.roads = [Road("a", np.array([(-200.0, 0), (0, 0)]), width=15.0, lanes=4, oneway=False, connectors=[("w", 0.0), ("f", 1.0)], **both),
+               Road("b", np.array([(0.0, 0), (30, -5), (200, -5)]), width=8.0, lanes=2, oneway=True, connectors=[("f", 0.0), ("e", 1.0)], **both),
+               Road("c", np.array([(200.0, 5), (30, 5), (0, 0)]), width=8.0, lanes=2, oneway=True, connectors=[("e2", 0.0), ("f", 1.0)], **both),
+               Road("d", np.array([(20.0, -4), (45, -2.5), (110, -2.5), (135, -5)]), width=3.6, lanes=1, oneway=True, connectors=[("p", 0.0), ("q", 1.0)], **both)]
+    lanes.assign(w)
+    yellow = shapely.union_all([q.geom for q in planned(w).strata.patches if q.material == "mark_yellow"])
+    before = 0.0
+    for x in (4, 10, 16, 60, 90, 150):                       # always one line for each direction, which never meet
+        cut = [g.centroid.y for g in shapely.get_parts(yellow.intersection(LineString([(x, -9), (x, 9)])).buffer(0.01))]
+        assert len(cut) == 2 and max(cut) - min(cut) > 0.1, (x, cut)
+        assert x > 20 or max(cut) - min(cut) >= before - 0.05, (x, cut, before)
+        before = max(cut) - min(cut)
+
+
+def test_narrow_sidewalks_stay_free():
+    w = planned(crossing(main={"sidewalk": "both"}, side={"sidewalk": "both"}))
+    walks = w.layers["sidewalk"]
+    wide = walks.buffer(-props.NARROW / 2 + 0.1).buffer(props.NARROW / 2)
+    items = [i for i in props.place(w, traffic.Graph(w)).items if props.MODELS[i[0]].kind in ("tree", "bin", "hydrant", "bench")]
+    blocked = [i for i in items if walks.contains(Point(i[1], i[2])) and not wide.contains(Point(i[1], i[2]))]
+    assert len(items) > 10 and not blocked, blocked
 
 
 def test_pavement():
