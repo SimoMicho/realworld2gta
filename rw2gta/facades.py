@@ -486,6 +486,11 @@ def texture(name: str) -> np.ndarray:
         img = _PATTERN[kind](r, c, rest[0] if rest else None)
     elif group == "t":
         img = _plain(r, TRIMS[key], None)
+    elif group == "sh":                                     # louvred shutter leaf, mapped whole
+        img = _plain(r, TRIMS[key], None)
+        y = np.arange(64) % 6
+        img[5:-5, 9:-9] *= np.select([y < 2, y < 4], [0.62, 1.12], 0.92)[5:-5, None, None]
+        img[30:34] = np.asarray(TRIMS[key], float)
     elif group == "awn":
         img = _plain(r, AWNINGS[key], None)
         if key != "black":

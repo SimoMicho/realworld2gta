@@ -86,6 +86,9 @@ class Frame:
 
     def wall(self, mat, outline, holes=(), collide=None):
         """Wall face in (s, z) with openings cut out, triangulated without T-junctions (those sparkle in game)."""
+        outline = [p for i, p in enumerate(outline) if math.dist(p, outline[i - 1]) > 2e-3]
+        if len(outline) < 3:
+            return
         if not holes and len(outline) == 4:
             pts = [(s, z, 0.0) for s, z in outline]
             self.sink.face(mat, [self.at(*p) for p in pts], [(s, -z) for s, z in outline], collide)

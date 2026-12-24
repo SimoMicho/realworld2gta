@@ -79,9 +79,8 @@ def square_up(ring: np.ndarray, tolerance=0.07):
 
 def rectangles(corners: np.ndarray, most=5):
     """Cover a right-angled outline with its largest inscribed rectangles (x0, y0, x1, y1), biggest first."""
-    levels = lambda v: [x for i, x in enumerate(s := np.unique(v)) if i == 0 or x - s[i - 1] > 0.05]
-    xs, ys = levels(corners[:, 0]), levels(corners[:, 1])
-    mx, my = (np.array(xs[:-1]) + xs[1:]) / 2, (np.array(ys[:-1]) + ys[1:]) / 2
+    xs, ys = (v[np.diff(v, prepend=-np.inf) > 0.05] for v in (np.unique(corners[:, 0]), np.unique(corners[:, 1])))
+    mx, my = (xs[:-1] + xs[1:]) / 2, (ys[:-1] + ys[1:]) / 2
     inside = contains_xy(Polygon(corners), *np.meshgrid(mx, my, indexing="ij"))
     size = np.diff(xs)[:, None] * np.diff(ys)[None]
     boxes = [(i0, j0, i1, j1) for i0 in range(len(mx)) for i1 in range(i0 + 1, len(mx) + 1)
@@ -279,8 +278,8 @@ def dormer(sink: Sink, w: Wing, s: float, side: int, z: float, wall: str, roof: 
     deep = front - back
     f.box(wall, 0, -0.1, -deep, f.length, height, 0, "lr")
     window(f, f.length, height)
-    a0, b0 = np.array(f.at(f.length, 0, -deep)[:2]), np.array(f.at(0, 0, -deep)[:2])
-    small = Wing(a0, np.array(f.at(f.length, 0, 0)[:2]), b0, np.array(f.at(0, 0, 0)[:2]), ("inside", "gable"), width * 0.36)
+    p = lambda s, d: np.array(f.at(s, 0, d)[:2])
+    small = Wing(p(0, -deep), p(0, 0), p(f.length, -deep), p(f.length, 0), ("inside", "gable"), width * 0.36)
     wing(sink, small, z + foot + height, roof, trim, over=0.14, rake=0.16,
          gable=lambda _, g, outline: g.wall(wall, outline))
 

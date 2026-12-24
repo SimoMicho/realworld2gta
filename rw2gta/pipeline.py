@@ -7,10 +7,11 @@ from pathlib import Path
 import numpy as np
 from shapely.geometry import box
 
-from . import buildings, ground, life, textures, world
+from . import buildings, facades, ground, life, textures, world
 from .export import ORIGIN, Asset, export
 
 TILE = 150.0
+SPLIT = 2             # building tiles per ground tile side: details stream and switch in smaller pieces
 
 
 def tiles_for(w):
@@ -19,11 +20,16 @@ def tiles_for(w):
     return [box(xs[i], ys[j], xs[i + 1], ys[j + 1]) for j in range(ny) for i in range(nx)]
 
 
+def split(tile, n: int = SPLIT):
+    """n x n equal parts of a tile."""
+    x0, y0, x1, y1 = tile.bounds
+    xs, ys = np.linspace(x0, x1, n + 1), np.linspace(y0, y1, n + 1)
+    return [box(xs[i], ys[j], xs[i + 1], ys[j + 1]) for j in range(n) for i in range(n)]
+
+
 def make_texture(name: str) -> np.ndarray:
-    if name.startswith("fac_"):
-        return buildings.facade_texture(name)
-    if name.startswith("roof_"):
-        return buildings.roof_texture(name)
+    if name.startswith("b_"):
+        return facades.texture(name)
     return textures.ground_texture(name)
 
 
@@ -39,21 +45,27 @@ def generate(w, out: Path, name: str = "rw2gta", progress=lambda *_: None) -> di
     out = Path(out)
     tiles = tiles_for(w)
     g = ground.build(w, tiles, progress)
-    b = buildings.build(w, tiles, progress)
+    parts = [p for t in tiles for p in split(t)]
+    near, far = buildings.build(w, parts, progress), buildings.build_lod(w, parts, progress)
     assets, coll = [], {}
     for i, t in enumerate(tiles):
         c = (t.centroid.x, t.centroid.y)
         if g[i].parts:
             assets.append(Asset(f"{name}_g{i:03d}", g[i], c, 1800.0))
-        if b[i].parts:
-            assets.append(Asset(f"{name}_b{i:03d}", b[i], c, 1200.0))
-        coll[f"{name}_c{i:03d}"] = [g[i], b[i]]
+        mine = range(i * SPLIT ** 2, (i + 1) * SPLIT ** 2)
+        for k in mine:
+            if near[k].parts:
+                p = parts[k].centroid
+                assets.append(Asset(f"{name}_b{k:04d}", near[k], (p.x, p.y), 1200.0, far[k]))
+        # the far version is the collision shape; near ones add what one can stand on
+        coll[f"{name}_c{i:03d}"] = [g[i], *(m for k in mine for m in (near[k], far[k]))]
     extra = life.build(w, tiles, name, progress)
     mats = sorted({m for a in assets for m, _ in a.mesh.parts})
     path = export(name, assets, coll, {m: make_texture(m) for m in mats}, out, extra_files=extra, progress=progress)
     info = {"place": w.place, "lat": w.lat0, "lon": w.lon0, "size_m": [2 * w.half_w, 2 * w.half_h],
             "spawn": spawn_point(w), "buildings": len(w.buildings), "roads": len(w.roads),
-            "triangles": sum(a.mesh.triangle_count for a in assets), "pack": str(path.relative_to(out)),
+            "triangles": sum(a.mesh.triangle_count for a in assets),
+            "far_triangles": sum((a.far or a.mesh).triangle_count for a in assets), "pack": str(path.relative_to(out)),
             "attribution": "Map data (c) OpenStreetMap contributors, Overture Maps Foundation (ODbL). "
                            "Elevation: Terrain Tiles (Mapzen/Tilezen; SRTM, 3DEP, GMTED2010 courtesy of USGS and others)."}
     (out / "map.json").write_text(json.dumps(info, indent=2))

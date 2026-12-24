@@ -1,7 +1,7 @@
 """Read an exported pack back from its binary files and bundle it for Blender.
 
 usage: python devtools/preview_bundle.py out/dlcpacks/NAME/dlc.rpf bundle_dir
-Everything comes from the packed .ydr/.ytd/.ymap, never from the generator's memory, so
+Only the closest detail level is read. Everything comes from the packed .ydr/.ytd/.ymap, never from the generator's memory, so
 what Blender shows is what was exported. blender_view.py loads the result.
 """
 import sys
@@ -28,7 +28,7 @@ def bundle(pack: Path, out: Path) -> dict:
             if key is None:
                 continue  # a game prop
             p = ent.position
-            for mesh in read_ydr(files[key].read_standalone()).iter_meshes():
+            for mesh in read_ydr(files[key].read_standalone()).iter_meshes(lod="high"):
                 texture = mesh.texture_names[0] if mesh.texture_names else "none"
                 groups.setdefault(texture, []).append(
                     (np.asarray(mesh.positions, np.float32) + np.array([p.x, p.y, p.z], np.float32),
