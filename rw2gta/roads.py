@@ -13,7 +13,7 @@ import shapely
 from shapely.geometry import LineString, Polygon
 from shapely.ops import unary_union
 
-from . import yards
+from . import junctions, lanes, yards
 from .world import STREETS, Road, World
 
 SIDEWALK = 2.2
@@ -85,34 +85,100 @@ def by_surface(w: World):
 def carriageways(w: World):
     """All carriageways as one polygon with rounded corners."""
     own = [r for r in w.roads if r.drivable and not r.tunnel and not r.bridge]
-    streets = unary_union([_corridor(r) for r in own if not _aisle(r) and r.subclass != "driveway"])
+    streets = unary_union([_corridor(r) for r in own if not _aisle(r) and r.subclass != "driveway"] + _tapered(w))
     return streets.buffer(CORNER, quad_segs=3).buffer(-CORNER, quad_segs=3).intersection(w.extent).simplify(0.12)
 
 
-def sidewalks(w: World):
-    """Mapped sidewalks where the data has them, otherwise a strip along both sides of each street."""
-    mapped = [LineString(r.line) for r in w.roads if r.subclass == "sidewalk" and not r.bridge and not r.tunnel]
-    tree = shapely.STRtree(mapped)
-    out = [g.buffer(1.0, quad_segs=2) for g in mapped]
-    out += [_corridor(r) for r in w.roads if r.cls in FOOT and r.subclass not in ("sidewalk", "crosswalk")
+WALK = 2.0                   # width of a mapped sidewalk
+SETTLED = 45.0               # a street without houses this close has no pavement unless the data says so
+
+
+def sidewalks(w: World, roadway=None):
+    """Mapped sidewalks where the data has them, otherwise a strip along both sides of each street that has houses.
+
+    A mapped one that would lie under the carriageway or cling to its kerb is laid along the kerb instead.
+    """
+    walks = [r for r in w.roads if r.subclass == "sidewalk" and not r.bridge and not r.tunnel and len(r.line) > 1]
+    mapped = [LineString(r.line) for r in walks]
+    out = [g.buffer(WALK / 2, quad_segs=2) for g in mapped]
+    if roadway is not None and mapped:
+        close = shapely.union_all(mapped).intersection(roadway.buffer(1.6))
+        close = shapely.union_all([p for p in shapely.get_parts(close) if p.geom_type == "LineString" and _beside(w, p)])
+        if not close.is_empty:
+            out.append(close.buffer(4.2, cap_style="flat", quad_segs=2).intersection(roadway.buffer(WALK + 0.2, quad_segs=3)))
+    out += [_corridor(r) for r in w.roads if r.cls in FOOT and r.subclass not in ("sidewalk", "crosswalk", "cycle_crossing")
             and not r.bridge and not r.tunnel]
+    homes = shapely.STRtree([b.poly for b in w.buildings])
+    beside = [LineString(r.line) for r in w.roads if r.cls in FOOT | {"path"} and r.subclass not in ("crosswalk", "cycle_crossing")
+              and not r.bridge and not r.tunnel and len(r.line) > 1]        # many sidewalks are only called footways
+    tree = shapely.STRtree(beside)
     for r in w.roads:
-        if r.cls not in STREETS or r.bridge or r.tunnel:
+        if r.cls not in STREETS or r.bridge or r.tunnel or len(r.line) < 2:
             continue
         length = stations(r.line)[-1]
-        n = max(1, round(length / 25))
+        n, made = max(1, round(length / 25)), False
         for side in (1, -1):
+            told = _walk_tag(r.tags, side)
+            if told == "no" or r.subclass == "link" and told is None:
+                continue
             for k in range(n):
                 a, b = k * length / n, (k + 1) * length / n
-                probe = LineString(offset(section(r.line, a, b), side * (r.width / 2 + 4)))
-                near = tree.query(probe, predicate="dwithin", distance=3.0)
-                if sum(mapped[i].intersection(probe.buffer(3.6)).length for i in near) < 0.5 * probe.length:
-                    out.append(strip(r.line, a, b, side * (r.width / 2 + SIDEWALK / 2 - 0.2), SIDEWALK + 0.4))
-        for p, (i, j) in ((r.line[0], (1, 0)), (r.line[-1], (-1, -2))):   # round the corners between strips
-            if not len(tree.query(shapely.Point(p), predicate="dwithin", distance=r.width / 2 + 7)):
-                out.append(shapely.Point(p).buffer(r.width / 2 + SIDEWALK, quad_segs=4))
+                band = strip(r.line, a, b, side * (r.width / 2 + 5.0), 12.0)
+                near = tree.query(band, predicate="intersects")
+                if sum(beside[i].intersection(band).length for i in near) > 0.5 * (b - a):
+                    continue
+                if told is None and not len(homes.query(section_line(r.line, a, b), predicate="dwithin", distance=r.width / 2 + SETTLED)):
+                    continue
+                made = True
+                out.append(strip(r.line, a, b, side * (r.width / 2 + SIDEWALK / 2 - 0.2), SIDEWALK + 0.4))
+        if made:
+            for p in (r.line[0], r.line[-1]):                # round the corners between strips
+                if not len(tree.query(shapely.Point(p), predicate="dwithin", distance=r.width / 2 + 9)):
+                    out.append(shapely.Point(p).buffer(r.width / 2 + SIDEWALK, quad_segs=4))
     out = unary_union(out)
     return out.buffer(-0.4, join_style="mitre").buffer(0.4, join_style="mitre")      # without slivers
+
+
+def section_line(line, a, b) -> LineString:
+    return LineString(section(line, a, b))
+
+
+def _beside(w, line) -> bool:
+    """Whether a walk runs along the kerb instead of crossing the street."""
+    if line.length < 3:
+        return False
+    if getattr(w, "_street_tree", None) is None:
+        w._street_tree = shapely.STRtree([LineString(r.line) for r in w.roads if r.drivable and len(r.line) > 1])
+    return not len(w._street_tree.query(line, predicate="intersects"))
+
+
+def _walk_tag(tags, side) -> str | None:
+    """What the data says about the pavement on the left (1) or right (-1) side: "yes", "no" (or drawn as a line of its own) or None."""
+    way = "left" if side > 0 else "right"
+    v = tags.get(f"sidewalk:{way}") or tags.get("sidewalk:both") or tags.get("sidewalk")
+    if v in ("no", "none", "separate") or v in ("left", "right") and v != way:
+        return "no"
+    return "yes" if v in ("yes", "both", way) else None
+
+
+def walkovers(w: World):
+    """Sidewalks that run on across the ways into yards and car parks, level with them."""
+    ways = [r for r in w.roads if r.cls == "service" and not _aisle(r) and not r.bridge and not r.tunnel and len(r.line) > 1]
+    streets = [_corridor(r, 0.6) for r in w.roads if r.cls in STREETS and not r.bridge and not r.tunnel and len(r.line) > 1]
+    walks = [LineString(r.line).buffer(WALK / 2, cap_style="flat") for r in w.roads if r.subclass == "sidewalk" and not r.bridge and not r.tunnel and len(r.line) > 1]
+    if not ways or not walks:
+        return EMPTY
+    return unary_union(walks).intersection(unary_union([_corridor(r, 2.0) for r in ways])).difference(unary_union(streets))
+
+
+def ramps(w: World, roadway):
+    """Where a footway meets a carriageway the kerb is dropped."""
+    foot = [LineString(r.line) for r in w.roads if r.cls in FOOT | {"path"} and not r.bridge and not r.tunnel and len(r.line) > 1 and r.cls != "steps"]
+    if not foot:
+        return EMPTY
+    hits = shapely.intersection(np.array(foot, object), roadway.boundary)
+    spots = [p for p in shapely.get_parts(shapely.get_parts(hits)) if p.geom_type == "Point"]
+    return unary_union([p.buffer(1.7, quad_segs=2) for p in spots]) if spots else EMPTY
 
 
 def trails(w: World):
@@ -121,97 +187,179 @@ def trails(w: World):
 
 # ---------------------------------------------------------------- markings
 
-def _arms(w: World, main: list[int]):
-    """Street ends meeting at each junction: {connector: [(road, station, +1 or -1, unit direction)]}."""
-    nodes: dict[str, list] = {}
-    for k in main:
-        r = w.roads[k]
-        s = stations(r.line)
-        for c, f in r.connectors:
-            at = f * s[-1]
-            for way in (1, -1):
-                far = at + way * min(8.0, s[-1])
-                if (s[-1] - at if way > 0 else at) < 1:
-                    continue
-                p, q = (np.array([np.interp(v, s, r.line[:, i]) for i in (0, 1)]) for v in (at, far))
-                nodes.setdefault(c, []).append((k, at, way, (q - p) / max(np.hypot(*(q - p)), 1e-6)))
-    return {c: a for c, a in nodes.items() if len(a) > 2}
-
-
-def _trim(w, arm, arms):
-    """Distance along an arm from the junction centre to where the crossing street's curbs end."""
-    k, _, _, d = arm
-    hw, out = w.roads[k].width / 2, 0.0
-    for other in arms:
-        cos = float(np.clip(d @ other[3], -1, 1))
-        if other is arm or cos < -0.87:
+def tapers(w: World):
+    """Where a street gets wider or narrower between junctions: [(road number of the narrower part, station of the joint,
+    +1 or -1 along it, length, width there, how far the line between the directions moves)]."""
+    ends: dict[str, list] = {}
+    for k, r in enumerate(w.roads):
+        if r.cls in RANK and not r.tunnel and len(r.line) > 1:
+            for c, f in r.connectors:
+                ends.setdefault(c, []).append((k, 0.0 if f < 1e-6 else stations(r.line)[-1] if f > 1 - 1e-6 else -1.0, f))
+    out = []
+    for pair in ends.values():
+        if len(pair) != 2 or pair[0][0] == pair[1][0] or min(pair[0][1], pair[1][1]) < 0:
             continue
-        sin = max(math.sqrt(1 - cos * cos), 0.3)
-        out = max(out, w.roads[other[0]].width / 2 / sin + max(cos, 0) / sin * hw)
-    return min(out, 24.0) + 1.0
+        (k, at, f), (o, _, g) = sorted(pair, key=lambda e: w.roads[e[0]].width)
+        a, b = w.roads[k], w.roads[o]
+        if b.width - a.width < 0.4 and not (a.layout and b.layout and abs(_middle(a) - _middle(b)) > 0.3):
+            continue
+        way, turned = 1 if f < 0.5 else -1, (f < 0.5) == (g < 0.5)
+        shift = (-_middle(b) if turned else _middle(b)) - _middle(a) if a.layout and b.layout and not a.oneway and not b.oneway else 0.0
+        out.append((k, at, way, min(0.8 * stations(a.line)[-1], max(8.0, 7 * (b.width - a.width))), b.width, shift))
+    return out
 
 
-def markings(w: World, roadway) -> tuple[dict, list]:
-    """Painted lines {"mark_white", "mark_yellow"} and crossings [(polygon, road angle)]."""
-    main = [k for k, r in enumerate(w.roads) if r.cls in RANK and not r.tunnel]
-    if not main:
-        return {}, []
-    yellow = yellow_centre(w)
-    blocked = {k: [] for k in main}
-    zebra = {k: [] for k in main}
-    lines = {k: LineString(w.roads[k].line) for k in main}
-    tree = shapely.STRtree([lines[k] for k in main])
-    signs = {c: np.array([shapely.Point(f.x, f.y) for f in w.features if f.cls == c], object) for c in ("stop", "traffic_signals")}
-    near = lambda c, p, d: len(signs[c]) and shapely.dwithin(signs[c], p, d).any()
-    busy = shapely.STRtree([a.poly for a in w.areas if a.cls in ("retail", "commercial")])
+def _middle(r: Road) -> float:
+    return sum(r.layout.divide) / 2 if r.layout and not r.oneway else 0.0
+
+
+def _tapered(w: World):
+    """Ground of the tapers."""
+    out = []
+    for k, at, way, long, wide, _ in tapers(w):
+        r = w.roads[k]
+        if r.bridge:
+            continue
+        a, b = sorted((at, at + way * long))
+        s = np.linspace(a, b, 7)
+        line = LineString(r.line)
+        c = shapely.get_coordinates(shapely.line_interpolate_point(line, s))
+        if (np.hypot(*np.diff(c, axis=0).T) < 1e-3).any():
+            continue
+        t = np.abs(s - at) / long
+        half = (wide + (r.width - wide) * t * t * (3 - 2 * t))[:, None] / 2
+        n = offset(c, 1.0) - c
+        p = Polygon(np.concatenate((c + n * half, (c - n * half)[::-1])))
+        out.append(p if p.is_valid else p.buffer(0))
+    return out + _forks(w)
+
+
+def _forks(w: World, reach=22.0):
+    """Ground where a street divides into two carriageways, which would leave a bulge and a notch."""
+    out = []
+    for arms in junctions.forks(w):
+        ends = []
+        for a in arms:
+            r, long = a.road, min(reach if a.road.oneway else 1.0, a.free)
+            p = shapely.get_coordinates(shapely.line_interpolate_point(LineString(r.line), [a.at, a.at + a.way * long]))
+            u = (p[1] - p[0]) / max(np.hypot(*(p[1] - p[0])), 1e-6)
+            n = np.array((-u[1], u[0])) * r.width / 2
+            q = p[1] if r.oneway else p[0]
+            ends += [q + n, q - n]
+        if not any(a.road.bridge for a in arms):
+            out.append(shapely.MultiPoint(ends).convex_hull)
+    return out
+
+
+def _arrow(turns) -> Polygon | None:
+    """Painted arrow 5 m long in its own frame: x ahead, y to the left."""
+    side = {"left": 1, "slight_left": 1, "sharp_left": 1, "reverse": 1, "right": -1, "slight_right": -1, "sharp_right": -1}
+    parts = []
+    if "through" in turns:
+        parts += [shapely.box(0, -0.08, 3.4, 0.08), Polygon(((3.3, -0.33), (5.0, 0), (3.3, 0.33)))]
+    for s in {side[t] for t in turns if t in side}:
+        x = 1.6 if parts else 2.6                            # a branch leaves the shaft lower down
+        parts += [shapely.box(0, -0.08, x, 0.08), Polygon(((x - 0.35, 0), (x + 0.05, 0), (x + 0.65, 0.62 * s), (x + 0.25, 0.62 * s))),
+                  Polygon(((x + 0.05, 0.5 * s), (x + 1.25, 0.62 * s), (x + 0.45, 1.25 * s)))]
+    return unary_union([p if p.is_valid else p.buffer(0) for p in parts]) if parts else None
+
+
+def _crossings(w: World, main, lines, tree):
+    """Mapped crossings {road number: [(station, style)]} with style "zebra", "lines" or "" for unpainted, and whether the area has them mapped."""
+    out = {k: [] for k in main}
+    nodes = [f for f in w.features if f.cls == "crossing" and tree.geometries.size]
+    for f in nodes:
+        p = shapely.Point(f.x, f.y)
+        for q in tree.query(p, predicate="dwithin", distance=2.0):
+            k, kind, paint = main[q], f.tags.get("crossing", ""), f.tags.get("crossing:markings", "")
+            if paint == "no" or not paint and kind in ("unmarked", "no"):
+                style = ""
+            elif paint in ("lines", "dashes", "dots") or not paint and kind == "traffic_signals":
+                style = "lines"
+            else:
+                style = "zebra" if paint or kind else ""
+            at = lines[k].project(p)
+            if all(abs(at - o) > 3 for o, _ in out[k]):
+                out[k].append((at, style))
     for f in w.roads:
-        if f.subclass != "crosswalk":
+        if f.subclass not in ("crosswalk", "cycle_crossing") or len(f.line) < 2:
             continue
         walk = LineString(f.line)
         for q in tree.query(walk, predicate="intersects"):
             k = main[q]
-            p = walk.intersection(lines[k]).centroid
-            at = lines[k].project(p)
-            if (RANK[w.roads[k].cls] >= 2 or near("traffic_signals", p, 25) or len(busy.query(p, predicate="within"))) \
-                    and all(abs(at - o) > 5 for o in zebra[k]) and not w.roads[k].bridge:
-                zebra[k].append(at)
+            at = lines[k].project(walk.intersection(lines[k]).centroid)
+            if all(abs(at - o) > 5 for o, _ in out[k]):      # the walk is mapped, its paint is not
+                out[k].append((at, "zebra" if RANK[w.roads[k].cls] >= 2 and f.subclass == "crosswalk" else ""))
+    return out, len(nodes) > 8
 
+
+def markings(w: World, roadway) -> tuple[dict, list]:
+    """Painted lines {"mark_white", "mark_yellow"} and crossings [(polygon, road angle)]."""
+    main = [k for k, r in enumerate(w.roads) if r.cls in RANK and not r.tunnel and len(r.line) > 1]
+    if not main:
+        return {}, []
+    yellow = yellow_centre(w)
+    number = {id(w.roads[k]): k for k in main}
+    blocked = {k: [] for k in main}
+    lines = {k: LineString(w.roads[k].line) for k in main}
+    tree = shapely.STRtree([lines[k] for k in main])
+    zebra, surveyed = _crossings(w, main, lines, tree)
     white, painted = [], {"mark_white": [], "mark_yellow": []}
-    for arms in _arms(w, main).values():
-        p = shapely.Point(LineString(w.roads[arms[0][0]].line).interpolate(arms[0][1]))
-        signal, stop = near("traffic_signals", p, 25), near("stop", p, 25)
-        top = max(RANK[w.roads[a[0]].cls] for a in arms)
-        trims = [_trim(w, a, arms) for a in arms]
-        found = [[abs(at - a[1]) for at in zebra[a[0]] if 0 < (at - a[1]) * a[2] < t + 13] for a, t in zip(arms, trims)]
-        for arm, trim, own in zip(arms, trims, found):
-            k, at, way, _ = arm
-            r = w.roads[k]
-            length = stations(r.line)[-1]
-            room = (length - at if way > 0 else at) - trim
-            if not own and not any(found) and room > 12 and r.cls in STREETS and not r.bridge \
-                    and (signal or (top >= 2 and RANK[r.cls] >= 2)):
-                own = [trim + 0.4 + ZEBRA / 2]
-                zebra[k].append(at + way * own[0])
-            line_at = max(trim, max(own) + ZEBRA / 2 + 1.0) if own else trim
-            towards = not r.oneway or way < 0
-            if towards and room > 8 and (signal or stop or own or RANK[r.cls] < top) and not r.bridge:
-                hw = r.width / 2
-                a, b = sorted((at + way * line_at, at + way * (line_at + 0.4)))
-                shift, width = (0.0, 2 * hw - 0.5) if r.oneway else (way * hw / 2, hw - 0.35)
-                white.append(strip(r.line, a, b, shift, width))
+    for j in junctions.find(w):
+        for arm in j.arms:
+            k, r = number[id(arm.road)], arm.road
+            edge = junctions.trim(arm, j)
+            room = arm.free - edge
+            own = [(at - arm.at) * arm.way for at, _ in zebra[k] if 0 < (at - arm.at) * arm.way < edge + 13]
+            if not own and room > 12 and r.cls in STREETS and not r.bridge \
+                    and (j.signals and not surveyed or not surveyed and j.top >= 2 and RANK[r.cls] >= 2):
+                own = [edge + 0.4 + ZEBRA / 2]
+                zebra[k].append((arm.at + arm.way * own[0], "zebra"))
+            shown = [d for d in own if any(abs(arm.at + arm.way * d - at) < 0.1 and style for at, style in zebra[k])]
+            line_at = max(edge, max(shown) + ZEBRA / 2 + 1.0) if shown else edge
+            plan = r.layout or lanes.Layout(*traffic_lanes(r)[:2], lane=(r.width - 2 * lanes.GUTTER) / max(1, sum(traffic_lanes(r)[:2])))
+            if arm.inbound and room > 8 and (j.signals or arm.control or shown) and not r.bridge:
+                lo, hi = (plan.right, plan.divide[0]) if arm.way < 0 else (plan.divide[1], plan.divide[1] + plan.backward * plan.lane)
+                a, b = sorted((arm.at + arm.way * line_at, arm.at + arm.way * (line_at + (0.4 if arm.control != "give_way" else 0.3))))
+                bar = strip(r.line, a, b, (lo + hi) / 2, hi - lo - 0.25)
+                if arm.control == "give_way" and not j.signals:              # a broken line, as teeth
+                    n = max(2, round((hi - lo) / 1.0))
+                    bar = unary_union([strip(r.line, a, b, lo + (hi - lo) * (i + 0.5) / n, 0.55 * (hi - lo) / n) for i in range(n)])
+                white.append(bar)
                 line_at += 0.4
-            blocked[k].append(tuple(sorted((at, at + way * line_at))))
+            if arm.inbound and arm.free - line_at > 9 and not r.bridge:
+                white += _arrows(r, plan, arm, line_at)
+            blocked[k].append(tuple(sorted((arm.at, arm.at + arm.way * line_at))))
+    bends = []
+    for k, at, way, long, _, shift in tapers(w):             # only the line between the directions runs through
+        a, b = sorted((at, at + way * long))
+        if w.roads[k].bridge:
+            continue
+        blocked[k].append((a, b))
+        if abs(shift) > 0.05 and w.roads[k].layout:
+            s = np.linspace(a, b, 7)
+            t = np.abs(s - at) / long
+            by = _middle(w.roads[k]) + shift * (1 - t * t * (3 - 2 * t))
+        else:
+            s, by = np.array((a, b)), np.full(2, _middle(w.roads[k]))
+        bends.append((k, s, by))
 
     crossings = []
     for k, spots in zebra.items():
         r = w.roads[k]
         length = stations(r.line)[-1]
-        for at in spots:
+        for at, style in spots:
+            if not style:
+                continue
             blocked[k].append((at - ZEBRA / 2 - 1, at + ZEBRA / 2 + 1))
             a, b = max(0.0, at - ZEBRA / 2), min(length, at + ZEBRA / 2)
             if b - a < 1.5:
                 continue
             c = section(r.line, a, b)[[0, -1]]                # straight bars, also in a bend
+            if style == "lines":
+                long = stations(c)[-1]
+                white += [strip(c, u, v, 0, r.width - 0.5) for u, v in ((0, 0.25), (long - 0.25, long))]
+                continue
             crossings.append((strip(c, 0, stations(c)[-1], 0, r.width - 0.5).intersection(roadway),
                               math.atan2(*(c[1] - c[0])[::-1])))
     for k in main:
@@ -227,6 +375,14 @@ def markings(w: World, roadway) -> tuple[dict, list]:
     for k, seam in _dividers(w, main):
         lane = _lane_lines(w.roads[k], blocked[k], yellow, [(seam, False, "mark_yellow" if yellow else "mark_white")])
         for colour, polys in lane.items():
+            painted[colour] += polys
+    for k, s, by in bends:
+        r = w.roads[k]
+        if r.oneway or RANK[r.cls] < 2 or r.layout and not r.layout.painted:
+            continue
+        free = [b for b in blocked[k] if not (abs(b[0] - s[0]) < 1e-6 and abs(b[1] - s[-1]) < 1e-6)]
+        pair = [((s, by + d), False, "mark_yellow") for d in (-0.12, 0.12)] if yellow else [((s, by), False, "mark_white")]
+        for colour, polys in _lane_lines(r, free, yellow, pair).items():
             painted[colour] += polys
     inside = roadway.buffer(-0.12)
     painted["mark_white"] += white
@@ -270,6 +426,36 @@ def _dividers(w: World, main):
     return out
 
 
+def _arrows(r: Road, plan, arm, line_at):
+    """Turn arrows on the lanes of an arm, near the stop line and once more further back."""
+    turns = plan.turns[0 if arm.way < 0 else 1]
+    if not any(turns) or not plan.painted:
+        return []
+    out, line = [], LineString(r.line)
+    start = plan.divide[0] if arm.way < 0 else plan.divide[1]
+    for back in (4.0, 26.0):
+        far = line_at + back + 5.0
+        if far > arm.free - 1:
+            break
+        tail, head = (np.array(line.interpolate(arm.at + arm.way * d).coords[0]) for d in (far, far - 5.0))
+        u = (head - tail) / max(np.hypot(*(head - tail)), 1e-6)
+        v = np.array((-u[1], u[0]))
+        for i, t in enumerate(turns):
+            shape = _arrow(t)
+            if shape is None:
+                continue
+            across = start - (i + 0.5) * plan.lane if arm.way < 0 else -(start + (i + 0.5) * plan.lane)
+            across = across if plan.backward or arm.way > 0 else plan.right + (plan.forward - i - 0.5) * plan.lane
+            out.append(shapely.transform(shape, lambda c: tail + c[:, :1] * u + (c[:, 1:2] + across) * v))
+    return out
+
+
+def traffic_lanes(r: Road) -> tuple[int, int]:
+    """Lanes along and against a road without a layout, from its width."""
+    n = min(4, max(1, int(((r.width if r.oneway else r.width / 2) + 0.4) / LANE_WIDTH)))
+    return n, 0 if r.oneway else n
+
+
 LANE_WIDTH = 4.0            # narrowest lane the game knows, see traffic.NARROW_LANE
 
 
@@ -277,28 +463,28 @@ def lane_plan(r: Road, yellow: bool):
     """Lines of a road as (offset to the left, dashed, colour)."""
     rank, hw = RANK.get(r.cls, 0), r.width / 2
     centre = "mark_yellow" if yellow else "mark_white"
-    out = []
-    if r.oneway:
-        n = max(1, round((r.width - 1) / 3.5))
-        lane = min(3.6, (r.width - 0.6) / n)
-        if rank >= 2:
-            out += [((i - n / 2) * lane, True, "mark_white") for i in range(1, n)]
-        if rank >= 4:
-            out += [(-n * lane / 2, False, "mark_white")]
-        return out
-    if rank < 2:
-        return out
-    if yellow:
-        out += [(-0.12, False, centre), (0.12, False, centre)]
-    else:
-        out.append((0.0, rank < 5, centre))
-    n = max(1, int((hw + 0.4) / LANE_WIDTH))                 # as many as `traffic.lanes` sends cars along
-    lane = (hw - 0.4) / n                                    # the edge line stays at the kerb: a wide shoulder looks like a lane
-    for side in (1, -1):
-        out += [(side * i * lane, True, "mark_white") for i in range(1, n)]
-        if rank >= 5:
-            out.append((side * n * lane, False, "mark_white"))
-    return out
+    f, b = traffic_lanes(r)
+    p = r.layout or lanes.Layout(f, b, lane=(r.width - 2 * lanes.GUTTER) / (f + b))
+    if not p.painted or rank < 2 and p.forward + p.backward < 3 and not any(p.cycle):
+        return []
+    out, (left, right) = [], p.divide
+    for start, n, turns, way in ((left, p.forward, p.turns[0], -1), (right, p.backward, p.turns[1], 1)):
+        own = [bool(t) and "through" not in t for t in turns] or [False] * n
+        out += [(start + way * i * p.lane, not (own[i - 1] or own[i]), "mark_white") for i in range(1, n)]      # solid beside turn lanes
+    if p.backward and p.centre:                              # a shared turn lane: solid outside, broken inside
+        for at, way in ((left, 1), (right, -1)):
+            out += [(at, False, centre), (at + way * 0.24, True, centre)]
+    elif p.backward and yellow:
+        out += [(left - 0.12, False, centre), (left + 0.12, False, centre)]
+    elif p.backward:
+        out.append((left, p.forward + p.backward == 2 and rank < 5, centre))
+    last = right + p.backward * p.lane if p.backward else left
+    for at, side, bike, way in ((p.right, p.side[1], p.cycle[1], -1), (last, p.side[0], p.cycle[0], 1)):
+        if bike or rank >= 5 or p.backward == 0 and rank >= 4 and way < 0:
+            out.append((at, False, "mark_white"))
+        if bike and side - bike > 0.5:
+            out.append((at + way * bike, False, "mark_white"))
+    return [q for q in out if abs(q[0]) < hw - 0.15]
 
 
 def _lane_lines(r: Road, blocks, yellow, plan=None):

@@ -29,6 +29,11 @@ def draw(w, s, path, x, y, width, px=1500):
             if g.geom_type == "Polygon" and g.area > 0:
                 for t in shapely.get_parts(shapely.constrained_delaunay_triangles(g)):
                     d.polygon(at(t.exterior.coords), COLOUR.get(q.material, "#d070d0"))
+    for q in s.patches:                                      # paint again, or it is thinner than a pixel
+        if q.material.startswith("mark"):
+            for g in shapely.get_parts(shapely.intersection(q.geom, view)):
+                if g.geom_type == "Polygon":
+                    d.line(at(g.exterior.coords), COLOUR[q.material], 1)
     for q in s.decks:
         d.line(at(q.outline.exterior.coords), "#ff3030", 3)
     for b in w.buildings:

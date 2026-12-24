@@ -13,6 +13,8 @@ from __future__ import annotations
 import dataclasses
 import io
 import math
+import re
+import zlib
 from pathlib import Path
 
 import numpy as np
@@ -22,7 +24,7 @@ from shapely import wkb
 from shapely.geometry import Polygon, box
 from shapely.ops import unary_union
 
-from . import overture
+from . import lanes, osm, overture
 
 M_LAT = 111_320.0
 # carriageway width in metres by Overture road class
@@ -37,6 +39,7 @@ DRIVABLE = {"motorway", "trunk", "primary", "secondary", "tertiary", "residentia
             "unclassified", "living_street", "service"}
 PUDDLE = 90.0               # m2; smaller waters only look like a hole in the ground
 STREETS = DRIVABLE - {"service", "motorway"}
+LAYOUT = ("lanes", "turn", "width", "parking", "cycleway", "sidewalk", "lane_markings", "junction")     # tags that change how a street looks
 
 
 @dataclasses.dataclass
@@ -54,6 +57,9 @@ class Road:
     level: int = 0
     connectors: list[tuple[str, float]] = dataclasses.field(default_factory=list)
     surface: str = ""            # paved, paving_stones, gravel, dirt, unpaved or empty
+    tags: dict = dataclasses.field(default_factory=dict)    # of the OpenStreetMap way, see osm.WANTED
+    speed: tuple | None = None   # (limit, "mph" or "km/h")
+    layout: lanes.Layout | None = None                      # set by lanes.assign for all streets
     z: np.ndarray | None = None  # (N,) kerb-top height along `line`, set by terrain.grade; the only height of a bridge
 
     @property
@@ -93,6 +99,7 @@ class Feature:
     x: float
     y: float
     cls: str
+    tags: dict = dataclasses.field(default_factory=dict)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -270,18 +277,22 @@ def _between(rule, at) -> bool:
     return a <= at <= b
 
 
-def _split_by_rules(road: Road, flags, levels) -> list[Road]:
-    """Cut a segment where its bridge and tunnel flags start and end."""
+def _split_by_rules(road: Road, flags, levels, ways=()) -> list[Road]:
+    """Cut a segment where its bridge and tunnel flags start and end, and where `ways` [(start, end, tags)] differ."""
     flags = [f for f in flags or [] if {"is_bridge", "is_tunnel"} & set(f["values"])]
     length = float(np.hypot(*np.diff(road.line, axis=0).T).sum())
     cuts = [0.0]
-    for c in sorted(float(v) for f in flags for v in f["between"] or ()):
+    ways = sorted(ways, key=lambda v: v[0])
+    layout = lambda tags: {k: v for k, v in tags.items() if k.startswith(LAYOUT)}
+    borders = [b[0] for a, b in zip(ways, ways[1:]) if layout(a[2]) != layout(b[2])]
+    for c in sorted([float(v) for f in flags for v in f["between"] or ()] + borders):
         if (c - cuts[-1]) * length > 1 and (1 - c) * length > 1:
             cuts.append(c)
     parts = split_road(road, cuts[1:])
     for p, a, b in zip(parts, cuts, cuts[1:] + [1.0]):
         values = {v for f in flags if _between(f, (a + b) / 2) for v in f["values"]}
         p.bridge, p.tunnel = "is_bridge" in values, "is_tunnel" in values
+        p.tags = road.tags | next((t for x, y, t in ways if x <= (a + b) / 2 <= y), {})
         p.level = next((int(v["value"]) for v in levels or [] if v["value"] and _between(v, (a + b) / 2)), 0)
     return parts
 
@@ -389,10 +400,18 @@ def load_vectors(w: World, cache: Path, release: str | None = None, progress=lam
     for r in raw["infrastructure"]:
         g = geom(r)
         if g.geom_type == "Point" and ext.contains(g):
-            w.features.append(Feature(g.x, g.y, r["class"] or ""))
+            w.features.append(Feature(g.x, g.y, r["class"] or "", dict(r.get("source_tags") or {})))
         elif g.geom_type.endswith("Polygon") and r["class"] in ("parking", "pier", "platform"):
             w.areas += [Area(p, r["class"]) for p in _polys(g.intersection(ext))]
 
+    source = lambda r: [(*(x["between"] or (0.0, 1.0)), int(x["record_id"][1:].split("@")[0])) for x in r["sources"] or []
+                        if x["dataset"] == "OpenStreetMap" and re.match(r"w\d+@", x["record_id"] or "")]
+    streets = [r for r in raw["segment"] if r["subtype"] == "road" and r["class"] in lanes.MAIN]
+    try:
+        tags = osm.way_tags({i for r in streets for *_, i in source(r)}, cache, progress)
+    except (OSError, ValueError, zlib.error):                # without them the lanes are guessed
+        tags = {}
+        progress("Lane data could not be downloaded, lanes are estimated", 0.94)
     for r in raw["segment"]:
         if r["subtype"] != "road":
             continue
@@ -405,7 +424,11 @@ def load_vectors(w: World, cache: Path, release: str | None = None, progress=lam
         base = Road(r["id"], np.asarray(geom(r).coords)[:, :2], c, float(width), max(1, round(width / 3.6)), oneway,
                     (r["names"] or {}).get("primary") or "", r["subclass"] or "",
                     surface=_rule(r["road_surface"], "value") or "", connectors=[(x["connector_id"], float(x["at"])) for x in r["connectors"] or []])
-        w.roads += _split_by_rules(base, r["road_flags"], r["level_rules"])
+        if r["width_rules"]:
+            base.tags["width"] = str(width)
+        limit = _rule(r.get("speed_limits"), "max_speed")
+        base.speed = (int(limit["value"]), limit["unit"]) if limit and limit.get("value") else None
+        w.roads += _split_by_rules(base, r["road_flags"], r["level_rules"], [(a, b, tags.get(i, {})) for a, b, i in source(r)] if c in lanes.MAIN else ())
 
     use = [a for a in w.areas if a.cls in ("industrial", "commercial", "retail", "residential")]
     tree = shapely.STRtree([a.poly for a in use]) if use else None
@@ -429,27 +452,7 @@ def load_vectors(w: World, cache: Path, release: str | None = None, progress=lam
                 r["facade_color"] or "", r["facade_material"] or "", r["roof_color"] or "",
                 float(r["min_height"] or 0), (r["names"] or {}).get("primary") or "", float(r["roof_height"] or 0))
             w.buildings += _in_parts(whole, [(q, [g for g in _polys(geom(q)) if g.area > 4 and ext.contains(g)]) for q in parts.get(r["id"], ())])
-    widen_main_streets(w)
-
-
-def widen_main_streets(w: World, wide=15.2) -> None:
-    """Two lanes each way where that is likely. The map data has no lane counts, but a street whose other stretch has
-    separate carriageways with several lanes keeps them where the middle strip ends, and so do North American highways.
-    """
-    split = {r.name for r in w.roads if r.name and r.oneway and r.cls in ("trunk", "primary", "secondary") and r.width > 7.5}
-    america = 24 < w.lat0 < 72 and -170 < w.lon0 < -52
-    walls = shapely.STRtree([b.poly for b in w.buildings])
-    groups: dict[str, list[Road]] = {}
-    for r in w.roads:
-        usual = abs(r.width - ROAD_WIDTH.get(r.cls, 0)) < 0.01
-        if usual and not r.oneway and (r.name in split and r.cls in ("trunk", "primary", "secondary", "tertiary") or america and r.cls in ("trunk", "primary")):
-            groups.setdefault(r.name or r.id, []).append(r)
-    for rs in groups.values():
-        pts = np.concatenate([shapely.get_coordinates(shapely.segmentize(shapely.linestrings(r.line), 5.0)) for r in rs])
-        close = np.unique(walls.query(shapely.points(pts), predicate="dwithin", distance=wide / 2 + 2)[0]) if len(w.buildings) else ()
-        if len(close) < 0.05 * len(pts):                     # a narrow old street stays as it is
-            for r in rs:
-                r.width, r.lanes = wide, 4
+    lanes.assign(w)
 
 
 def finalize_heights(w: World) -> None:

@@ -1,0 +1,241 @@
+"""Who has to stop where: junctions of streets with the lights, stop and give-way signs of the map data.
+
+The data knows most lights but only some of the signs. A mapped one is used where it stands. A junction without any
+gets the signs that are usual in its part of the world, and `Junction.mapped` tells the two apart.
+"""
+from __future__ import annotations
+
+import dataclasses
+import math
+
+import numpy as np
+import shapely
+from shapely.geometry import LineString, Point
+
+from .lanes import MAIN
+
+NEAR = 45.0                  # a sign belongs to a junction at most this far ahead
+ROUND = ("roundabout", "circular", "mini_roundabout")
+
+
+@dataclasses.dataclass
+class Arm:
+    """One street leaving a junction."""
+    road: object
+    at: float                # station of the junction on the road
+    way: int                 # +1 if the arm runs along the road's line, -1 against it
+    direction: np.ndarray    # unit vector away from the junction
+    free: float              # length of the road on this side
+    control: str = ""        # "", "stop", "give_way" for traffic arriving here
+    sign_at: float | None = None      # mapped place of its sign, metres from the junction
+
+    @property
+    def inbound(self) -> bool:
+        return not self.road.oneway or self.way < 0
+
+    @property
+    def outbound(self) -> bool:
+        return not self.road.oneway or self.way > 0
+
+
+@dataclasses.dataclass
+class Junction:
+    key: str
+    point: np.ndarray
+    arms: list[Arm]
+    signals: bool = False
+    mapped: bool = False     # its control is in the map data
+
+    @property
+    def top(self) -> int:
+        return max(MAIN[a.road.cls] for a in self.arms)
+
+
+def _length(line):
+    return np.concatenate(([0.0], np.cumsum(np.hypot(*np.diff(line, axis=0).T))))
+
+
+def _splits(arms) -> bool:
+    """A street that only divides into its two carriageways, or a slip road joining: nobody stops there."""
+    if len(arms) != 3:
+        return False
+    one = [a for a in arms if a.road.oneway]
+    if len(one) == 2 and len({a.road.name for a in arms}) == 1 and arms[0].road.name:
+        return one[0].direction @ one[1].direction > 0.5
+    if any("link" == a.road.subclass for a in arms) and len(one) == 3:
+        return True
+    return False
+
+
+def find(w) -> list[Junction]:
+    """All places where at least three street ends meet, with their control. Kept on the world after the first call."""
+    if getattr(w, "junctions", None) is not None:
+        return w.junctions
+    nodes: dict[str, list[Arm]] = {}
+    for r in w.roads:
+        if r.cls not in MAIN or r.tunnel or len(r.line) < 2:
+            continue
+        s = _length(r.line)
+        for key, f in r.connectors:
+            at = f * s[-1]
+            p = np.array([np.interp(at, s, r.line[:, i]) for i in (0, 1)])
+            for way in (1, -1):
+                free = s[-1] - at if way > 0 else at
+                if free < 1:
+                    continue
+                far = at + way * min(8.0, free)
+                d = np.array([np.interp(far, s, r.line[:, i]) for i in (0, 1)]) - p
+                nodes.setdefault(key, []).append(Arm(r, at, way, d / max(np.hypot(*d), 1e-6), free))
+    out, w.forks = [], []
+    for key, arms in nodes.items():
+        if len(arms) == 3 and _splits(arms):
+            if sum(a.road.oneway for a in arms) == 2:
+                w.forks.append(arms)
+        elif len(arms) > 2:
+            a = arms[0]
+            out.append(Junction(key, np.array(LineString(a.road.line).interpolate(a.at).coords[0]), arms))
+    w.junctions = out
+    w.midblock = []                                          # lights away from junctions: (road, station, direction or None)
+    w.exits = []                                             # signs on ways out of car parks and yards: (road, station, direction, kind)
+    if out:
+        _mapped(w, out)
+        _clusters(out)
+        _usual(w, out)
+    return out
+
+
+def forks(w) -> list[list[Arm]]:
+    """The arms of every place where a street divides into its two carriageways."""
+    find(w)
+    return w.forks
+
+
+def _mapped(w, found) -> None:
+    streets = [r for r in w.roads if r.drivable and not r.tunnel and len(r.line) > 1]
+    tree = shapely.STRtree([LineString(r.line) for r in streets])
+    points = np.array([j.point for j in found])
+    for f in w.features:
+        lights = f.cls == "traffic_signals" or f.cls == "crossing" and (
+            f.tags.get("crossing") == "traffic_signals" or f.tags.get("crossing:signals") == "yes")
+        if not lights and f.cls not in ("stop", "give_way"):
+            continue
+        p = Point(f.x, f.y)
+        k = tree.nearest(p)
+        line = tree.geometries[k]
+        if line.distance(p) > 12:
+            continue
+        r, at = streets[k], line.project(p)
+        a, b = (np.array(line.interpolate(np.clip(at + d, 0, line.length)).coords[0]) for d in (-1, 1))
+        along = (b - a) / max(np.hypot(*(b - a)), 1e-6)
+        way = f.tags.get("traffic_signals:direction") or f.tags.get("direction") or ""
+        travel = {"forward": along, "backward": -along}.get(way, along if r.oneway else None)
+        if r.cls not in MAIN:
+            if not lights:
+                if travel is None:                           # towards the street it leads to
+                    ends = [min((np.hypot(*(j - q)) for j in _street_points(w)), default=0.0) for q in (r.line[0], r.line[-1])]
+                    travel = -along if ends[0] < ends[1] else along
+                w.exits.append((r, at, travel, f.cls))
+            continue
+        off = points - (f.x, f.y)
+        far = np.hypot(*off.T)
+        near = np.argsort(far)[:6]
+        if far[near[0]] < 4:                                 # on the junction itself
+            j = found[near[0]]
+            j.mapped = True
+            if lights:
+                j.signals = True
+            else:
+                everyone = f.tags.get("stop") in ("all", "4way") or len({MAIN[a.road.cls] for a in j.arms}) == 1
+                for a in j.arms:
+                    if a.inbound and (everyone or MAIN[a.road.cls] < j.top):
+                        a.control = f.cls
+            continue
+        for i in near:
+            if far[i] > (30 if f.cls == "crossing" else NEAR):
+                continue
+            ahead = off[i] / far[i]
+            if travel is not None and travel @ ahead < 0.7:
+                continue
+            arm = max((a for a in found[i].arms if a.inbound), key=lambda a: -(a.direction @ ahead), default=None)
+            if arm is None or arm.direction @ ahead > -0.85:
+                continue
+            found[i].mapped = True
+            if lights:
+                found[i].signals = True
+            else:
+                arm.control, arm.sign_at = f.cls, float(far[i])
+            break
+        else:
+            if lights and far[near[0]] > 30:
+                w.midblock.append((r, at, travel))
+
+
+def _street_points(w):
+    """Places where something joins a street."""
+    if getattr(w, "_joints", None) is None:
+        w._joints = [np.array(LineString(r.line).interpolate(f, normalized=True).coords[0]) for r in w.roads if r.cls in MAIN and len(r.line) > 1 for _, f in r.connectors]
+    return w._joints
+
+
+def _clusters(found) -> None:
+    """The two halves of a crossing with a divided street share their lights."""
+    tree = shapely.STRtree(shapely.points([j.point for j in found]))
+    todo = [i for i, j in enumerate(found) if j.signals]
+    while todo:
+        i = todo.pop()
+        for k in tree.query(tree.geometries[i], predicate="dwithin", distance=32.0):
+            a, b = found[i], found[k]
+            if b.signals or not all(any(x.road.oneway for x in j.arms) for j in (a, b)):
+                continue
+            if any(x.road is y.road and x.way == -y.way and abs(x.at - y.at) < 34 for x in a.arms for y in b.arms):
+                b.signals = b.mapped = True
+                todo.append(k)
+
+
+def _usual(w, found) -> None:
+    """Signs by local habit where the data has none."""
+    america = 14 < w.lat0 < 72 and -170 < w.lon0 < -52
+    names: dict[str, float] = {}
+    for r in w.roads:
+        if r.cls in MAIN:
+            names[r.name] = names.get(r.name, 0) + _length(r.line)[-1]
+    for j in found:
+        arms = [a for a in j.arms if a.inbound]
+        circle = [a for a in j.arms if a.road.tags.get("junction") in ROUND]
+        if circle:
+            for a in arms:
+                if a not in circle and not a.control:
+                    a.control = "give_way"
+            continue
+        if j.mapped or j.signals or j.top == MAIN["motorway"]:
+            continue
+        for a in arms:
+            if len({o.road.name for o in j.arms}) == 1 and len(j.arms) == 3 and a.road.name:
+                continue                                     # a loop at the end of a street
+            minor = MAIN[a.road.cls] < j.top
+            if america:
+                stem = len(j.arms) == 3 and max((-(a.direction @ o.direction) for o in j.arms if o is not a), default=0) < 0.75
+                shorter = len(j.arms) > 3 and not minor and _lesser(a, j, names)
+                if minor or stem or shorter:
+                    a.control = "stop"
+            elif minor and j.top >= 2:
+                a.control = "give_way"
+
+
+def _lesser(arm, j, names) -> bool:
+    """At a crossing of equals the shorter street stops, and everybody where two main streets cross."""
+    if j.top >= 3:
+        return True
+    return arm.road.name != max({a.road.name for a in j.arms}, key=lambda n: (names.get(n, 0), n))
+
+
+def trim(arm: Arm, j: Junction) -> float:
+    """Distance along an arm from the junction to where the kerbs of the crossing streets end."""
+    hw, out = arm.road.width / 2, 0.0
+    for o in j.arms:
+        cos = float(np.clip(arm.direction @ o.direction, -1, 1))
+        if o is arm or cos < -0.87:
+            continue
+        sin = max(math.sqrt(1 - cos * cos), 0.3)
+        out = max(out, o.road.width / 2 / sin + max(cos, 0) / sin * hw)
+    return min(out, 26.0) + 1.0

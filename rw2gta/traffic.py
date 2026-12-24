@@ -16,6 +16,7 @@ from shapely.geometry import LineString
 from fivefury import Vector2, Vector3
 from fivefury.ynd import YndJunction, YndLink, YndNetwork, YndNode, YndNodeSpecialType
 
+from . import junctions
 from .ground import CURB
 
 CELL, GRID_MIN, GRID_N = 512.0, -8192.0, 32
@@ -65,6 +66,11 @@ class Arm:
 
 def lanes(road) -> tuple[int, int, bool, int]:
     """Lanes forward and backward, narrow flag and width code that fit the carriageway."""
+    if road.layout:
+        p = road.layout
+        if p.backward and p.forward + p.backward == 2 and p.lane < 2.8:
+            return 1, 1, True, THROUGH_CENTRE
+        return p.forward, p.backward, p.lane < LANE - 0.3, round(p.centre * p.lane)       # the width code is the gap between the directions
     side = road.width if road.oneway else road.width / 2
     if not road.oneway and side < 3.2:
         return 1, 1, True, THROUGH_CENTRE
@@ -115,6 +121,12 @@ class Graph:
                 dist += [*inner, s[i]]
                 key += [(k, float(x)) for x in inner] + [stops[s[i]]]
             pts = shapely.get_coordinates(shapely.line_interpolate_point(line, dist))[:, :2]
+            shift = r.layout.axis if r.layout else 0.0
+            if abs(shift) > 0.3 and len(pts) > 2:            # the game counts lanes from the line between the directions
+                t = np.gradient(pts, axis=0)
+                t /= np.maximum(np.hypot(*t.T), 1e-6)[:, None]
+                own = np.array([isinstance(q, tuple) for q in key])[:, None]
+                pts = pts + own * shift * np.column_stack((-t[:, 1], t[:, 0]))
             deck = decks.get(id(r))
             room = above if deck else area
             inside = shapely.contains_xy(room, pts[:, 0], pts[:, 1])
@@ -220,27 +232,25 @@ class Graph:
                 l.forward = l.backward = 1
         streets = [sum(l.road.cls != "service" for l, _ in x) for x in self.near]
         self.junction = {i: self._arms(i) for i in range(n) if streets[i] >= 3}
-        # a signalled junction is mapped as one or several points on its approaches
         self.signals: set[int] = set()
         self.stops: set[int] = set()        # approach nodes that have to give way
-        if not self.junction:
+        found = junctions.find(w)
+        if not self.junction or not found:
             return
         nodes = list(self.junction)
         tree = shapely.STRtree(shapely.points(self.xy[nodes]))
-        for f in w.features:
-            if f.cls == "traffic_signals":
-                hit, d = tree.query_nearest(shapely.Point(f.x, f.y), return_distance=True, all_matches=False)
-                if len(hit) and d[0] < 30:
-                    self.signals.add(nodes[hit[0]])
-        for i in self.junction.keys() - self.signals:
-            ranks = [a.rank for a in self.junction[i]]
-            if len(set(ranks)) > 1 or len(ranks) > 3:
-                self.stops |= {a.next for a in self.junction[i] if a.inbound and (a.rank < max(ranks) or len(set(ranks)) == 1)
-                               and len(self.near[a.next]) == 2}
-        signs = [(f.x, f.y) for f in w.features if f.cls in ("stop", "give_way")]
-        if len(signs) > 3:                  # the map data knows the signs: trust it
-            signs = shapely.MultiPoint(signs)
-            self.stops = {i for i in self.stops if shapely.distance(signs, shapely.Point(self.xy[i])) < 10}
+        for j in found:
+            hit, d = tree.query_nearest(shapely.Point(j.point), return_distance=True, all_matches=False)
+            if not len(hit) or d[0] > 1.5:
+                continue
+            i = nodes[hit[0]]
+            if j.signals:
+                self.signals.add(i)
+                continue
+            for a in self.junction[i]:
+                sign = max(j.arms, key=lambda o: o.direction @ a.direction)
+                if sign.control and a.inbound and len(self.near[a.next]) == 2 and sign.direction @ a.direction > 0.8:
+                    self.stops.add(a.next)
 
     def _arms(self, i):
         out = []

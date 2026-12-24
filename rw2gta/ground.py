@@ -181,7 +181,8 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
     lots, bays, islands = roads.parking(w, roadway, unary_union([feet, shopping]))
     drives, paths = roads.drives(w, roadway, feet)
     apron = drives.intersection(roadway.buffer(RAMP))
-    walks = roads.sidewalks(w).difference(roadway)
+    walks = roads.sidewalks(w, roadway).difference(roadway)
+    over, dropped = roads.walkovers(w).intersection(roadway), roads.ramps(w, roadway)
     walks = unary_union([walks, roadway]).buffer(0.7, quad_segs=2).buffer(-0.7, quad_segs=2).simplify(0.12)  # no slits along kerbs
     lots = _clean([p for p in shapely.get_parts(lots.difference(walks)) if p.area > 45])
     paint, crossings = roads.markings(w, roadway)
@@ -217,6 +218,7 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
     left = _each(shapely.difference, left, cut)
     stone, loose, stone_walks, stony = roads.by_surface(w)
     claim(stone.intersection(roadway), "cobble", ROAD, angle=None)
+    claim(over.difference(stone).difference(loose), "sidewalk", ROAD, angle=None)
     claim(loose.intersection(roadway), "gravel", ROAD)
     claim(roadway, "road", ROAD)
     layers["road"] = roadway
@@ -228,6 +230,7 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
     claim(apron, "drive", APRON)
     claim(drives, "drive")
     layers["sidewalk"] = walks.intersection(land).difference(unary_union([feet, lots, drives, roadway]))      # people appear here
+    claim(walks.intersection(dropped), "paving" if stony else "sidewalk", APRON, angle=None)
     claim(walks if stony else walks.intersection(stone_walks), "paving", angle=None)
     claim(walks, "sidewalk", angle=None)
     claim(paths, "drive")
