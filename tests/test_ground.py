@@ -211,6 +211,18 @@ def test_empty_places():
         assert sum(m.triangle_count for m in ground.build(w, TILES)) > 500, strip
 
 
+def test_somewhere_to_arrive():
+    """A village without cars, and wild land without any way."""
+    w = town()
+    for r in w.roads:
+        r.cls = "pedestrian"
+    ground.build(w, pipeline.tiles_for(w))
+    assert np.isfinite(pipeline.spawn_point(w)).all()
+    w.roads, w.water = [], shapely.union(w.water, Point(0, 0).buffer(50))
+    x, y, z = pipeline.spawn_point(w)
+    assert 49 < np.hypot(x - 6300, y + 1500) < 60
+
+
 def test_textures_tile():
     for name in textures.GROUND:
         t = textures.ground_texture(name).astype(float)

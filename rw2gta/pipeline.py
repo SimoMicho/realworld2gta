@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 
 import numpy as np
+import shapely
+import shapely.ops
 from shapely.geometry import box
 
 from . import buildings, chart, climate, decals, facades, ground, life, look, preview, rooms, routes, signs, textures, world
@@ -44,10 +46,15 @@ def make_texture(name: str, weather=None) -> np.ndarray:
 
 
 def spawn_point(w) -> tuple[float, float, float]:
-    """A point in the middle of a street near the map centre, in GTA coordinates."""
-    best = min((r for r in w.roads if r.cls in world.STREETS and not r.bridge and not r.tunnel),
-               key=lambda r: np.hypot(*r.line[len(r.line) // 2]))
-    x, y = best.line[len(best.line) // 2]
+    """A point in the middle of a street near the map centre, in GTA coordinates. Without streets on any way, else in the open."""
+    own = [r for r in w.roads if not r.bridge and not r.tunnel and w.extent.contains(shapely.Point(r.line[len(r.line) // 2]))]
+    for some in ([r for r in own if r.cls in world.STREETS], [r for r in own if r.drivable], own):
+        if some:
+            x, y = min((r.line[len(r.line) // 2] for r in some), key=lambda p: np.hypot(*p))
+            break
+    else:
+        free = w.extent.buffer(-20).difference(shapely.union_all([b.poly.buffer(2) for b in w.buildings] + [w.water]))
+        x, y = shapely.ops.nearest_points(free, shapely.Point(0, 0))[0].coords[0] if not free.is_empty else (0.0, 0.0)
     return ORIGIN[0] + float(x), ORIGIN[1] + float(y), float(w.height(x, y)) + 1.0
 
 
