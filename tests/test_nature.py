@@ -1,0 +1,128 @@
+"""Climate, satellite pictures, measured trees and yards. No network: python tests/test_nature.py"""
+import struct
+import sys
+import tempfile
+import zlib
+from pathlib import Path
+
+import numpy as np
+import shapely
+from shapely.geometry import box
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from rw2gta import climate, ground, nature, pipeline, props, raster, traffic, world  # noqa: E402
+import test_ground as base  # noqa: E402
+
+TOWNS = {"Chicago": (42.06, -87.98, "cold"), "Paris": (48.85, 2.35, "mild"), "Abu Dhabi": (24.47, 54.37, "desert"), "Manaus": (-3.1, -60.02, "jungle"),
+         "Longyearbyen": (78.22, 15.65, "tundra"), "McMurdo": (-77.85, 166.67, "ice"), "Oymyakon": (63.46, 142.79, "taiga"), "Lagos": (6.45, 3.39, "savanna")}
+
+
+def tiff(data: np.ndarray, tile: int, corner, step, predictor=1) -> bytes:
+    """A tiled, deflated GeoTIFF as small as `raster.Tiff` understands it."""
+    h, w = data.shape
+    blocks = []
+    for i in range(0, h, tile):
+        for j in range(0, w, tile):
+            t = np.zeros((tile, tile), data.dtype)
+            part = data[i:i + tile, j:j + tile]
+            t[:part.shape[0], :part.shape[1]] = part
+            if predictor == 3:
+                b = t.astype(">f4").view("u1").reshape(tile, tile, 4).transpose(0, 2, 1).reshape(tile, -1)
+                raw = np.diff(b, axis=1, prepend=np.zeros((tile, 1), "u1")).astype("u1").tobytes()
+            else:
+                raw = t.tobytes()
+            blocks.append(zlib.compress(raw))
+    bits, kind = data.dtype.itemsize * 8, 3 if data.dtype.kind == "f" else 1
+    n = len(blocks)
+    fields = [(256, 3, (w,)), (257, 3, (h,)), (258, 3, (bits,)), (259, 3, (8,)), (317, 3, (predictor,)), (322, 3, (tile,)), (323, 3, (tile,)), (324, 4, (0,) * n),
+              (325, 4, tuple(map(len, blocks))), (339, 3, (kind,)), (33550, 12, (*step, 0.0)), (33922, 12, (0.0, 0.0, 0.0, *corner, 0.0))]
+    code = {3: "H", 4: "I", 12: "d"}
+    extra = 8 + 2 + 12 * len(fields) + 4
+    start = extra + sum(len(v) * struct.calcsize(code[k]) for _, k, v in fields if len(v) * struct.calcsize(code[k]) > 4)
+    offsets = tuple(int(v) for v in start + np.concatenate(([0], np.cumsum([len(b) for b in blocks])[:-1])))
+    head, tail = b"II*\0" + struct.pack("<I", 8) + struct.pack("<H", len(fields)), b""
+    for tag, k, v in fields:
+        v = offsets if tag == 324 else v
+        body = struct.pack(f"<{len(v)}{code[k]}", *v)
+        head += struct.pack("<HHI", tag, k, len(v))
+        if len(body) > 4:
+            head += struct.pack("<I", extra + len(tail))
+            tail += body
+        else:
+            head += body.ljust(4, b"\0")
+    return head + struct.pack("<I", 0) + tail + b"".join(blocks)
+
+
+def test_tiff_reader():
+    rng = np.random.default_rng(1)
+    for data, predictor in ((rng.integers(0, 30, (90, 130), "u1"), 1), (rng.normal(500, 90, (90, 130)).astype("<f4"), 3)):
+        whole = tiff(data, 64, (10.0, 50.0), (0.1, 0.1), predictor)
+        real, raster.overture._get = raster.overture._get, lambda url, r=None, about=None: whole[r[0]:r[1] + 1]
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                t = raster.Tiff("x", Path(tmp))
+                assert (t.width, t.height, t.corner) == (130, 90, (10.0, 50.0))
+                assert np.array_equal(t.window(50, 40, 128, 88), data[40:88, 50:128])
+                assert t.window(-5, -5, 3, 3)[:5].sum() == 0
+        finally:
+            raster.overture._get = real
+
+
+def test_climates():
+    for name, (lat, lon, group) in TOWNS.items():
+        assert climate.at(lat, lon).group == group, name
+    assert climate.at(46.02, 7.749, 1600).group == "taiga" and climate.at(42.06, -87.98, 0, "winter").winter
+    assert not climate.at(-3.1, -60.02, 0, "winter").winter
+    models = set(props.MODELS)
+    for group in climate.LOOKS:
+        c = climate.Climate(group=group)
+        for height in (0, 1000, 3000):
+            assert set(sum(climate.palette(c, height).values(), [])) <= models, group
+    assert set(sum(climate.GENUS.values(), [])) <= models
+
+
+def test_snow_whitens_the_ground():
+    c = climate.at(42.06, -87.98, 0, "winter")
+    for name in ("grass", "forest", "gravel"):
+        assert pipeline.make_texture(name, c).mean() > 170 > pipeline.make_texture(name).mean(), name
+    assert pipeline.make_texture("road", c).mean() < 120
+
+
+def town(**kw):
+    """The test town with a wood behind the houses that is only in the satellite pictures."""
+    w = base.town(**kw)
+    s = np.arange(-200, 200) + 0.5
+    x, y = np.meshgrid(s, s[::-1])
+    wood = ((x > 60) & (x < 180) & (y > -190) & (y < -90)) * 12 + (np.hypot(x - 45, y - 60) < 4) * 9
+    w.canopy = raster.Picture(wood.astype("u1"), lambda x: x + 200, lambda y: 200 - y)
+    w.landcover = raster.Picture(np.where(wood > 0, 10, np.where(x < -120, 60, 30)).astype("u1"), lambda x: x + 200, lambda y: 200 - y)
+    return w
+
+
+def test_measured_trees():
+    w = town()
+    ground.build(w, pipeline.tiles_for(w))
+    p = props.place(w, traffic.Graph(w))
+    trees = np.array([(i[1], i[2], props.MODELS[i[0]].height * i[4]) for i in p.items if props.MODELS[i[0]].kind == "tree"])
+    wood = shapely.contains_xy(box(55, -195, 185, -85), *trees[:, :2].T)
+    assert wood.sum() > 60 and (~wood).sum() < 8, (wood.sum(), (~wood).sum())       # nothing is invented elsewhere
+    lone = trees[np.hypot(trees[:, 0] - 45, trees[:, 1] - 60) < 8]
+    assert len(lone) == 1, lone                              # one crown, one tree
+    assert abs(np.median(trees[wood, 2]) - 14) < 3
+    assert "forest" in w.ground and w.ground["forest"].intersection(box(60, -190, 180, -90)).area > 6000
+    few = nature.crowns(w, 30)
+    assert 0 < len(few) <= 30
+
+
+def test_desert_has_no_lawns():
+    w = town(lat=24.47, lon=54.37)
+    ground.build(w, pipeline.tiles_for(w))
+    assert w.climate.group == "desert" and w.ground["desert"].area > 5 * sum(w.ground[k].area for k in ("grass",) if k in w.ground)
+
+
+if __name__ == "__main__":
+    for name, fn in list(globals().items()):
+        if name.startswith("test_"):
+            fn()
+            print("ok", name)

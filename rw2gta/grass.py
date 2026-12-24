@@ -13,13 +13,16 @@ import shapely
 from fivefury import Vector3, Ymap
 from fivefury.ymap.grass import Aabb, GrassInstance
 
+from . import climate
 from .traffic import cover
 
 # model: (share of the plants, size range, drawn up to, fades from)
 LAWN = {"urbangrngrass_01": (0.86, (0.6, 1.2, 0.3), 50, 15.0), "urbangrnfrnds_01": (0.09, (0.5, 1.0, 0.3), 30, 12.0),
         "proc_grassdandelion01": (0.05, (0.6, 0.9, 0.2), 35, 15.0)}
+MOST_PLANTS = {"performance": 150_000, "balanced": 350_000, "high": 600_000}
 WILD = {"proc_grasses01": (0.55, (0.4, 0.8, 0.2), 100, 18.0), "urbanweeds01": (0.2, (0.5, 1.2, 0.3), 45, 15.0),
         "proc_grassfronds01": (0.25, (0.4, 0.8, 0.2), 30, 12.0)}
+DRY = {"proc_grasses01": (0.5, (0.3, 0.7, 0.2), 80, 18.0), "urbanweeds01": (0.5, (0.4, 0.9, 0.3), 45, 15.0)}
 STEP = {"performance": 1.6, "balanced": 1.15, "high": 0.95}      # metres between plants
 CELL, TILE = 160.0, 32.0        # size of a file and of a batch
 MOST = 1000                     # plants in a batch
@@ -43,7 +46,14 @@ def plant(w, surface):
     """(model, xy, z, normal, size 0-1, tone) groups of all plants, for the files and for tests."""
     rng = np.random.default_rng(zlib.crc32(f"{w.lat0:.5f},{w.lon0:.5f} grass".encode()))
     step, out = STEP.get(w.options.name, 1.15), []
-    for names, layer, apart in ((LAWN, "grass", step), (WILD, "forest", step * 1.5)):
+    kinds = ((LAWN, "grass", step), (WILD, "forest", step * 1.5), (WILD, "meadow", step * 1.2), (DRY, "scrub", step * 2.2), (DRY, "moss", step * 3.0),
+             (WILD, "marsh", step * 1.3))
+    if climate.of(w).winter:                                 # snow lies on it
+        return []
+    total = sum(cover(w, layer).area / apart ** 2 for _, layer, apart in kinds)
+    thin = max(1.0, math.sqrt(total / MOST_PLANTS.get(w.options.name, 350_000)))        # whole valleys of meadow get fewer blades
+    for names, layer, apart in kinds:
+        apart = apart * (thin if layer != "grass" else min(thin, 1.5))
         area = cover(w, layer).buffer(-0.22, quad_segs=1)    # blades lean over the edge as it is
         pitches = [a.poly for a in w.areas if a.cls == "pitch"]
         if pitches:                                          # mown short, and the lines stay visible
@@ -73,7 +83,9 @@ def plant(w, surface):
 
 def build(w, surface, origin, name: str) -> dict[str, bytes]:
     """Files `<name>_grass_XX.ymap`."""
-    groups, rules, cells = plant(w, surface), LAWN | WILD, {}
+    groups, rules, cells = plant(w, surface), LAWN | DRY | WILD, {}
+    c = climate.of(w)
+    tint = np.array(TINT) * (np.array(c.look[0]) / climate.BASE["grass"])          # yellower where summers are dry
     for model, q, z, n, size, tone in groups:
         key = np.floor((q + (w.half_w, w.half_h)) / TILE).astype(int)
         order = np.lexsort((key[:, 1], key[:, 0]))
@@ -88,7 +100,7 @@ def build(w, surface, origin, name: str) -> dict[str, bytes]:
         for model, p, n, size, tone in batches:
             _, scale, lod, fade = rules[model]
             a, b = p.min(0) - 0.01, p.max(0) + 0.01
-            colour = np.clip(np.array(TINT)[None] * tone[:, None], 0, 255).astype(int).tolist()
+            colour = np.clip(np.array(tint)[None] * tone[:, None], 0, 255).astype(int).tolist()
             m.grass_batch(batch_aabb=Aabb(Vector3(*a.tolist()), Vector3(*b.tolist())), scale_range=Vector3(*scale), archetype_name=model,
                           lod_dist=lod, lod_fade_start_dist=fade, lod_inst_fade_range=0.75, orient_to_terrain=1.0,
                           instances=[GrassInstance(Vector3(*x), Vector3(*y), tuple(c), s, 235)

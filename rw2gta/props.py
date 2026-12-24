@@ -16,6 +16,7 @@ import shapely
 from fivefury import CarGen, Quaternion, Vector3, Ymap, YmapEntityFlags, YmapLodLevel, jenk_hash
 
 from . import junctions
+from . import climate, nature
 from .traffic import cover
 from .world import STREETS
 
@@ -44,7 +45,19 @@ MODELS: dict[str, Model] = {
         "prop_bush_lrg_01b": 3, "prop_bush_lrg_02b": 3, "prop_bush_med_01": 1.5, "prop_bush_med_02": 1.5,
         "prop_bush_med_03": 1.2, "prop_bush_med_05": 1.2, "prop_bush_med_06": 1.2, "prop_bush_neat_05": 1,
         "prop_bush_neat_06": 1, "prop_bush_neat_08": 1, "prop_plant_fern_01b": 0.8, "prop_plant_fern_02b": 0.8,
-        "prop_agave_01": 0.8, "prop_plant_palm_01a": 1.5}.items()},
+        "prop_agave_01": 0.8, "prop_plant_palm_01a": 1.5, "prop_bush_dead_02": 2.5, "prop_snow_bush_01_a": 1.6, "prop_snow_bush_03": 3.3, "prop_snow_bush_04": 1.8,
+        "prop_cactus_01a": 4.3, "prop_cactus_01b": 4.6, "prop_cactus_01c": 4.1, "prop_cactus_01d": 4.8, "prop_cactus_01e": 6.5}.items()},
+    **{n: Model(*TREE, h, False) for n, h in {
+        "prop_joshua_tree_01a": 3.7, "prop_joshua_tree_01b": 4.0, "prop_joshua_tree_01c": 4.7, "prop_joshua_tree_01d": 4.9, "prop_joshua_tree_01e": 4.4,
+        "prop_joshua_tree_02a": 4.8, "prop_joshua_tree_02b": 5.3, "prop_joshua_tree_02d": 6.0, "prop_desert_iron_01": 4.7, "prop_tree_birch_05": 4.5,
+        "prop_snow_tree_03_e": 6.5, "prop_snow_tree_03_h": 11.3, "prop_snow_tree_03_i": 17.9, "prop_s_pine_dead_01": 11.9}.items()},
+    **{n: Model("rock", 160.0, h, False) for n, h in {
+        "prop_rock_1_a": 3.1, "prop_rock_1_b": 3.4, "prop_rock_1_c": 3.1, "prop_rock_1_d": 1.5, "prop_rock_1_e": 1.7, "prop_rock_1_f": 1.4,
+        "prop_rock_4_a": 1.0, "prop_rock_4_c": 0.8, "prop_rock_4_big": 1.4, "prop_rock_4_big2": 2.1, "prop_rock_5_a": 0.4, "prop_rock_5_c": 0.4}.items()},
+    **{n: Model("wood", 90.0, h, False) for n, h in {"prop_tree_fallen_01": 1.4, "prop_tree_fallen_02": 1.4, "prop_tree_stump_01": 1.7}.items()},
+    **{n: Model("yard", 60.0, h, True) for n, h in {
+        "prop_bbq_1": 1.4, "prop_bbq_5": 1.7, "prop_patio_lounger1": 0.9, "prop_table_03": 0.8, "prop_table_04": 0.8, "prop_chair_01a": 0.95, "prop_chair_08": 1.0,
+        "prop_parasol_01": 3.0, "prop_woodpile_01a": 1.0, "prop_logpile_01": 1.8, "prop_wheelbarrow01a": 0.6}.items()},
     "prop_streetlight_01": Model("light", -1.0, 9.0, True),
     "prop_streetlight_03": Model("light", -1.0, 9.0, True),
     "prop_traffic_01a": Model("signal", -1.0, 8.0, True),
@@ -64,6 +77,7 @@ MODELS: dict[str, Model] = {
     "prop_dumpster_01a": Model("dumpster", -1.0, 1.4, True),
     "prop_picnictable_02": Model("table", -1.0, 0.8, True),
 }
+LIFT = {"prop_table_03": 0.4, "prop_table_04": 0.4, "prop_chair_08": 0.52}       # models whose origin is in their middle
 REACH = 150.0            # streaming distance assumed for models that bring their own
 CELL = 300.0
 MODULE = 16.6             # an aisle with bays on both sides, as painted by the parking texture
@@ -76,33 +90,6 @@ SIDEWALK = 2.2
 FOREST = {"forest", "wood", "scrub", "shrub", "orchard"}
 PARK = {"park", "garden", "cemetery", "grave_yard", "village_green", "recreation_ground", "playground"}
 OPEN = {"pitch", "farmland", "beach", "sand", "golf_course", "wetland", "meadow", "track", "runway", "construction"}
-
-
-def palettes(lat: float, lon: float) -> dict[str, list[str]]:
-    """Plausible species for a latitude; the North American Pacific coast is conifer country."""
-    a = abs(lat)
-    broad = ["prop_tree_eng_oak_01", "prop_tree_maple_02", "prop_tree_maple_03", "prop_tree_birch_04", "prop_tree_oak_01"]
-    small = ["prop_tree_maple_03", "prop_tree_birch_03b", "prop_tree_birch_03", "prop_tree_birch_04"]
-    needle = ["prop_tree_cedar_02", "prop_tree_cedar_03", "prop_tree_cedar_04", "prop_tree_pine_01", "prop_w_r_cedar_01"]
-    young = ["prop_tree_cedar_s_01", "prop_tree_cedar_s_04", "prop_tree_cedar_s_05", "prop_tree_cedar_s_06"]
-    palms = ["prop_palm_fan_03_b", "prop_palm_fan_03_c", "prop_palm_fan_03_d", "prop_palm_med_01b", "prop_palm_sm_01a"]
-    warm = ["prop_tree_lficus_02", "prop_tree_lficus_03", "prop_tree_lficus_05", "prop_tree_lficus_06"]
-    bush = ["prop_bush_med_01", "prop_bush_med_02", "prop_bush_med_03", "prop_bush_med_05", "prop_bush_med_06"]
-    hedge = ["prop_bush_neat_05", "prop_bush_neat_06", "prop_bush_neat_08", "prop_bush_med_03"]
-    under = ["prop_plant_fern_01b", "prop_plant_fern_02b", "prop_bush_lrg_01b", "prop_bush_med_02"]
-    if a < 27:
-        return {"street": palms + warm, "yard": palms + warm + ["prop_palm_sm_01f"], "park": palms + warm,
-                "forest": warm + ["prop_palm_med_01b"], "bush": hedge + ["prop_plant_palm_01a", "prop_agave_01"],
-                "under": under + ["prop_plant_palm_01a"]}
-    if a < 36:
-        mild = ["prop_tree_eng_oak_01", "prop_tree_olive_01", "prop_tree_jacada_01", "prop_tree_eucalip_01"]
-        return {"street": warm + palms[:3] + ["prop_tree_jacada_01"], "yard": mild + warm + ["prop_tree_cypress_01"],
-                "park": mild + warm, "forest": mild + ["prop_tree_mquite_01", "prop_tree_pine_02"],
-                "bush": hedge + ["prop_agave_01"], "under": bush}
-    pacific = 40 < lat < 61 and -140 < lon < -116
-    forest = needle * 2 + young + broad[:2] if pacific or a > 55 else broad * 2 + needle[:2]
-    return {"street": small, "yard": broad + small + (young + needle[3:] if pacific or a > 50 else young[:1]),
-            "park": broad + needle[2:] if pacific or a > 55 else broad * 2 + small + needle[3:4], "forest": forest, "bush": hedge + bush, "under": under + bush}
 
 
 @dataclasses.dataclass
@@ -209,7 +196,7 @@ def _streets(w, p, rng, pal, busy):
                     p.add("prop_news_disp_02a", x, y, a - FRONT + math.pi, room=1.2, same=90.0)
             if not known and chance[k, 1] < 0.2:
                 p.add("prop_fire_hydrant_1", x, y, a - FRONT, room=1.2, same=110.0)
-            if chance[k, 2] < 0.3:
+            if w.canopy is None and chance[k, 2] < 0.3:
                 tree = pal["street"][int(chance[k, 3] * len(pal["street"]))]
                 p.add(tree, x, y, chance[k, 0] * 6.283, 0.75 + 0.3 * chance[k, 1], room=3.5, same=10.0)
 
@@ -281,7 +268,11 @@ def _mapped(w, p, rng, pal):
     streets = [r for r in w.roads if r.drivable]
     tree = shapely.STRtree([shapely.LineString(r.line) for r in streets]) if streets else None
     for f in w.features:
-        name = pal["park"][int(rng.random() * len(pal["park"]))] if f.cls == "tree" else MAPPED.get(f.cls)
+        name, scale = MAPPED.get(f.cls), 1.0
+        if f.cls == "tree":
+            seen = float(w.canopy.value(f.x, f.y)) if w.canopy else 0.0
+            tall = _metres(f.tags.get("height")) or (1.15 * seen + 0.5 if seen > 3 else 7.0 + 4.0 * rng.random())
+            name, scale = nature.fit(MODELS, climate.species(f.tags) or pal["park"], min(tall, 34.0), rng.random())
         if not name:
             continue
         kind = MODELS[name].kind
@@ -297,7 +288,15 @@ def _mapped(w, p, rng, pal):
             q = shapely.line_interpolate_point(line, shapely.line_locate_point(line, shapely.Point(x, y)))
             to = math.atan2(q.y - y, q.x - x)
             yaw = to if kind == "pole" else to - FRONT + (math.pi if kind in AWAY else 0.0)
-        p.add(name, float(x), float(y), yaw, room=0.8 if kind != "busstop" else 2.0)
+        p.add(name, float(x), float(y), yaw, scale, room=0.8 if kind != "busstop" else 2.0)
+
+
+def _metres(text) -> float | None:
+    """A height as mappers write it."""
+    try:
+        return float(np.clip(float(str(text).replace("m", "").replace(",", ".").strip()), 1.5, 40.0))
+    except ValueError:
+        return None
 
 
 def _jitter(w, step, rng):
@@ -308,7 +307,7 @@ def _jitter(w, step, rng):
 
 def _green(w, p, rng, pal):
     """Forests, parks, gardens and open ground."""
-    grass = cover(w, "grass", "forest")
+    grass = cover(w, "grass", "forest", "meadow", "scrub", "dirt", "gravel", "moss", "desert")
     mapped = lambda names: shapely.union_all([a.poly for a in w.areas if a.cls in names]).intersection(grass)
     forest, open_ = mapped(FOREST), mapped(OPEN).buffer(3.5, quad_segs=2)       # crowns stay off the fields as well
     park = mapped(PARK).difference(forest).difference(open_)
@@ -324,18 +323,22 @@ def _green(w, p, rng, pal):
         return [(names[int(a * len(names))], float(x), float(y), t * 6.283, lo + (hi - lo) * s, room)
                 for (x, y), a, t, s in zip(q, pick, turn, size)]
 
+    real = w.canopy is not None
+    if real:
+        nature.plant(w, p, rng, MODELS, int(budget * 0.8))
+        budget = w.options.plants - sum(MODELS[i[0]].kind in ("tree", "bush") for i in p.items)
     q = _jitter(w, 7.0, rng)
-    plants = scatter(q, inside(forest, q) & (rng.random(len(q)) < 0.8), pal["forest"], 0.7, 1.2, 3.5, 2.5, 3.0)
+    plants = [] if real else scatter(q, inside(forest, q) & (rng.random(len(q)) < 0.8), pal["forest"], 0.7, 1.2, 3.5, 2.5, 3.0)
     q = _jitter(w, 9.0, rng)
     plants += scatter(q, inside(forest, q) & (rng.random(len(q)) < 0.7), pal["under"], 0.8, 1.3, 1.5, 1.2, 1.0)
     q = _jitter(w, 13.0, rng)
-    plants += scatter(q, inside(park, q) & (rng.random(len(q)) < 0.45), pal["park"], 0.8, 1.1, 5.0, 2.5, 5.0)
+    plants += [] if real else scatter(q, inside(park, q) & (rng.random(len(q)) < 0.45), pal["park"], 0.8, 1.1, 5.0, 2.5, 5.0)
     q = _jitter(w, 11.0, rng)
     yard = inside(grass, q) & ~inside(forest, q) & ~inside(park, q) & ~inside(open_, q)
     near = np.zeros(len(q), bool)
     if p.walls is not None:
         near[p.walls.query(shapely.points(q), predicate="dwithin", distance=22.0)[0]] = True
-    plants += scatter(q, yard & (rng.random(len(q)) < np.where(near, 0.4, 0.15)), pal["yard"], 0.55, 0.95, 3.2, 1.8, 4.0)
+    plants += [] if real else scatter(q, yard & (rng.random(len(q)) < np.where(near, 0.4, 0.15)), pal["yard"], 0.55, 0.95, 3.2, 1.8, 4.0)
     q = _jitter(w, 6.0, rng)
     close = np.zeros(len(q), bool)
     if p.walls is not None:
@@ -429,7 +432,7 @@ def _finish(m: Ymap, lo, hi, reach) -> bytes:
 
 def place(w, graph) -> Placer:
     rng = np.random.default_rng(jenk_hash(f"{w.lat0:.5f},{w.lon0:.5f},{w.half_w:.0f}") & 0xFFFFFFFF)
-    pal, p = palettes(w.lat0, w.lon0), Placer(w)
+    pal, p = climate.palette(climate.of(w), -w.z_shift + 5.0), Placer(w)
     shops = shapely.STRtree([b.poly for b in w.buildings if b.kind in ("commercial", "office", "civic")])
 
     def busy(xy):
@@ -447,7 +450,8 @@ def place(w, graph) -> Placer:
     _mapped(w, p, rng, pal)
     _streets(w, p, rng, pal, busy)
     for x, y in getattr(w, "planters", ()):                  # islands between parking bays
-        p.add(pal["street"][int(rng.integers(len(pal["street"])))], x, y, float(rng.random()) * 6.283, 0.8, room=2.0)
+        near = [w.canopy.value(x + a, y + b) for a in (-3, 0, 3) for b in (-3, 0, 3)] if w.canopy else [9]
+        p.add(str(rng.choice(pal["street"] if max(near) > 2.5 else pal["bush"])), x, y, float(rng.random()) * 6.283, 0.8, room=2.0)
     _parks(w, p, rng)
     _green(w, p, rng, pal)
     p.cars = _parking(w, rng)
@@ -462,13 +466,13 @@ def build(w, graph, surface, origin, name: str, props: bool = True, cars: bool =
     w.placed = [(MODELS[i[0]].kind, *i, MODELS[i[0]].height) for i in p.items]       # for the preview
     if props and p.items:
         xy = np.array([(i[1], i[2]) for i in p.items])
-        z = surface(xy[:, 0], xy[:, 1]) + np.array([0.14 if MODELS[i[0]].kind == "pump" else 0.0 for i in p.items])
+        z = surface(xy[:, 0], xy[:, 1]) + np.array([0.14 if MODELS[i[0]].kind == "pump" else LIFT.get(i[0], 0.0) for i in p.items])
         # a trunk on a slope must not show a gap on the downhill side
         ring = np.array([surface(xy[:, 0] + dx, xy[:, 1] + dy) for dx, dy in ((0.4, 0), (-0.4, 0), (0, 0.4), (0, -0.4))])
         drop = z - ring.min(0)
         cells: dict[tuple[int, int], list[int]] = {}
         for i, (x, y) in enumerate(xy):
-            if drop[i] > 0.7 and MODELS[p.items[i][0]].kind in ("tree", "bush"):
+            if drop[i] > (0.7 if MODELS[p.items[i][0]].kind == "bush" else 1.1) and MODELS[p.items[i][0]].kind in ("tree", "bush"):
                 continue                    # on the edge of a wall
             cells.setdefault((int((x + w.half_w) // CELL), int((y + w.half_h) // CELL)), []).append(i)
         guid = jenk_hash(name) & 0x7FFF0000
@@ -477,7 +481,7 @@ def build(w, graph, surface, origin, name: str, props: bool = True, cars: bool =
             for i in members:
                 model, x, y, yaw, scale = p.items[i]
                 info = MODELS[model]
-                plant = info.kind in ("tree", "bush")
+                plant = info.kind in ("tree", "bush", "rock", "wood")
                 pos = origin + (x, y, z[i] - max(drop[i], 0.0) - 0.05 if plant else z[i])
                 # the file stores the inverse of the world rotation
                 m.entity(model, position=Vector3(*map(float, pos)),

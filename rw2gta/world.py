@@ -121,6 +121,7 @@ class Options:
     plants: int = 9000
     cars: int = 300             # parking places that can hold a car
     rooms: int = 160            # places one can walk into at most, 0 for none
+    season: str = "auto"        # or "winter": snow where winters have it
 
 
 QUALITY = {o.name: o for o in (Options("performance", 180.0, 4000, 150, 60), Options(), Options("high", 450.0, 14000, 600, 320))}
@@ -137,6 +138,9 @@ class World:
         self.buildings: list[Building] = []
         self.boats: list[Building] = []         # moored barges, taken out of `buildings` by terrain.grade
         self.areas: list[Area] = []
+        self.barriers: list[tuple] = []         # mapped (line, fence|hedge|wall|..., tags)
+        self.canopy = self.landcover = None     # raster.Picture of tree heights and of land cover, see nature.fill
+        self.climate = None                     # climate.Climate, see climate.of
         self.features: list[Feature] = []
         self.water = Polygon()                  # all open water
         self.pools: list[Polygon] = []          # swimming pools, part of `water` as well
@@ -424,13 +428,19 @@ def load_vectors(w: World, cache: Path, release: str | None = None, progress=lam
                 for p in _polys(g.intersection(ext)):
                     w.areas.append(Area(p, r["class"] or r["subtype"], dict(r.get("source_tags") or {}).get("sport") or ""))
             elif g.geom_type == "Point" and r["class"] == "tree" and ext.contains(g):
-                w.features.append(Feature(g.x, g.y, "tree"))
+                w.features.append(Feature(g.x, g.y, "tree", dict(r.get("source_tags") or {})))
+            elif g.geom_type == "LineString" and r["class"] == "tree_row":
+                g = g.intersection(ext)
+                w.features += [Feature(q.x, q.y, "tree", dict(r.get("source_tags") or {})) for line in shapely.get_parts(g) if line.geom_type == "LineString"
+                               for q in shapely.get_parts(shapely.line_interpolate_point(line, np.arange(1.0, line.length, 8.0)))]
     for r in raw["infrastructure"]:
         g = geom(r)
         if g.geom_type == "Point" and ext.contains(g):
             w.features.append(Feature(g.x, g.y, r["class"] or "", dict(r.get("source_tags") or {})))
         elif g.geom_type.endswith("Polygon") and r["class"] in ("parking", "pier", "platform"):
             w.areas += [Area(p, r["class"]) for p in _polys(g.intersection(ext))]
+        elif g.geom_type == "LineString" and r["class"] in ("fence", "hedge", "wall", "city_wall", "retaining_wall"):
+            w.barriers += [(p, r["class"], dict(r.get("source_tags") or {})) for p in shapely.get_parts(g.intersection(ext)) if p.geom_type == "LineString" and p.length > 1]
     try:
         add_signs(w, osm.signs(w.bbox, cache))
     except OSError:                                          # Overture's own stop signs and the rules have to do
@@ -547,10 +557,12 @@ def finalize_heights(w: World) -> None:
 
 
 def load(lat: float, lon: float, size: float, cache: Path, progress=lambda *_: None, place: str = "") -> World:
-    from . import terrain  # needs the classes above
+    from . import nature, terrain  # need the classes above
     w = World.around(lat, lon, size)
     w.place = place
     load_vectors(w, cache, progress=progress)
+    progress("Downloading tree heights", 0.94)
+    nature.fill(w, cache)
     progress("Downloading elevation", 0.95)
     load_dem(w, cache)
     finalize_heights(w)
