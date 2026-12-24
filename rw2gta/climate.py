@@ -205,9 +205,12 @@ def dress(name: str, img: np.ndarray, c: Climate) -> np.ndarray:
     if not share or img.shape[0] != img.shape[1]:
         return img
     rng, n = textures.rng_for("snow " + name), img.shape[0]
-    drift = textures.band(rng, n, 3 if share < 0.6 else 8, 24)
-    k = np.clip((np.quantile(-drift, share) + drift) * 2.2 + 0.5, 0, 1) * (0.97 if share > 0.6 else 0.8)
-    white = np.asarray((226, 231, 238), float) * (1 + 0.02 * textures.band(rng, n, 12, 90))[..., None]
+    broad, fine = textures.band(rng, n, 6, 20), textures.band(rng, n, n / 10, n / 3)
+    if share > 0.6:                                          # a closed cover, a little ground showing through where it is thin
+        k = np.clip(0.95 + 0.025 * broad - 0.16 * np.clip(fine - 1.9, 0, 1), 0.7, 0.985)
+    else:                                                    # trodden, driven on and salted: a soft veil without sharp spots
+        k = np.clip(share * (1 + 0.14 * broad + 0.14 * fine), 0, 0.75)
+    white = np.asarray((212, 218, 227), float) * (1 + 0.012 * broad + 0.012 * fine)[..., None]
     out = img[..., :3] * (1 - k[..., None]) + white * k[..., None]
     out = np.clip(out, 0, 255).astype(np.uint8)
     return np.dstack((out, img[..., 3])) if img.shape[2] == 4 else out

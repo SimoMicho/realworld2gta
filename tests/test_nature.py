@@ -87,6 +87,9 @@ def test_snow_whitens_the_ground():
     for name in ("grass", "forest", "gravel"):
         assert pipeline.make_texture(name, c).mean() > 170 > pipeline.make_texture(name).mean(), name
     assert pipeline.make_texture("road", c).mean() < 120
+    for name in ("road", "sidewalk", "grass"):               # a veil, not white spots
+        extra = pipeline.make_texture(name, c).mean(2)
+        assert (extra > 1.6 * np.median(extra)).mean() < 0.01, name
 
 
 def town(**kw):
