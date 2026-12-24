@@ -112,6 +112,19 @@ def test_signs_stand_beside_the_road():
     assert len(placed) == 1 and placed[0][1] > 4 and placed[0][2] < -5     # right of the traffic from the south
 
 
+def test_one_way_signs():
+    for place, there, out in (((42.0, -88.0), "one_way_r", "no_entry"), ((48.0, 2.0), "one_way", "no_entry")):
+        w = crossing(*place)
+        a, b = w.roads[1], w.roads[1].line
+        w.roads[1:] = [Road("in", b[:2], "residential", 6.0, 1, True, "Oak Avenue", connectors=[("s", 0.0), ("x", 1.0)]),
+                       Road("out", b[1:], "residential", 6.0, 1, True, "Elm Street", connectors=[("x", 0.0), ("n", 1.0)])]
+        lanes.assign(w)
+        w.water = shapely.Polygon()
+        planned(w)
+        got = [(x, y, k) for x, y, _, k, _ in signs.plan(w) if isinstance(k, str)]
+        assert any(k == there and y > 0 for _, y, k in got) and any(k == out and y < 0 for _, y, k in got), got
+
+
 def test_pavement():
     walk = lambda y, **kw: Road(f"walk{y}", np.array([(-200.0, y), (200, y)]), "footway", 1.8, 1, False, subclass="sidewalk", **kw)
     w = crossing(main={"lanes": "4", "sidewalk:left": "separate", "sidewalk:right": "no"}, side={"sidewalk": "no"})

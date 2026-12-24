@@ -241,7 +241,7 @@ def plan(w) -> list[tuple]:
                         put(got[0], "one_way", -got[1])
                 else:                                        # seen by traffic crossing it, on the far side
                     for o in j.arms:
-                        c = float(np.cross(o.direction, a.direction))
+                        c = float(o.direction[0] * a.direction[1] - o.direction[1] * a.direction[0])
                         if o.inbound and abs(c) > 0.7:
                             got = spot(r, a.at + a.way * (edge + 0.8), a.way, ground, left=c > 0)
                             if got:
