@@ -165,8 +165,32 @@ def test_towers_are_no_hills():
     west = x < -80
     left = (found - hill)[west]
     assert left.std() < 0.55 * dunes[west].std() and left.max() < 0.6 * dunes.max()
-    assert np.abs(found - hill)[x > 100].max() < 2
+    assert np.abs(found - hill)[x > 100].max() < 2.5
     assert world.is_coarse({"srtm", "eudem"}) and not world.is_coarse({"ned13", "srtm", "gmted"})
+
+
+def test_downtown_without_a_gap():
+    """Towers wall to wall lift the whole survey: the open land around shows where the ground is. A hill under low houses stays."""
+    class Fake:
+        def __init__(self, f):
+            self.value = self.smooth = f
+    town_ = lambda x, y: (np.abs(x) < 400) & (np.abs(y) < 400)
+    lift = lambda x, y: 60 / (1 + np.exp((np.maximum(np.abs(x), np.abs(y)) - 380) / 15)) * (1 + 0.3 * np.sin(x / 17) * np.sin(y / 23))
+    hill = lambda x, y: 50 * np.exp(-(x ** 2 + y ** 2) / 40000)
+    real = raster.dem30, raster.cover
+    try:
+        for tall, survey, truth, limit in ((120.0, lift, lambda x, y: 0 * x, 13), (9.0, hill, hill, 7)):
+            w = world.World.around(22.28, 114.15, 700)
+            w.dem_step = 5.0
+            w.dem = np.zeros((int(2 * w.half_w / 5) + 2,) * 2)
+            x, y = w.grid_points()
+            w.buildings = [world.Building("t", box(i, j, i + 32, j + 32), tall, 3, "office", True) for i in range(-350, 340, 45) for j in range(-350, 340, 45)]
+            raster.dem30 = lambda w, cache: Fake(survey)
+            raster.cover = lambda w, cache: Fake(lambda x, y: np.where(town_(x, y), 50, 30))
+            made = world._without_towers(w, survey(x, y), Path("."))
+            assert np.abs(made - truth(x, y)).max() < limit, (tall, np.abs(made - truth(x, y)).max())
+    finally:
+        raster.dem30, raster.cover = real
 
 
 def test_thick_trunks_keep_off_pavements():

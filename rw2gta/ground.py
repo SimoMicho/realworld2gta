@@ -690,7 +690,7 @@ def _skirt(w, mb, p, q, zp, zq):
             quads = np.concatenate((pos, np.column_stack((p, zp)), np.column_stack((q, zq))))
             a, b = len(pos) + np.arange(n), len(pos) + n + np.arange(n)
         tris = np.concatenate((np.column_stack((a, d, c)), np.column_stack((a, c, b))))
-        mean = quads[tris][:, :, 2].mean(1)
+        mean = np.tile(quads[tris][:, :, 2].mean(1).reshape(2, n).mean(0), 2)       # both halves of a square alike, or the shore gets teeth
         for mat, k in ((nature.floor_of_yards(w), mean > 0.6), ("sand" if climate.of(w).group in ("desert", "jungle", "savanna", "dry") else "gravel", (mean <= 0.6) & (mean > -1.5)), ("seabed", mean <= -1.5)):
             if k.any():
                 idx, t = np.unique(tris[k], return_inverse=True)

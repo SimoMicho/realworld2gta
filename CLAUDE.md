@@ -141,9 +141,11 @@ Rules for every place, nothing drawn by hand:
 - Places without streets, houses or trees work. Business areas out of reach of cars get no car park (Namche Bazaar once was one).
 
 Seen in the game: the Chicago suburb (summer and winter), Zermatt, Delhi. Not yet: desert, arctic, jungle, cacti, rocks.
-Compared with laser ground in US downtowns, `_without_towers` ends 0 to 1 m off on average in San Francisco and Los Angeles (scatter 5 to 8 m), but
-still 31 m too high in the Loop of Chicago, if only the coarse survey is used. So a core as dense as that outside the USA (Shanghai, Hong Kong) may
-still get a false hill. Licence wording of Copernicus and WorldCover comes from memory: compare it with their pages before publishing the app.
+`world._without_towers` finds the ground under downtowns: a stiff sheet over the map and 1200 m around it that holds on to open land and to rises
+which the buildings cannot explain. Compared with laser ground, using only the coarse survey: nine US downtowns 24 m off before, 2 m after (the Loop of
+Chicago 61 m, now 2 m); six cities it was not tuned on 4 m before, 2 m after. Scatter 3 to 4 m, single spots up to 20 m. Montmartre, Nob Hill and the
+slopes of Hong Kong stay. Hong Kong `22.2830 114.1560` and Shanghai `31.2380 121.5000` were looked at in the preview, not in the game.
+Licence wording of Copernicus and WorldCover comes from memory: compare it with their pages before publishing the app.
 Tropical houses look North American.
 
 ## Big map and directions
