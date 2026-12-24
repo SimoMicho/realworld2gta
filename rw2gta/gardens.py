@@ -129,7 +129,7 @@ def plan(w: World, open_land, hard, walks) -> dict[str, list]:
     homes = [p for p in made if p.kind == "house" and not p.raised and not p.b.parent and p.b.poly.area > 30 and _front(p) is not None]
     if not homes or open_land is None or open_land.is_empty:
         return out
-    share, kinds, share_front, kinds_front = CUSTOM[where]
+    share, kinds, share_front, kinds_front = CUSTOM[where] if not c.treeless else (0.4, "wood rail", 0.1, "rail")   # no hedge grows there
     if c.group in ("tundra", "ice", "taiga"):
         share, share_front = share * 0.4, share_front * 0.3
     kinds, kinds_front = kinds.split(), kinds_front.split()

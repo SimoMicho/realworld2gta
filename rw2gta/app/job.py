@@ -24,12 +24,13 @@ def main() -> None:
     try:
         progress("Starting")
         from .. import pipeline, world
-        w = world.load(job["lat"], job["lon"], job["size"], Path(job["cache"]), progress, job["place"])
-        if not w.roads:
-            raise ValueError("There are no roads in this area. Pick a place with streets.")
-        w.options = world.QUALITY[job["quality"]]
+        options = world.QUALITY[job["quality"]]
         if not job.get("rooms", True):
-            w.options = dataclasses.replace(w.options, rooms=0)
+            options = dataclasses.replace(options, rooms=0)
+        if job.get("winter"):
+            options = dataclasses.replace(options, season="winter")
+        world.World.options = options                        # loading asks for the season already
+        w = world.load(job["lat"], job["lon"], job["size"], Path(job["cache"]), progress, job["place"])
         say(done=pipeline.generate(w, Path(job["out"]), progress=progress))
     except Exception as e:
         traceback.print_exc()

@@ -77,6 +77,9 @@ MODELS: dict[str, Model] = {
     "prop_dumpster_01a": Model("dumpster", -1.0, 1.4, True),
     "prop_picnictable_02": Model("table", -1.0, 0.8, True),
 }
+# half the width of thick trunks at the ground, metres; estimated from pictures out of the game, all others are slim
+TRUNK = {"prop_tree_eng_oak_01": 1.7, "prop_tree_oak_01": 0.8, "prop_tree_eucalip_01": 0.7, "prop_tree_lficus_02": 0.7, "prop_tree_cedar_02": 0.6,
+         "prop_tree_cedar_03": 0.6, "prop_tree_cedar_04": 0.6, "prop_w_r_cedar_01": 0.6}
 LIFT = {"prop_table_03": 0.4, "prop_table_04": 0.4, "prop_chair_08": 0.52}       # models whose origin is in their middle
 REACH = 150.0            # streaming distance assumed for models that bring their own
 CELL = 300.0
@@ -112,6 +115,11 @@ class Placer:
         self.edge = shapely.get_parts(self.road.segmentize(20.0).boundary)
         self.edge = shapely.STRtree(np.concatenate([_pieces(e) for e in self.edge])) if len(self.edge) else None
         self.area = w.extent.buffer(-1.5).difference(w.water.buffer(0.8, quad_segs=2))
+        self.treeless = climate.of(w).treeless
+        self.hard = cover(w, "road", "parking", "drive", "sidewalk", "concrete")
+        kerbs = [_pieces(r) for part in shapely.get_parts(self.hard) for r in (part.exterior, *part.interiors)]
+        self.kerbs = shapely.STRtree(np.concatenate(kerbs)) if kerbs else None
+        shapely.prepare(self.hard)
         play = [a.poly for a in w.areas if a.cls in ("pitch", "playground")]
         if play:                                             # nothing stands on a sports field but its own goals
             self.area = self.area.difference(shapely.union_all(play).buffer(1.0, quad_segs=2))
@@ -135,9 +143,18 @@ class Placer:
                 ok[tree.query(pts, predicate="dwithin", distance=gap)[0]] = False
         return ok
 
+    def roomy(self, model, x, y, scale=1.0) -> bool:
+        """Whether a thick trunk keeps off pavements, drives and walls. Slim ones may stand in a pavement."""
+        r, p = TRUNK.get(model, 0.0) * scale, shapely.Point(x, y)
+        if r < 0.5:
+            return True
+        return not (self.hard.contains(p) or any(t is not None and len(t.query(p, predicate="dwithin", distance=r + 0.5)) for t in (self.kerbs, self.walls, self.fences)))
+
     def add(self, model, x, y, yaw=0.0, scale=1.0, room=0.6, same=0.0):
         """Place a model unless something is within `room` or one of its kind within `same` metres."""
         kind, reach = MODELS[model].kind, max(room, same, 1.0)
+        if kind == "tree" and (self.treeless or not self.roomy(model, x, y, scale)):
+            return False
         n = int(reach // 10) + 1
         cx, cy = int(x // 10), int(y // 10)
         for i in range(cx - n, cx + n + 1):
@@ -175,6 +192,7 @@ def _along(line, step, offset):
 
 def _streets(w, p, rng, pal, busy):
     """Lights, trees, hydrants and bins on the kerb side of the sidewalks."""
+    slim = [n for n in pal["street"] if n not in TRUNK] or pal["street"]
     rows = {}
     for r in w.roads:
         if r.cls in STREETS and not r.bridge and not r.tunnel:
@@ -199,7 +217,7 @@ def _streets(w, p, rng, pal, busy):
             if not known and chance[k, 1] < 0.2:
                 p.add("prop_fire_hydrant_1", x, y, a - FRONT, room=1.2, same=110.0)
             if w.canopy is None and chance[k, 2] < 0.3:
-                tree = pal["street"][int(chance[k, 3] * len(pal["street"]))]
+                tree = slim[int(chance[k, 3] * len(slim))]
                 p.add(tree, x, y, chance[k, 0] * 6.283, 0.75 + 0.3 * chance[k, 1], room=3.5, same=10.0)
 
 
@@ -290,6 +308,8 @@ def _mapped(w, p, rng, pal):
             q = shapely.line_interpolate_point(line, shapely.line_locate_point(line, shapely.Point(x, y)))
             to = math.atan2(q.y - y, q.x - x)
             yaw = to if kind == "pole" else to - FRONT + (math.pi if kind in AWAY else 0.0)
+        if kind == "tree" and not p.roomy(name, x, y, scale):
+            name, scale = nature.fit(MODELS, [n for n in pal["street"] if n not in TRUNK] or pal["street"], min(tall, 34.0), rng.random())
         p.add(name, float(x), float(y), yaw, scale, room=0.8 if kind != "busstop" else 2.0)
 
 

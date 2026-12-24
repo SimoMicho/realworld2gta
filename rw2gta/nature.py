@@ -193,6 +193,10 @@ def plant(w, p, rng, models, budget: int) -> int:
         else:
             name, scale = fit(models, names[use[k]], real, dice[0, k])
         x, y = spots[k, best[k]]
+        if not bush and ground[k] > 1.15 * c.tree_line:      # a boulder or a roof
+            continue
+        if not p.roomy(name, x, y, scale):
+            name, scale = fit(models, [n for n in names[use[k]] + names["street"] if p.roomy(n, x, y)], real, dice[0, k])
         count += p.add(name, float(x), float(y), dice[1, k] * 6.283, scale, room=1.2 if bush else 1.8)
     return count
 

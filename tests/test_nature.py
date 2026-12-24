@@ -141,6 +141,50 @@ def test_yards():
     assert all(shapely.distance(made, shapely.Point(i[1], i[2])) > 0.4 for i in p.items if props.MODELS[i[0]].kind == "tree")
 
 
+def test_towers_are_no_hills():
+    """A coarse survey with a tower district: the dunes go, a real hill stays."""
+    w = world.World.around(24.5, 54.37, 700)
+    w.dem_step = 5.0
+    n = int(2 * w.half_w / 5) + 2
+    w.dem = np.zeros((n, n))
+    x, y = w.grid_points()
+    plots = [(i, j) for i in range(-300, -60, 90) for j in range(-300, 301, 90)]
+    w.buildings = [world.Building("t", box(i, j, i + 25, j + 25), 80.0, 25, "office", True) for i, j in plots]
+    dunes = sum(25 * np.exp(-((x - i - 12) ** 2 + (y - j - 12) ** 2) / 1200) for i, j in plots)
+    hill = 40 * np.exp(-((x - 200) ** 2 + y ** 2) / 9000)
+    found = world._without_towers(w, dunes + hill)
+    west = x < -80
+    left = (found - hill)[west]
+    assert left.std() < 0.55 * dunes[west].std() and left.max() < 0.6 * dunes.max()
+    assert np.abs(found - hill)[x > 100].max() < 2
+    assert world.is_coarse({"srtm", "eudem"}) and not world.is_coarse({"ned13", "srtm", "gmted"})
+
+
+def test_thick_trunks_keep_off_pavements():
+    w = town()
+    ground.build(w, pipeline.tiles_for(w))
+    p = props.Placer(w)
+    kerb = w.layers["sidewalk"].buffer(0.9).exterior if w.layers["sidewalk"].geom_type == "Polygon" else shapely.get_parts(w.layers["sidewalk"])[0].buffer(0.9).exterior
+    spots = [kerb.interpolate(d) for d in range(0, int(kerb.length), 7)]
+    assert not any(p.roomy("prop_tree_eng_oak_01", q.x, q.y) for q in spots)
+    assert all(p.roomy("prop_tree_maple_02", q.x, q.y) for q in spots)
+
+
+def test_no_trees_in_the_arctic():
+    w = town(lat=78.22, lon=15.65)
+    ground.build(w, pipeline.tiles_for(w))
+    assert w.climate.treeless and not any("hedge" in k for _, k, *_ in w.fences)
+    assert not [i for i in props.place(w, traffic.Graph(w)).items if props.MODELS[i[0]].kind == "tree"]
+
+
+def test_wilderness_without_roads():
+    w = town()
+    w.roads, w.buildings, w.features = [], [], []
+    with tempfile.TemporaryDirectory() as d:
+        info = pipeline.generate(w, Path(d))
+        assert info["roads"] == 0 and (Path(d) / "dlcpacks/rw2gta/dlc.rpf").stat().st_size > 1e5
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

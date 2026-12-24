@@ -37,9 +37,8 @@ LOOKS = {
     "tundra": ((98, 98, 62), (92, 86, 62), (112, 104, 68), (118, 108, 94), 0.3),
     "ice": ((104, 102, 74), (110, 104, 88), (126, 118, 92), (124, 118, 108), 0.0),
 }
-# the game's weather that stands for a usual day; snowy places use the snow weather only when snow lies
-WEATHER = {"jungle": "CLOUDS", "savanna": "CLEAR", "steppe": "EXTRASUNNY", "prairie": "CLEAR", "desert": "EXTRASUNNY", "colddesert": "EXTRASUNNY",
-           "warm": "CLEAR", "mild": "CLOUDS", "dry": "EXTRASUNNY", "cold": "CLEAR", "taiga": "OVERCAST", "tundra": "OVERCAST", "ice": "SNOWLIGHT"}
+# only where one kind of weather rules; everywhere else the game's own changing weather stays
+WEATHER = {"desert": "EXTRASUNNY", "colddesert": "EXTRASUNNY", "tundra": "CLOUDS", "ice": "SNOWLIGHT"}
 WILD = ("grass", "forest", "dirt", "sand", "gravel", "rock", "snow", "meadow", "scrub", "field", "marsh", "moss", "desert")   # natural ground
 
 
@@ -62,8 +61,12 @@ class Climate:
         return LOOKS[self.group]
 
     @property
-    def weather(self) -> str:
-        return "XMAS" if self.winter else WEATHER[self.group]
+    def weather(self) -> str | None:
+        return "XMAS" if self.winter else WEATHER.get(self.group)
+
+    @property
+    def treeless(self) -> bool:
+        return self.altitude + 5.0 > 1.15 * self.tree_line
 
 
 def zone_at(lat: float, lon: float) -> str:

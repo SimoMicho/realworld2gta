@@ -101,13 +101,13 @@ def _road(r):
 
 
 def _lot(r):
-    return _asphalt(r, 512, (84, 83, 82), 9)
+    return _asphalt(r, 512, (76, 76, 77), 9)
 
 
 def _bays(r):
     """One parking module, 16.6 m square: an aisle through the middle with six bays on both sides."""
     size, px = 512, 512 / 16.6
-    img = _asphalt(r, size, (84, 83, 82), 6)
+    img = _asphalt(r, size, (76, 76, 77), 6)
     y, x = np.mgrid[0:size, 0:size]
     bay = size / 6
     side = np.abs(y - size / 2) > 3.0 * px

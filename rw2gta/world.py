@@ -195,6 +195,11 @@ class World:
 COARSE = ("srtm", "eudem", "gmted", "etopo")   # 30 m or worse, and measured from above: roofs are part of the "ground"
 
 
+def is_coarse(sources) -> bool:
+    """Whether no better survey covers a place. A tile names the coarse ones too when they only fill gaps, as in Manhattan."""
+    return bool(sources) and all(s.startswith(COARSE) for s in sources)
+
+
 def _tile(z, x, y, cache: Path, sources: set) -> np.ndarray:
     """Heights of one tile; `sources` collects the surveys they come from."""
     f = cache / "terrarium" / f"{z}_{x}_{y}.png"
@@ -237,9 +242,9 @@ def load_dem(w: World, cache: Path, step: float = 5.0, zoom: int = 14) -> None:
     g = lambda a, b: img[np.ix_(a, b)]
     h = (g(i, j) * (1 - u) + g(i, j + 1) * u) * (1 - v) + (g(i + 1, j) * (1 - u) + g(i + 1, j + 1) * u) * v
     w.dem, w.dem_step = h, step
-    coarse = any(s.startswith(COARSE) for s in sources)
+    coarse = is_coarse(sources)
     if coarse:
-        h = _bare_ground(w, h, cache)
+        h = _without_towers(w, _bare_ground(w, h, cache))
     # surveys contain bumps of houses and trees and streets need a smooth base, but mountains keep their edges
     x, y = w.grid_points()
     near = [shapely.LineString(r.line) for r in w.roads if r.drivable and len(r.line) > 1] + [b.poly for b in w.buildings]
@@ -272,12 +277,57 @@ def _bare_ground(w: World, h: np.ndarray, cache: Path) -> np.ndarray:
     cover = np.zeros(x.shape)
     if w.canopy is not None:
         cover = w.canopy.value(x, y) * 0.75
-    if w.buildings:
+    if w.buildings:                                          # towers are left to _without_towers
         p, b = shapely.STRtree([b.poly for b in w.buildings]).query(shapely.points(x.ravel(), y.ravel()), predicate="within")
-        tall = np.zeros(x.size)
-        tall[p] = [min(w.buildings[k].height, 40.0) * 0.75 for k in b]
-        cover = np.maximum(cover, tall.reshape(x.shape))
+        roof = np.zeros(x.size)
+        roof[p] = [min(w.buildings[k].height, 9.0) * 0.6 for k in b]
+        cover = np.maximum(cover, roof.reshape(x.shape))
     return new - _blur(cover, 13.0 / w.dem_step)
+
+
+def _without_towers(w: World, h: np.ndarray, cell: float = 15.0) -> np.ndarray:
+    """Coarse surveys turn towers into dunes, also those beyond the edge of the map. Near tall buildings the ground is a smooth
+    surface through the places without them; what sticks out above it counts less."""
+    if not w.buildings:
+        return h
+    ny, nx = (max(int(n * w.dem_step // cell), 4) for n in h.shape)
+    ys, xs = (np.linspace(0, n - 1, m) for n, m in zip(h.shape, (ny, nx)))
+    low = _blur(h, 0.4 * cell / w.dem_step)[np.ix_(np.rint(ys).astype(int), np.rint(xs).astype(int))]
+    x, y = w.grid_points()
+    p, b = shapely.STRtree([b.poly for b in w.buildings]).query(shapely.points(x.ravel(), y.ravel()), predicate="within")
+    tall = np.zeros(x.size)
+    np.maximum.at(tall, p, np.array([b.height for b in w.buildings])[b])
+    pick = lambda a: a[np.ix_(np.rint(ys).astype(int), np.rint(xs).astype(int))]
+    roofs = pick(_blur(tall.reshape(x.shape), 20.0 / w.dem_step))          # metres that the buildings add to the survey here
+    near = pick(_blur(tall.reshape(x.shape), 55.0 / w.dem_step))
+    towers = pick(_blur(np.clip(tall.reshape(x.shape) - 20, 0, None), 55.0 / w.dem_step))
+    if near.max() < 2.5:
+        return h
+    gx, gy = np.meshgrid(xs * w.dem_step - w.half_w, ys * w.dem_step - w.half_h)
+    water = shapely.contains_xy(w.water.buffer(20.0), gx, gy)
+    trust = np.where(water, 0.02, 1.0) / (1 + (roofs / 3) ** 2)
+    guess, ground = low - 0.3 * roofs, np.zeros(low.shape)
+    for turn in range(7):                                    # each turn adds what the smoothing before it lost, so hills stay
+        rest = guess - ground
+        weight = trust / (1 + (np.clip(rest, 0, None) * (1 + towers / 3) / 7) ** 2) if turn else trust
+        ground = ground + _blur(weight * rest, 5.0) / _blur(weight, 5.0)
+    core = np.clip(towers / 3 - 0.5, 0, 1)
+    if core.any():                                           # a downtown has no clean gaps: a gentle bowl through its lowest places
+        a, b = gx.ravel() / max(w.half_w, w.half_h), gy.ravel() / max(w.half_w, w.half_h)
+        terms = np.stack([a ** m * b ** n for m in range(3) for n in range(3 - m)], -1)
+        bowl = np.full(low.size, np.median(low))
+        for _ in range(25):
+            rest = low.ravel() - bowl
+            weight = np.where(water.ravel(), 0.02, 1.0) * np.where(rest > 0, 0.05, 0.95) / np.maximum(np.abs(rest), 0.5)
+            keep = np.diag([1e-6] + [0.003 * weight.sum()] * 5)
+            bowl = terms @ np.linalg.solve(terms.T @ (terms * weight[:, None]) + keep, terms.T @ (weight * low.ravel()))
+        ground = ground + np.minimum(bowl.reshape(low.shape) + 1 - ground, 0) * core
+    change = (low - ground) * np.clip(np.maximum((near - 1.5) / 3, towers), 0, 1)
+    i, j = (np.interp(np.arange(n), at, np.arange(m)) for n, m, at in zip(h.shape, (ny, nx), (ys, xs)))
+    i0, j0 = np.minimum(i.astype(int), ny - 2), np.minimum(j.astype(int), nx - 2)
+    u, v = (i - i0)[:, None], j - j0
+    g = lambda a, b: change[np.ix_(a, b)]
+    return h - (g(i0, j0) * (1 - v) + g(i0, j0 + 1) * v) * (1 - u) - (g(i0 + 1, j0) * (1 - v) + g(i0 + 1, j0 + 1) * v) * u
 
 
 def _crags(w: World, x, y) -> np.ndarray:

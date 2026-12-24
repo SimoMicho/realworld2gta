@@ -337,12 +337,14 @@ static bool ready() {
     return yes;
 }
 
-static void keep_inside() {
+// Keeps the screen filled with the map as far as the zoom allows; the bars above and below may cover none of it.
+static void keep_inside(float aspect) {
     float least = 120 / chart[2];
     if (view < least) view = least;
     if (view > 1.15f) view = 1.15f;
-    view_u = view_u < 0 ? 0 : view_u > 1 ? 1 : view_u;
-    view_v = view_v < 0 ? 0 : view_v > 1 ? 1 : view_v;
+    float u = view * aspect / 2, v0 = 0.44f * view, v1 = 1 - 0.45f * view;
+    view_u = u > 0.5f ? 0.5f : view_u < u ? u : view_u > 1 - u ? 1 - u : view_u;
+    view_v = v0 > v1 ? 0.5f : view_v < v0 ? v0 : view_v > v1 ? v1 : view_v;
 }
 
 // The map over the whole screen. The mouse sets the waypoint, moves and zooms the map.
@@ -359,7 +361,7 @@ static void draw_big_map(float aspect, const float* me, float heading) {
     if (zoom != 1) {                                                // the place under the cursor stays where it is
         float before = view;
         view *= zoom;
-        keep_inside();
+        keep_inside(aspect);
         float f = view / before;
         view_u = u + (view_u - u) * f; view_v = v + (view_v - v) * f;
     }
@@ -383,7 +385,7 @@ static void draw_big_map(float aspect, const float* me, float heading) {
     held = button;
     if (key(2) && have_goal) { clear_goal(); click("BACK"); }
     if (key(0x20)) { view_u = to_u(me[0]); view_v = to_v(me[1]); }  // space: back to the player
-    keep_inside();
+    keep_inside(aspect);
 
     call(0x61BB1D9B3A95D802, 7);                                    // SET_SCRIPT_GFX_DRAW_ORDER: above the radar
     rect(0.5f, 0.5f, 1, 1, 24, 255);
@@ -431,7 +433,7 @@ static void draw_chart() {
     if (key(0x79)) {                                                // F10
         if (map_open || near) map_open = !map_open;
         else tell("The town map works while you are there. Press F9 first.");
-        if (map_open) { view_u = to_u(me[0]); view_v = to_v(me[1]); view = 700 / chart[2]; keep_inside(); key(1); key(2); }
+        if (map_open) { view_u = to_u(me[0]); view_v = to_v(me[1]); view = 700 / chart[2]; key(1); key(2); }
         closing = 15;
     } else if (map_open && key(0x1B)) { map_open = false; closing = 15; }                                   // Esc
     if (!near) { map_open = false; return; }
