@@ -65,8 +65,8 @@ def _list(release: str, kind: str) -> list[tuple[str, int]]:
         token = m.group(1)
 
 
-def _sparse(path: Path, size: int, blocks: list[tuple[int, bytes]]) -> None:
-    """Write a file of `size` bytes that only takes up the room of its blocks."""
+def _sparse(path: Path, blocks: list[tuple[int, bytes]]) -> None:
+    """Write a file that only takes up the room of its blocks. No truncate(): on Windows that writes zeros."""
     with open(path, "wb") as f:
         if sys.platform == "win32":                          # Windows fills the gaps unless told not to
             import ctypes
@@ -75,7 +75,6 @@ def _sparse(path: Path, size: int, blocks: list[tuple[int, bytes]]) -> None:
             if not ctypes.WinDLL("kernel32", use_last_error=True).DeviceIoControl(
                     ctypes.c_void_p(msvcrt.get_osfhandle(f.fileno())), 0x900C4, None, 0, None, 0, ctypes.byref(done), None):  # FSCTL_SET_SPARSE
                 raise OSError("The map data folder has to be on an NTFS drive.")
-        f.truncate(size)
         for off, data in blocks:
             f.seek(off)
             f.write(data)
@@ -143,14 +142,14 @@ def fetch(kind: str, bbox: tuple[float, float, float, float], cache: Path, relea
             step = 8 << 20
             return [(o, _get(f"{BUCKET}/{key}", (o, min(o + step, b) - 1))) for o in range(a, b, step)]
         with tempfile.TemporaryDirectory(dir=cache) as tmp:
-            blocks: dict[str, tuple] = {}
+            blocks: dict[str, list] = {}
             with cf.ThreadPoolExecutor(6) as pool:
                 for (key, size, tail, *_), got in zip(hits, pool.map(pull, hits)):
                     if key not in blocks:
-                        blocks[key] = size, [(0, b"PAR1"), (size - tail, _get(f"{BUCKET}/{key}", (size - tail, size - 1)))]
-                    blocks[key][1].extend(got)
-            for i, (size, parts) in enumerate(blocks.values()):
-                _sparse(Path(tmp) / f"{i}.parquet", size, parts)
+                        blocks[key] = [(0, b"PAR1"), (size - tail, _get(f"{BUCKET}/{key}", (size - tail, size - 1)))]
+                    blocks[key].extend(got)
+            for i, parts in enumerate(blocks.values()):
+                _sparse(Path(tmp) / f"{i}.parquet", parts)
             files = "[" + ",".join(_sql(Path(tmp) / f"{i}.parquet") for i in range(len(blocks))) + "]"
             con.execute(
                 f"""COPY (SELECT * FROM read_parquet({files}) WHERE bbox.xmin<={e} AND bbox.xmax>={w}
