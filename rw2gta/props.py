@@ -2,8 +2,8 @@
 
 Every model name is in the public object list of the base game (DurtyFree/gta-v-data-dumps,
 ObjectList.ini); all but ten of the trees were also seen in Rockstar's own placement files
-(patchday27ng). Which way a model faces was measured on those: a light's arm and the front of a bench, bin or sign point along the
-model's -Y axis.
+(patchday27ng). Which way a model faces was measured on those: a light's arm and the front
+of a bench, bin or sign point along the model's -Y axis.
 """
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import math
 import numpy as np
 import shapely
 
-from fivefury import CarGen, Quaternion, Vector3, Ymap, YmapContentFlags, YmapEntityFlags, YmapLodLevel, jenk_hash
+from fivefury import CarGen, Quaternion, Vector3, Ymap, YmapEntityFlags, YmapLodLevel, jenk_hash
 
 from .world import STREETS
 
@@ -342,8 +342,6 @@ def _finish(m: Ymap, lo, hi, reach) -> bytes:
     m.entities_extents_min, m.entities_extents_max = Vector3(*map(float, lo)), Vector3(*map(float, hi))
     m.streaming_extents_min, m.streaming_extents_max = Vector3(*map(float, lo - reach)), Vector3(*map(float, hi + reach))
     m.build(auto_flags=True)
-    if m.entities:      # vanilla prop placements carry the physics bit too
-        m.content_flags = int(YmapContentFlags.ENTITIES_HD | YmapContentFlags.ENTITIES_USING_PHYSICS)
     return m.to_bytes()
 
 
