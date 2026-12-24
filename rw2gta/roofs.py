@@ -142,11 +142,13 @@ def wings(ring: np.ndarray, pitch: float, end: str, max_rise: float, ridge=None)
         ends = [end, end]
         lo, hi = (0, 2) if along_x else (1, 3)
         stop = (m[lo] + m[hi]) / 2 if along_x != mx else None  # run up to the main ridge
-        if r[hi] <= m[hi] + 0.05:                             # sticks out on the low side only
+        side, far = 1 - lo, 3 - lo                            # across the ridge
+        if r[side] < m[side] - 0.05 or r[far] > m[far] + 0.05:
+            pass                                              # overlaps only a corner: needs its full length
+        elif r[hi] <= m[hi] + 0.05:                           # sticks out on the low side only
             r[hi], ends[1] = stop if stop is not None else m[lo] + 0.4, "inside"
         elif r[lo] >= m[lo] - 0.05:
             r[lo], ends[0] = stop if stop is not None else m[hi] - 0.4, "inside"
-        side, far = 1 - lo, 3 - lo                            # across the ridge
         for other_x, q in placed:                            # two gables in one plane would overlap: keep the uncovered part
             if other_x == along_x and min(abs(q[lo] - r[lo]), abs(q[hi] - r[hi])) < 0.1 and q[side] < r[far] and q[far] > r[side] \
                     and q[lo] < r[lo] + 0.1 and q[hi] > r[hi] - 0.1:
