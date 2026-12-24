@@ -53,7 +53,7 @@ class Elevation:
         self.unit = shared.uniform(6.0, 8.5)
         self.paint = "b_t_" + shared.choice(("dark", "black", "green", "blue", "red", "bronze", "cream", "wood"))
         self.fins, self.ledges = shared.choice((1, 2, 2, 4)), shared.choice((0, 0, 1, 3))
-        self.railing = shared.choice(("glass", "b_t_" + plan.look.trim, "b_t_dark", "b_t_steel"))
+        self.railing = shared.choice(("b_t_frost", "b_t_" + plan.look.trim, "b_t_dark", "b_t_steel"))
         self.every = shared.choice((1, 2))
         self.f = Frame(sink, edge.a, edge.b, plan.z)
         self.length = self.f.length
@@ -509,29 +509,19 @@ class Elevation:
         panel = self.railing
         a, b, d = s - wide / 2, s + wide / 2, 1.25
         f.box("b_t_concrete", a, z - 0.16, 0, b, z, d, "flrtb", "CONCRETE")
-        if panel == "glass":
-            uv = cell("b_win_dark", 0, 3)
-            u0, v0, u1, v1 = uv
-            uv = (u0 + 0.03, v0 + 0.05, u1 - 0.03, v1 - 0.05)
-            f.front("b_win_dark", a, z + 0.05, b, z + 0.95, d - 0.03, uv)
-            f.quad("b_win_dark", (b, z + 0.05, d - 0.07), (a, z + 0.05, d - 0.07), (a, z + 0.95, d - 0.07), (b, z + 0.95, d - 0.07), uv)
-            for x, y in ((a, a + 0.04), (b - 0.04, b)):
-                f.box("b_t_steel", x, z, 0, y, z + 0.95, d - 0.03, "lr")
+        if panel != "b_t_frost" and self.plan.b.floors <= 5:
+            for i in range(n := int(wide / 0.24)):
+                x = a + 0.05 + (wide - 0.1) * i / (n - 1)
+                f.box(panel, x - 0.018, z, d - 0.07, x + 0.018, z + 0.95, d - 0.03, "fk")
+            for i in range(1, 5):
+                for x in (a, b - 0.04):
+                    f.box(panel, x, z, d * i / 5 - 0.02, x + 0.04, z + 0.95, d * i / 5 + 0.02, "lr")
         else:
-            bars = self.plan.b.floors <= 5
-            if bars:
-                for i in range(n := int(wide / 0.24)):
-                    x = a + 0.05 + (wide - 0.1) * i / (n - 1)
-                    f.box(panel, x - 0.018, z, d - 0.07, x + 0.018, z + 0.95, d - 0.03, "fk")
-                for i in range(1, 5):
-                    for x in (a, b - 0.04):
-                        f.box(panel, x, z, d * i / 5 - 0.02, x + 0.04, z + 0.95, d * i / 5 + 0.02, "lr")
-            else:
-                f.box(panel, a, z, d - 0.09, b, z + 0.95, d - 0.02, "fk")
-                for x in (a, b - 0.06):
-                    f.box(panel, x, z, 0, x + 0.06, z + 0.95, d - 0.02, "lr")
+            f.box(panel, a, z, d - 0.09, b, z + 0.95, d - 0.02, "fk")
+            for x in (a, b - 0.06):
+                f.box(panel, x, z, 0, x + 0.06, z + 0.95, d - 0.02, "lr")
         for x0, d0, x1, d1 in ((a, d - 0.1, b, d), (a, 0, a + 0.07, d - 0.1), (b - 0.07, 0, b, d - 0.1)):
-            f.box("b_t_steel" if panel == "glass" else panel, x0, z + 0.95, d0, x1, z + 1.02, d1, "fklrtb")
+            f.box("b_t_steel" if panel == "b_t_frost" else panel, x0, z + 0.95, d0, x1, z + 1.02, d1, "fklrtb")
 
     def _bay(self, s, za, zb, h, sill, j):
         """Canted bay window with its own little roof."""

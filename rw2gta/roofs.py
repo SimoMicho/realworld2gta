@@ -148,7 +148,8 @@ def wings(ring: np.ndarray, pitch: float, end: str, max_rise: float, ridge=None)
             r[lo], ends[0] = stop if stop is not None else m[hi] - 0.4, "inside"
         side, far = 1 - lo, 3 - lo                            # across the ridge
         for other_x, q in placed:                            # two gables in one plane would overlap: keep the uncovered part
-            if other_x == along_x and min(abs(q[lo] - r[lo]), abs(q[hi] - r[hi])) < 0.1 and q[side] < r[far] and q[far] > r[side]:
+            if other_x == along_x and min(abs(q[lo] - r[lo]), abs(q[hi] - r[hi])) < 0.1 and q[side] < r[far] and q[far] > r[side] \
+                    and q[lo] < r[lo] + 0.1 and q[hi] > r[hi] - 0.1:
                 if q[side] <= r[side] + 0.05:
                     r[side] = q[far]
                 elif q[far] >= r[far] - 0.05:
@@ -163,10 +164,9 @@ def wings(ring: np.ndarray, pitch: float, end: str, max_rise: float, ridge=None)
 
 
 def _fit_ends(w: Wing) -> Wing:
-    """A hip needs room: fall back to a gable when the ridge would vanish."""
-    hips = sum(e == "hip" for e in w.ends)
-    if hips and w.length < hips * w.half * 0.98:
-        w.ends = tuple("gable" if e == "hip" else e for e in w.ends)
+    """Hipped ends need room: fall back to gables when the ridge would vanish."""
+    if w.length < w.half * (0.8 * w.ends.count("hip") + 0.45 * w.ends.count("halfhip")):
+        w.ends = tuple("inside" if e == "inside" else "gable" for e in w.ends)
     return w
 
 
@@ -185,8 +185,8 @@ def _profile(w: Wing, shape: str):
 def _inset(w: Wing, side: int, d: float) -> float:
     """How far the roof surface is pulled back from an end at distance d from the ridge line."""
     kind = w.ends[side]
-    if kind == "hip":
-        return w.half - d
+    if kind == "hip":                                        # steeper on square plans, so the ridge ends meet in a point
+        return (w.half - d) * min(1.0, w.length * 0.999 / w.half / w.ends.count("hip"))
     if kind == "halfhip":
         return max(0.0, w.half * 0.45 - d) * 0.8
     return 0.0

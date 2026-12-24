@@ -163,6 +163,8 @@ def _kind(b: Building) -> str:
         return "office" if b.height > 60 else "commercial"
     if b.kind == "house" and b.floors > 5:
         return "apartments"
+    if b.kind == "shed" and b.height > 6.5:
+        return "house"
     return b.kind
 
 
