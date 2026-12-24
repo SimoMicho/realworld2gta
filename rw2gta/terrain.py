@@ -70,6 +70,7 @@ def grade(w: World) -> None:
     _pads(w, pts, _corridors(w, x, y))
     if wet.any():                                            # waves must not wash over the banks
         w.land = np.where((shore < 6) & ~beach & ~np.isfinite(lake_shore) & (w.city[1] > 0.5 if w.city else True), np.maximum(w.land, 1.5), w.land)
+    _lengthen(w)
     _footbridges(w)
     sea_bed = -np.minimum(0.7 + np.where(np.isfinite(shore), shore, 50.0) * 0.25, 12.0)
     lake_bed = w.water_z - 0.3 - np.minimum(np.where(np.isfinite(lake_shore), lake_shore, 50.0) * 0.12, 0.7)   # one can wade, not swim
@@ -98,7 +99,7 @@ def _distance(pts, geoms, reach):
     parts, owner = [], []
     for i, g in enumerate(geoms):
         for p in shapely.get_parts(g):
-            if p.geom_type == "Polygon":
+            if p.geom_type in ("Polygon", "Point"):
                 parts.append(p)
             else:  # short pieces keep the tree selective
                 c = shapely.get_coordinates(p)
@@ -202,6 +203,51 @@ def _profiles(w: World) -> None:
         z += 0.8 * inv * (np.bincount(i, over, n) - np.bincount(j, over, n))
     for r, s, c in zip(roads, start, count):
         r.z = z[node[s:s + c]]
+
+
+def _lengthen(w: World, least=0.45, reach=36.0) -> None:
+    """Carry a road bridge on over its approach until the ground is level with it on both sides. Where a lower road or
+    bank passes close by there is no room for an embankment, and the pavement would slide down to it."""
+    ends: dict[str, list] = {}
+    for r in w.roads:
+        if r.cls in STREETS and not r.tunnel and r.z is not None and len(r.line) > 1:
+            for c, f in r.connectors:
+                ends.setdefault(c, []).append((r, f))
+    for pair in ends.values():
+        if len(pair) != 2 or sum(r.bridge for r, _ in pair) != 1 or any(1e-6 < f < 1 - 1e-6 for _, f in pair):
+            continue
+        (deck, fd), (way, fw) = sorted(pair, key=lambda p: not p[0].bridge)
+        line, z = (way.line, way.z) if fw < 0.5 else (way.line[::-1], way.z[::-1])            # away from the bridge
+        s = stations(line)
+        far = max((o.width / 2 + 2.5 for c, f in way.connectors if abs(f - fw) > 0.5 for o in w.roads
+                   if o is not way and o.cls in STREETS and any(k == c for k, _ in o.connectors)), default=2.0)
+        most = min(reach, s[-1] - far)
+        near = min([abs(f - fw) * s[-1] for _, f in way.connectors if abs(f - fw) > 1e-6] or [s[-1]])
+        most = min(most, near - 1.0 if near < s[-1] - 0.5 else most)
+        edge, at = max(deck.width, way.width) / 2 + 2.3, 0.0
+        point = lambda d: np.array([np.interp(d, s, line[:, i]) for i in (0, 1)])
+        for d in np.arange(0.5, max(most, 0.5) + 0.01, 1.5):
+            p, q = point(max(d - 0.5, 0)), point(d + 0.5)
+            u = (q - p) / max(np.hypot(*(q - p)), 1e-6)
+            sides = np.array([(p + q) / 2 + k * edge * np.array((-u[1], u[0])) for k in (1, 0.8, -0.8, -1)])
+            if np.interp(d, s, z) - w.sample(w.land, *sides.T).min() > least:
+                at = min(d + 1.5, most)
+        if at < 2 or s[-1] - at < 2:
+            continue
+        k = (s > 0.05) & (s < at - 0.05)
+        more, mz = np.vstack((line[k], point(at))), np.append(z[k], np.interp(at, s, z))
+        old = stations(deck.line)[-1]
+        if fd < 0.5:
+            deck.line, deck.z = np.vstack((more[::-1], deck.line)), np.concatenate((mz[::-1], deck.z))
+        else:
+            deck.line, deck.z = np.vstack((deck.line, more)), np.concatenate((deck.z, mz))
+        new = stations(deck.line)[-1]
+        deck.connectors = [(c, f if f in (0.0, 1.0) and abs(f - fd) < 1e-6 else (f * old + (new - old if fd < 0.5 else 0)) / new) for c, f in deck.connectors]
+        k = s > at + 0.05
+        rest, rz = np.vstack((point(at), line[k])), np.concatenate(([np.interp(at, s, z)], z[k]))
+        away = lambda f: max(0.0, (abs(f - fw) * s[-1] - at) / (s[-1] - at))
+        way.connectors = [(c, away(f) if fw < 0.5 else 1 - away(f)) for c, f in way.connectors]
+        way.line, way.z = (rest, rz) if fw < 0.5 else (rest[::-1], rz[::-1])
 
 
 def _footbridges(w: World) -> None:
@@ -327,6 +373,10 @@ def _corridors(w: World, x, y):
     walks = [LineString(r.line) for r in w.roads if r.subclass == "sidewalk"]
     away = _distance(shapely.points((a + b)[:, :2] / 2), walks, 18.0)[1] - half + 4.6                  # past the far edge of a mapped sidewalk
     verge = np.where(away < 12, np.maximum(away, VERGE), VERGE)
+    landing = [c for r in w.roads if r.bridge and r.drivable for c in (r.line[0], r.line[-1])]
+    if landing:                                              # room for the pavements that come off a bridge
+        at = np.isfinite(_distance(shapely.points((a + b)[:, :2] / 2), [shapely.Point(c) for c in landing], 16.0)[1])
+        verge = np.where(at, np.maximum(verge, 7.5), verge)
     top, bottom, near = np.zeros(x.size), np.zeros(x.size), np.full(x.size, np.inf)
     ny, nx = x.shape
     reach = half + verge + BLEND
@@ -346,7 +396,7 @@ def _corridors(w: World, x, y):
         gap = e - verge[s, None]
         ok = (gap < BLEND) & (col >= 0) & (col < nx) & (row >= 0) & (row < ny)
         cell = (row * nx + col)[ok]
-        weight = (np.maximum(e[ok], 0) + 0.5) ** -4.0
+        weight = (np.maximum(e[ok], 0) + 0.5) ** -8.0          # each road keeps its own height almost to the middle between two
         top += np.bincount(cell, weight * (a[s, 2:] + t * d[:, 2:])[ok], x.size)
         bottom += np.bincount(cell, weight, x.size)
         np.minimum.at(near, cell, gap[ok])

@@ -8,7 +8,7 @@ import shapely
 from shapely.geometry import LineString, Point, Polygon, box
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from rw2gta import ground, pipeline, roads, terrain, textures, world  # noqa: E402
+from rw2gta import ground, lanes, pipeline, roads, terrain, textures, world  # noqa: E402
 from rw2gta.world import Area, Building, Feature, Road, World  # noqa: E402
 
 HALF = 200.0
@@ -149,8 +149,9 @@ def test_parks_pools_and_lanes():
     w.lakes.append((w.pools[0], None))
     w.roads.append(Road("half", np.array([(-190.0, 60), (-150, 60)]), "secondary", 8.25, 2, True, "Main"))
     w.roads[2].name = "Main"
-    world.widen_main_streets(w)
-    assert w.roads[2].width == 15.2 and w.roads[0].width == 11.0
+    w.roads[2].tags = {"lanes": "4"}
+    lanes.assign(w)
+    assert w.roads[2].layout.known and abs(w.roads[2].width - 15.6) < 0.01 and w.roads[0].width == 11.0
     assert len([1 for at, _, c in roads.lane_plan(w.roads[2], True) if c == "mark_white" and abs(at) < 7]) == 2
     got = {}
     for mb in ground.build(w, pipeline.tiles_for(w)):

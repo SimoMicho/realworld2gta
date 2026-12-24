@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 from shapely.geometry import box
 
-from . import buildings, chart, decals, facades, ground, life, look, preview, textures, world
+from . import buildings, chart, decals, facades, ground, life, look, preview, signs, textures, world
 from .export import ORIGIN, Asset, export
 
 TILE = 150.0
@@ -62,6 +62,7 @@ def _generate(w, out: Path, name: str, progress) -> dict:
     parts = [p for t in tiles for p in split(t)]
     near, far = buildings.build(w, parts, progress), buildings.build_lod(w, parts, progress)
     decals.build(w, tiles, g)
+    signs.build(w, tiles, g)
     look.shade(w, g, near, far)
     assets, coll = [], {}
     for i, t in enumerate(tiles):
@@ -80,7 +81,7 @@ def _generate(w, out: Path, name: str, progress) -> dict:
     extra |= chart.files(w)
     x0, y0, x1, y1 = chart.extent(w)
     mats = sorted({m for a in assets for mesh in (a.mesh, a.far) if mesh for m, _ in mesh.parts})
-    images = {m: make_texture(m) for m in mats}
+    images = {m: w.sheets[m] if m in w.sheets else make_texture(m) for m in mats}
     progress("Writing the preview", 0.0)
     preview.write(w, assets, images, out / "preview")
     path = export(name, assets, coll, images, out, extra_files=extra, progress=progress)
