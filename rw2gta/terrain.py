@@ -15,7 +15,7 @@ from .roads import stations
 from .world import STREETS, World, _polys, split_road
 
 STEP = 2.5                   # grid spacing
-VERGE = 3.0                  # least level strip beside a road; it reaches past a mapped sidewalk
+VERGE = 5.4                  # least level strip beside a road: a sidewalk and one grid cell
 BLEND = 8.0                  # distance over which a road embankment fades into the terrain
 SMOOTH = 22.0                # smoothing length of road profiles
 CLEARANCE = 5.6              # deck height above a road below; decks are ~0.8 thick
@@ -170,11 +170,12 @@ def _profiles(w: World) -> None:
     mass[ends] += 1e-3                                       # a deck hanging free at the map edge
     stiff = SMOOTH ** 2 / ln
     z = _solve(lambda v: mass * v + total_diff(v, stiff, i, j, n), mass * target, mass + total(stiff), target)
-    z = z + _spread(_lift(w, roads, start, node, z), i, j, ln)
-    for r, s, c in zip(roads, start, count):
-        if r.bridge:                                          # straight spans between the high points, not waves
-            ids = node[s:s + c]
-            z[ids] = np.maximum(z[ids], _hull(stations(r.line), z[ids]))
+    for level in sorted({r.level for r in roads if r.bridge and r.level >= 0}):   # upper decks clear the lower ones
+        z = z + _spread(_lift(w, roads, start, node, z, level), i, j, ln)
+        for r, s, c in zip(roads, start, count):
+            if r.bridge and r.level == level:                 # straight spans between the high points, not waves
+                ids = node[s:s + c]
+                z[ids] = np.maximum(z[ids], _hull(stations(r.line), z[ids]))
     inv = 1 / np.maximum(total(np.ones(len(i))), 1)
     for _ in range(300):                                      # pull edges that are too steep together
         dz = z[j] - z[i]
@@ -208,16 +209,16 @@ def _solve(apply, b, diag, x, steps=800):
     return x
 
 
-def _lift(w, roads, start, node, z):
-    """Extra height bridges need above the roads and water they cross, at the crossing only."""
+def _lift(w, roads, start, node, z, level):
+    """Extra height the bridges of one level need above the roads and water they cross, at the crossing only."""
     lift = np.zeros(len(z))
-    low = [k for k, r in enumerate(roads) if r.drivable and not r.bridge]
+    low = [k for k, r in enumerate(roads) if r.drivable and (not r.bridge or r.level < level)]
     lines = [LineString(r.line) for r in roads]
     tree = shapely.STRtree([lines[k] for k in low])
     joints = lambda r: {c for c, _ in r.connectors}
     ids = lambda k: node[start[k]:start[k] + len(roads[k].line)]
     for k, r in enumerate(roads):
-        if not r.bridge or r.level < 0:
+        if not r.bridge or r.level != level:
             continue
         at, need = stations(r.line), np.zeros(len(r.line))
         for q in tree.query(lines[k], predicate="intersects"):
@@ -234,10 +235,10 @@ def _lift(w, roads, start, node, z):
         pts = shapely.points(r.line)
         wet = shapely.contains(w.water, pts)
         if wet.any():
-            level = w.sample(w.water_z, *r.line.T)
-            clear = 1.6 + np.minimum(2.4, 0.045 * shapely.distance(w.water.boundary, pts)) + np.nan_to_num(level)
+            surface = w.sample(w.water_z, *r.line.T)
+            clear = 1.6 + np.minimum(2.4, 0.045 * shapely.distance(w.water.boundary, pts)) + np.nan_to_num(surface)
             need = np.where(wet, np.maximum(need, clear - z[ids(k)]), need)
-        np.maximum.at(lift, ids(k), np.minimum(need, 7.0))
+        np.maximum.at(lift, ids(k), np.minimum(need, 14.0))
     return lift
 
 
@@ -272,8 +273,8 @@ def _corridors(w: World, x, y):
     a, b = (np.concatenate([np.column_stack((r.line, r.z))[s] for r in roads]) for s in (slice(None, -1), slice(1, None)))
     half = np.repeat([r.width / 2 for r in roads], [len(r.line) - 1 for r in roads])
     walks = [LineString(r.line) for r in w.roads if r.subclass == "sidewalk"]
-    away = _distance(shapely.points((a + b)[:, :2] / 2), walks, 18.0)[1] - half + 1.5
-    verge = np.where(away < 8.5, np.maximum(away, VERGE), VERGE)
+    away = _distance(shapely.points((a + b)[:, :2] / 2), walks, 18.0)[1] - half + 4.6                  # past the far edge of a mapped sidewalk
+    verge = np.where(away < 12, np.maximum(away, VERGE), VERGE)
     top, bottom, near = np.zeros(x.size), np.zeros(x.size), np.full(x.size, np.inf)
     ny, nx = x.shape
     reach = half + verge + BLEND
@@ -313,7 +314,7 @@ def _pads(w: World, pts, beyond) -> None:
     n = len(w.buildings)
     pad = np.bincount(which[on], land[on], n) / np.maximum(np.bincount(which[on], minlength=n), 1)
     f = np.clip((dist - 3.6) / 3.4, 0, 1)
-    f = (1 - f) * np.clip(beyond.ravel() / 2.5 + 0.6, 0, 1)
+    f = (1 - f) * np.clip((beyond.ravel() - 0.3) / 2.5, 0, 1)
     land = (land + np.clip(pad[which] - land, -3.0, 3.0) * f).reshape(w.land.shape)
     _relax(w, land, ((beyond.ravel() < 0) | on).reshape(land.shape))
 

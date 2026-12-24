@@ -12,6 +12,7 @@ from .world import STREETS, Road, World
 CURB = 0.14
 THICK = {True: 0.85, False: 0.45}   # deck depth below the kerb top, by solid
 PIER_GAP = 22.0
+ROADS = (1, 3)               # ground.ROAD and ground.APRON: no pillar may stand there
 
 
 class Deck:
@@ -70,31 +71,49 @@ def _profile(d: Deck, yellow: bool):
                   (-e - 0.25, t, "bridge", "CONCRETE", False)]
 
 
-def build(w: World, found: list[Deck], tiles, out: list[MeshBuilder], blocked) -> None:
-    """Add every deck to the tile under each of its spans. `blocked(x, y)` is true where no pillar may stand."""
+def _joins(strata, d: Deck, line, z):
+    """True for points of a deck's edge that touch another carriageway at the same level: no parapet there."""
+    x, y = line.T
+    out = np.abs(strata.z(x, y) + CURB - z) < 0.5
+    out &= shapely.dwithin(strata.roadway, shapely.points(line), 0.3)
+    for o in strata.decks:
+        if o is not d and o.road.drivable and o.outline.intersects(d.outline):
+            k = shapely.contains_xy(o.outline, x, y)
+            out[k] |= np.abs(o.z(x[k], y[k]) - z[k]) < 1.5
+    return out
+
+
+def build(w: World, strata, tiles, out: list[MeshBuilder]) -> None:
+    """Add every deck of the partition to the tile under each of its spans."""
     tree, yellow = shapely.STRtree(tiles), yellow_centre(w)
-    for d in found:
+    for number, d in enumerate(strata.decks):
         length = d.line.length
         s = np.linspace(0, length, max(1, round(length / (4.5 if d.road.drivable else 6.0))) + 1)
         line = np.column_stack([np.interp(s, stations(d.road.line), d.road.line[:, i]) for i in (0, 1)])
-        z = np.interp(s, stations(d.road.line), d.road.z)
+        z = np.interp(s, stations(d.road.line), d.road.z) - 0.012 * (number % 4)   # merging decks must not be coplanar
         mid = shapely.points((line[:-1] + line[1:]) / 2)
         home = np.full(len(mid), -1)
         i, t = tree.query(mid, predicate="intersects")
         home[i] = t
         prof = _profile(d, yellow)
+        gap = {}
+        for side in (1, -1):
+            edge = offset(line, side * d.edge)
+            gap[side] = _joins(strata, d, (edge[:-1] + edge[1:]) / 2, (z[:-1] + z[1:]) / 2) if d.road.drivable \
+                else np.zeros(len(z) - 1, bool)
         rail = [np.column_stack((offset(line, o), z + h)) for o, h, *_ in prof]
         across = np.concatenate(([0], np.cumsum([np.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(prof, prof[1:] + prof[:1])])))
         for tile in np.unique(home[home >= 0]):
             k = np.nonzero(home == tile)[0]
-            for n, (_, _, mat, col, dashed) in enumerate(prof):
+            for n, (o, h, mat, col, dashed) in enumerate(prof):
                 p, q = rail[n], rail[(n + 1) % len(prof)]
-                for m, use in ((mat, k[k % 2 == 0]), ("road", k[k % 2 != 0])) if dashed else ((mat, k),):
+                here = k[~gap[1 if o > 0 else -1][k]] if max(h, prof[(n + 1) % len(prof)][1]) > 0.5 else k
+                for m, use in ((mat, here[here % 2 == 0]), ("road", here[here % 2 != 0])) if dashed else ((mat, here),):
                     _loft(out[tile], m, col, p, q, s, across[n], across[n + 1], use)
             if not d.solid:
                 for side in (d.edge - 0.05, 0.05 - d.edge):
                     _railing(out[tile], offset(line, side), z, s, k)
-        _pillars(w, d, tree, out, blocked)
+        _pillars(w, strata, d, tree, out)
 
 
 def _loft(mb, mat, col, p, q, s, v0, v1, k):
@@ -120,7 +139,8 @@ def _railing(mb, line, z, s, k):
             mb.quad("steel", (*u, zz), (*v, zz), (*v, zz + 1), (*u, zz + 1), (0, 0), (0.1, 0.5), collide=None)
 
 
-def _pillars(w, d, tree, out, blocked):
+def _pillars(w, strata, d, tree, out):
+    lower = [o for o in strata.decks if o is not d and o.outline.intersects(d.outline)]
     length = d.line.length
     n = int(length // PIER_GAP)
     wide = d.half * (0.75 if d.solid else 0.5)
@@ -131,12 +151,16 @@ def _pillars(w, d, tree, out, blocked):
         top = float(d.z(*mid)) - d.depth
         low = float(w.height(*mid))
         home = tree.query(shapely.Point(mid), predicate="intersects")
-        if top - low < 2.2 or not len(home) or blocked(mid[:1], mid[1:])[0]:
+        if top - low < 2.2 or not len(home):
             continue
         side = np.array((-f[1], f[0]))
         thick = 0.7 if d.solid else 0.3
         c = [mid + side * wide * i + f * thick * j for i, j in ((-1, -1), (-1, 1), (1, 1), (1, -1))]
         c = c[::-1]
+        foot = np.array([mid, *c])
+        on_road = np.isin(strata.kinds[strata.label(*foot.T)], ROADS).any()
+        if on_road or any(shapely.contains_xy(o.outline, *foot.T).any() and o.z(*mid) < top for o in lower):
+            continue
         for p, q in zip(c, c[1:] + c[:1]):
             out[home[0]].quad("bridge", (*p, low - 1.5), (*q, low - 1.5), (*q, top + 0.05), (*p, top + 0.05),
                               (0, 0), (np.hypot(*(q - p)) / 3, (top - low + 1.5) / 3), collide="CONCRETE")

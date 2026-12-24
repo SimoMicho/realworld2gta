@@ -229,7 +229,7 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
     narrow = _narrow(w, left, stony)
     claim(narrow, "paving" if stony else "sidewalk", angle=None)
     yards, courts, business = _fill(w, left)
-    claim(courts, "paving")
+    claim(courts, "paving" if stony else "concrete")
     claim(business, "lot")
     claim(yards, "grass")
     patches.append(Patch(_clean(left), "grass"))
@@ -332,7 +332,7 @@ def build(w: World, tiles: list[Polygon], progress=lambda *_: None) -> list[Mesh
         mb = MeshBuilder()
         _tile(w, s, tile, lines[tree.query(tile, predicate="intersects")], heading, mb)
         out.append(mb)
-    bridges.build(w, s.decks, tiles, out, lambda x, y: s.kinds[s.label(x, y)] == ROAD)
+    bridges.build(w, s, tiles, out)
     return out
 
 
