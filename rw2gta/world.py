@@ -407,14 +407,13 @@ def load_vectors(w: World, cache: Path, release: str | None = None, progress=lam
     source = lambda r: [(*(x["between"] or (0.0, 1.0)), int(x["record_id"][1:].split("@")[0])) for x in r["sources"] or []
                         if x["dataset"] == "OpenStreetMap" and re.match(r"w\d+@", x["record_id"] or "")]
     streets = [r for r in raw["segment"] if r["subtype"] == "road" and r["class"] in lanes.MAIN]
+    beyond = _beyond(w, streets, cache, release)
     try:
-        tags = osm.way_tags({i for r in streets for *_, i in source(r)}, cache, progress)
+        tags = osm.way_tags({i for r in (*streets, *beyond) for *_, i in source(r)}, cache, progress)
     except (OSError, ValueError, zlib.error):                # without them the lanes are guessed
         tags = {}
         progress("Lane data could not be downloaded, lanes are estimated", 0.94)
-    for r in raw["segment"]:
-        if r["subtype"] != "road":
-            continue
+    def roads_of(r) -> list[Road]:
         c = r["class"] or "unknown"
         width = _rule(r["width_rules"], "value") or ROAD_WIDTH.get(c, 5.0)
         oneway = any(a.get("access_type") == "denied" and (a.get("when") or {}).get("heading") == "backward"
@@ -428,7 +427,12 @@ def load_vectors(w: World, cache: Path, release: str | None = None, progress=lam
             base.tags["width"] = str(width)
         limit = _rule(r.get("speed_limits"), "max_speed")
         base.speed = (int(limit["value"]), limit["unit"]) if limit and limit.get("value") else None
-        w.roads += _split_by_rules(base, r["road_flags"], r["level_rules"], [(a, b, tags.get(i, {})) for a, b, i in source(r)] if c in lanes.MAIN else ())
+        return _split_by_rules(base, r["road_flags"], r["level_rules"], [(a, b, tags.get(i, {})) for a, b, i in source(r)] if c in lanes.MAIN else ())
+
+    for r in raw["segment"]:
+        if r["subtype"] == "road":
+            w.roads += roads_of(r)
+    around = [q for r in beyond for q in roads_of(r)]
 
     use = [a for a in w.areas if a.cls in ("industrial", "commercial", "retail", "residential")]
     tree = shapely.STRtree([a.poly for a in use]) if use else None
@@ -452,7 +456,22 @@ def load_vectors(w: World, cache: Path, release: str | None = None, progress=lam
                 r["facade_color"] or "", r["facade_material"] or "", r["roof_color"] or "",
                 float(r["min_height"] or 0), (r["names"] or {}).get("primary") or "", float(r["roof_height"] or 0))
             w.buildings += _in_parts(whole, [(q, [g for g in _polys(geom(q)) if g.area > 4 and ext.contains(g)]) for q in parts.get(r["id"], ())])
-    lanes.assign(w)
+    lanes.assign(w, around)
+
+
+def _beyond(w: World, streets, cache: Path, release: str, reach=1300.0) -> list[dict]:
+    """Rows of the map's main streets where they go on outside of it: their lanes are often counted only there."""
+    name = lambda r: (r["names"] or {}).get("primary")
+    names = {name(r) for r in streets if lanes.MAIN[r["class"]] >= 2} - {None}
+    if not names:
+        return []
+    dx, dy = reach / w.kx, reach / M_LAT
+    try:
+        rows = overture.fetch("segment", (w.bbox[0] - dx, w.bbox[1] - dy, w.bbox[2] + dx, w.bbox[3] + dy), cache, release)
+    except OSError:
+        return []
+    known = {r["id"] for r in streets}
+    return [r for r in rows if r["subtype"] == "road" and r["class"] in lanes.MAIN and name(r) in names and r["id"] not in known]
 
 
 def finalize_heights(w: World) -> None:

@@ -129,19 +129,21 @@ def strips(tags: dict) -> tuple[tuple, tuple]:
     return tuple(side), tuple(cycle)
 
 
-def assign(w) -> None:
-    """Give every street of a world its `layout`, and its width to go with it."""
+def assign(w, around=()) -> None:
+    """Give every street of a world its `layout`, and its width to go with it. `around` are streets outside the map
+    whose lanes may continue into it."""
     america = 14 < w.lat0 < 72 and -170 < w.lon0 < -52
     usual = WIDE if america else SLIM
     streets = [r for r in w.roads if r.cls in MAIN]
     counted = {id(r): from_tags(r.tags, r.oneway, america) for r in streets}
     base = {}                                                # lanes each way without turn lanes
-    for r in streets:
+    counted |= {id(r): from_tags(r.tags, r.oneway, america) for r in around}
+    for r in (*streets, *around):
         c = counted[id(r)]
         if c:
             f, b = max(1, c[0] - pockets(c[3][0])), max(1, c[1] - pockets(c[3][1])) if c[1] else 0
             base[id(r)] = f, b, c[2] if not any(c[3]) else 0
-    _spread(streets, base)
+    _spread([*streets, *around], base)
     walls = shapely.STRtree([b.poly for b in w.buildings if b.min_height < 4])
     for r in streets:
         c, near = counted[id(r)], base.get(id(r))
@@ -171,7 +173,36 @@ def assign(w) -> None:
                 plan.lane = min(plan.lane, (r.width - 2 * GUTTER) / (plan.forward + plan.backward))
             n = plan.forward + plan.backward + plan.centre
             plan.lane = max(LEAST, min(plan.lane, (room - 2 * GUTTER - sum(side)) / n))
-        r.layout, r.width, r.lanes = plan, plan.width, f + b + centre
+        r.layout, r.width, r.lanes = plan, plan.width, plan.forward + plan.backward + plan.centre
+    _share(streets)
+
+
+def _share(streets) -> None:
+    """The two halves of a divided street are drawn as far apart as they are: narrower lanes if they would overlap."""
+    one = [r for r in streets if r.oneway and not r.bridge and len(r.line) > 1]
+    lines = [shapely.linestrings(r.line) for r in one]
+    tree, fit = shapely.STRtree(lines), {}
+    for k, (r, line) in enumerate(zip(one, lines)):
+        at = np.linspace(0.1, 0.9, 7) * line.length
+        p, q = (shapely.get_coordinates(shapely.line_interpolate_point(line, at + d)) for d in (0.0, 0.5))
+        gap = np.full(len(p), np.nan)
+        for i in tree.query(line, predicate="dwithin", distance=r.width):
+            o = lines[i]
+            if i == k:
+                continue
+            s = shapely.line_locate_point(o, shapely.points(p))
+            a, b = (shapely.get_coordinates(shapely.line_interpolate_point(o, s + d)) for d in (0.0, -0.5))
+            away = np.hypot(*(a - p).T)
+            facing = (((q - p) * (b - a)).sum(1) > 0.2) & (np.abs(((q - p) * (a - p)).sum(1)) < 0.2 * away + 0.1)
+            share = 2 * away * r.width / (r.width + one[i].width)
+            gap = np.where(facing & (away > 3), np.fmin(gap, share), gap)
+        if np.isfinite(gap).sum() > 3:
+            fit[k] = float(np.nanmedian(gap))
+    for k, wide in fit.items():
+        r, n = one[k], one[k].layout.forward
+        if wide < r.width:
+            r.layout.lane = max(LEAST, min(r.layout.lane, (wide - 2 * GUTTER - sum(r.layout.side)) / n))
+            r.width = r.layout.width
 
 
 def _guess(r, america) -> tuple[int, int, int]:

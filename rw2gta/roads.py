@@ -344,7 +344,7 @@ def markings(w: World, roadway) -> tuple[dict, list]:
             s, by = np.array((a, b)), np.full(2, _middle(w.roads[k]))
         bends.append((k, s, by))
 
-    crossings = []
+    crossings, w.zebras = [], []
     for k, spots in zebra.items():
         r = w.roads[k]
         length = stations(r.line)[-1]
@@ -360,6 +360,8 @@ def markings(w: World, roadway) -> tuple[dict, list]:
                 long = stations(c)[-1]
                 white += [strip(c, u, v, 0, r.width - 0.5) for u, v in ((0, 0.25), (long - 0.25, long))]
                 continue
+            if style == "zebra":
+                w.zebras.append((k, at))
             crossings.append((strip(c, 0, stations(c)[-1], 0, r.width - 0.5).intersection(roadway),
                               math.atan2(*(c[1] - c[0])[::-1])))
     for k in main:

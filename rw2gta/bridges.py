@@ -33,6 +33,12 @@ class Deck:
             self.half = self.edge = edge
             self.outline = strip(self.road.line, 0, self.line.length, 0, 2 * edge + 0.5)
 
+    def walk_to(self, edge: float) -> None:
+        """Pavements out to this distance from the middle."""
+        if edge > self.edge:
+            self.walk, self.edge = edge - self.half, edge
+            self.outline = strip(self.road.line, 0, self.line.length, 0, 2 * edge + 0.5)
+
     def z(self, x, y):
         at = shapely.line_locate_point(self.line, shapely.points(x, y))
         return np.interp(at, stations(self.road.line), self.road.z)
@@ -49,6 +55,15 @@ def decks(w: World) -> list[Deck]:
             if o.line.intersection(around).length > 0.75 * o.line.length and o.line.length > 0.6 * d.line.length:
                 side = shapely.distance(d.line, shapely.points(o.line.segmentize(4.0).coords))
                 d.widen(float(np.median(side)) + o.edge)
+                found.remove(o)
+    # and so are those of a road bridge: they become its own pavement instead of planks hanging beside it
+    for d in [d for d in found if d.road.drivable]:
+        around = d.line.buffer(d.edge + 5.0, cap_style="flat")
+        for o in [o for o in found if not o.road.drivable and o.half < 2.5]:
+            if o.road.level == d.road.level and o.line.intersection(around).length > 0.7 * o.line.length:
+                side = float(np.median(shapely.distance(d.line, shapely.points(o.line.segmentize(4.0).coords))))
+                if o.line.length > 0.6 * d.line.length:
+                    d.walk_to(side + o.half)
                 found.remove(o)
     out = []
     for d in sorted(found, key=lambda d: -d.edge):

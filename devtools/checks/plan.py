@@ -11,7 +11,7 @@ import shapely
 from PIL import Image, ImageDraw
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from rw2gta import ground, pipeline, props, traffic, world  # noqa: E402
+from rw2gta import ground, mesh, pipeline, props, signs, traffic, world  # noqa: E402
 
 COLOUR = {"road": "#4a4a4e", "lot": "#5b5b60", "parking": "#6a6a78", "sidewalk": "#c9c6bd", "paving": "#c7ae8c", "drive": "#e0dccb",
           "mark_white": "#ffffff", "mark_yellow": "#ffc400", "zebra": "#e8e8ff", "grass": "#7ea35c", "forest": "#4f7a3d",
@@ -48,11 +48,18 @@ def draw(w, s, path, x, y, width, px=1500):
     p = props.place(w, g)
     for name, a, b, *_ in p.items:
         kind = props.MODELS[name].kind
-        c = {"signal": "#ff2020", "stop": "#ff9000", "sign": "#ff00ff", "light": "#ffffa0"}.get(kind)
+        c = {"signal": "#ff2020", "stop": "#ff9000", "light": "#ffffa0"}.get(kind)
         if c:
             u, v = at([(a, b)])[0]
             r = max(2, 0.7 * k)
             d.ellipse((u - r, v - r, u + r, v + r), c)
+    meshes = [mesh.MeshBuilder() for _ in w.tiles]
+    signs.build(w, w.tiles, meshes)
+    for a, b, what in w.signs:
+        u, v = at([(a, b)])[0]
+        d.ellipse((u - 3, v - 3, u + 3, v + 3), "#ff00ff")
+        if width < 300:
+            d.text((u + 5, v - 5), what[1] if isinstance(what, tuple) else what, "#600060")
     im.save(path)
 
 
@@ -61,7 +68,8 @@ if __name__ == "__main__":
     w = world.load(lat, lon, size, Path(sys.argv[5] if len(sys.argv) > 5 else "/tmp/geo"))
     from rw2gta import terrain
     terrain.grade(w)
-    w.strata = s = ground.plan(w, pipeline.tiles_for(w))
+    w.tiles = pipeline.tiles_for(w)
+    w.strata = s = ground.plan(w, w.tiles)
     views = [tuple(map(float, sys.argv[6:9]))] if len(sys.argv) > 8 else [(0, 0, size)]
     for v in views:
         draw(w, s, sys.argv[4], *v)
