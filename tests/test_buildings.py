@@ -27,8 +27,8 @@ SHAPES = {
     "skew": lambda a, b: Polygon([(0, 0), (a, 1), (a * 0.9, b), (-1, b * 0.8)]),
     "odd": lambda a, b: Polygon([(0, 0), (a, 0), (a * 1.2, b * 0.6), (a * 0.5, b), (0, b * 0.7)]),
 }
-ROOF_SHAPES = ("", "gabled", "hipped", "half_hipped", "gambrel", "mansard", "skillion", "flat")
-PLACES = {"us": (46.2, -123.8), "us_sw": (34.0, -118.0), "uk": (52.5, -1.5), "europe": (49.9, 10.9), "med": (41.9, 12.5), "nordic": (60.0, 15.0), "asia": (35.7, 139.7), "flat": (-23.0, -46.0)}
+ROOF_SHAPES = ("", "gabled", "hipped", "half_hipped", "gambrel", "mansard", "skillion", "flat", "dome", "onion", "pyramidal")
+PLACES = {"us": (46.2, -123.8), "us_sw": (34.0, -118.0), "uk": (52.5, -1.5), "europe": (49.9, 10.9), "france": (48.85, 2.35), "med": (41.9, 12.5), "nordic": (60.0, 15.0), "asia": (35.7, 139.7), "flat": (-23.0, -46.0)}
 
 
 def world(place="us", roof_shapes=("",), kinds=tuple(KINDS)) -> World:

@@ -232,6 +232,9 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
         claim(unary_union(lined[name]) if lined[name] else None, name)
     narrow = _narrow(w, left, stony)
     claim(narrow, "paving" if stony else "sidewalk", angle=None)
+    dense = _dense(w)
+    if not dense.is_empty:                                   # city blocks: unmapped ground is paved, not lawn
+        claim(dense, "paving" if stony else "sidewalk", angle=None)
     yards, courts, business = _fill(w, left)
     claim(courts, "paving" if stony else "concrete")
     claim(business, "lot")
@@ -256,6 +259,25 @@ def _narrow(w: World, rest, everywhere):
     walls = shapely.STRtree([b.poly for b in w.buildings if everywhere or b.kind not in ("house", "shed")])
     parts = [p for p in shapely.get_parts(thin) if p.geom_type == "Polygon" and p.area > 0.3]
     return unary_union([p for p in parts if len(walls.query(p, predicate="dwithin", distance=0.5))])
+
+
+def _dense(w: World, cell=10.0, reach=60.0, share=0.38):
+    """Where buildings other than houses cover more than `share` of the ground."""
+    built = [b.poly for b in w.buildings if b.kind not in ("house", "shed") or b.floors > 3]
+    if not built:
+        return Polygon()
+    xs, ys = np.arange(-w.half_w + cell / 2, w.half_w, cell), np.arange(-w.half_h + cell / 2, w.half_h, cell)
+    gx, gy = np.meshgrid(xs, ys, indexing="ij")
+    grid = np.zeros(gx.size)
+    grid[np.unique(shapely.STRtree(built).query(shapely.points(gx.ravel(), gy.ravel()), predicate="within")[0])] = 1
+    k = int(reach / cell)
+    total = np.pad(grid.reshape(gx.shape), ((k + 1, k), (k + 1, k))).cumsum(0).cumsum(1)
+    count = np.pad(np.ones(gx.shape), ((k + 1, k), (k + 1, k))).cumsum(0).cumsum(1)
+    n = 2 * k + 1
+    window = lambda t: t[n:, n:] - t[:-n, n:] - t[n:, :-n] + t[:-n, :-n]
+    hot = window(total) > share * window(count)
+    h = cell / 2
+    return unary_union(shapely.box(gx[hot] - h, gy[hot] - h, gx[hot] + h, gy[hot] + h)) if hot.any() else Polygon()
 
 
 def _fill(w: World, rest):

@@ -100,7 +100,7 @@ def palettes(lat: float, lon: float) -> dict[str, list[str]]:
     pacific = 40 < lat < 61 and -140 < lon < -116
     forest = needle * 2 + young + broad[:2] if pacific or a > 55 else broad * 2 + needle[:2]
     return {"street": small, "yard": broad + small + (young + needle[3:] if pacific or a > 50 else young[:1]),
-            "park": broad + needle[2:], "forest": forest, "bush": hedge + bush, "under": under + bush}
+            "park": broad + needle[2:] if pacific or a > 55 else broad * 2 + small + needle[3:4], "forest": forest, "bush": hedge + bush, "under": under + bush}
 
 
 @dataclasses.dataclass

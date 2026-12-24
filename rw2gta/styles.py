@@ -92,6 +92,9 @@ MED = dict(wall="stucco_ochre stucco_pink stucco_cream stucco_terracotta stucco_
            shutters="green darkwood blue none", dormers="no", sash="casement", porch="stoop hood", chimney="yes no")
 UK = dict(wall="brick_red brick_red brick_brown brick_buff brick_orange stucco_white", base="same", trim="white stone", sash="double double casement", skin="slate slate_dark tile_brown",
           pitch="0.75 0.85", dormers="no no yes", bayw="yes yes no", shutters="none", casing="lintel", corner="none", porch="hood stoop", over="0.2")
+PARIS = dict(wall="stone_lime stone_lime stone_lime stone_lime stucco_cream stucco_white", base="same", trim="stone stone cream", frame="white", sash="casement", cornice="plain bracket",
+             band="yes", casing="surround", corner="none none quoin", balcony="yes no no", tower="plain", roof="mansard mansard mansard mansard flat", skin="seam_grey seam_grey slate",
+             size="1.1x2.1 1.0x1.9", bay="2.8 3.1", sill="0.45", shutters="none none none grey", porch="none")
 NORDIC = dict(wall="siding_red siding_red siding_yellow siding_white batten_white siding_grey", skin="tile_red tile_dark seam_grey", corner="board", casing="board", trim="white", shutters="none")
 ASIA = dict(wall="stucco_white stucco_grey stucco_tan siding_tan metal_white concrete_light", skin="tile_dark slate_dark", roof="hip gable gable flat", pitch="0.42 0.5", frame="dark",
             sash="casement single", dormers="no", chimney="no", casing="none", porch="hood")
@@ -110,6 +113,9 @@ REGIONS = {
                 commercial=dict(wall=MED["wall"], sash="casement"), religious=dict(wall="stone_sand stone_lime stucco_cream", skin="tile_orange", pitch="0.5"), shed=dict(skin="tile_orange")),
     "europe": dict(house=EU_HOUSE, apartments=dict(wall=RENDER, sash="casement"), commercial=dict(wall=RENDER + " stone_sand", sash="casement grid", casing="surround", cornice="plain", corner="none quoin"),
                    religious=dict(wall="stone_sand stone_grey stucco_cream", skin="tile_red slate"), shed=dict(skin="tile_red tile_brown", wall="stucco_cream stucco_grey batten_white shake_brown")),
+    "france": dict(house=dict(EU_HOUSE, wall="stucco_cream stucco_white stone_sand stone_lime stucco_tan", skin="slate tile_brown tile_red", shutters="white grey blue none"),
+                   apartments=PARIS, commercial=dict(PARIS, awning="red green blue black tan none"), civic=dict(PARIS, balcony="no", size="1.4x2.4", bay="3.4", porch="portico"),
+                   religious=dict(wall="stone_lime", skin="slate"), shed=dict(skin="tile_brown slate", wall="stucco_cream stucco_grey")),
     "asia": dict(house=ASIA, apartments=dict(wall="stucco_white stucco_tan concrete_light stucco_grey brick_white", balcony="yes")),
     "flat": dict(house=FLAT, shed=dict(roof="flat shed", wall="stucco_grey stucco_tan")),
 }
@@ -126,6 +132,8 @@ def region(lat: float, lon: float) -> str:
         return "nordic"
     if -10 < lon < 36 and 34.5 < lat < 44.6:
         return "med"
+    if -5 < lon < 6 and 46 <= lat < 50.2:
+        return "france"
     if -10 < lon < 42 and lat >= 44.6:
         return "europe"
     if 95 < lon < 150 and lat > 20:
@@ -155,6 +163,8 @@ def _nearest(table, color, pattern=None):
 
 
 def seed(b: Building) -> np.random.Generator:
+    if b.parent:                                              # all parts of a building look alike
+        return np.random.default_rng(zlib.crc32(b.parent.encode()))
     p = b.poly.representative_point()
     return np.random.default_rng(zlib.crc32(f"{p.x:.0f},{p.y:.0f},{b.poly.area:.0f}".encode()))
 
@@ -165,7 +175,7 @@ def style(w: World, b: Building, rng: np.random.Generator, terraced=False) -> Lo
     where = region(lat, lon)
     table = {**GENERIC[b.kind], **REGIONS[where].get(b.kind, {})}
     low = b.floors <= 4 and b.poly.area < 420
-    if where in ("europe", "uk", "med", "nordic") and low and b.kind in ("apartments", "commercial", "civic"):
+    if where in ("europe", "france", "uk", "med", "nordic") and low and b.kind in ("apartments", "commercial", "civic"):
         homes = REGIONS[where]["house"]                       # old towns: the same steep roofs over every use
         table |= {k: homes[k] for k in ("roof", "skin", "pitch", "over", "dormers", "chimney", "shutters", "wall", "size", "bay") if k in homes}
         table["cornice"] = "none"

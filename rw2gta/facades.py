@@ -67,7 +67,7 @@ ROOFS = {
     "shingle_grey": ("shingle", (122, 120, 116)), "shingle_green": ("shingle", (80, 94, 84)),
     "shingle_red": ("shingle", (118, 72, 60)), "shake": ("shingle", (128, 106, 82)),
     "slate": ("slate", (84, 90, 98)), "slate_dark": ("slate", (62, 64, 70)),
-    "tile_red": ("tile", (166, 84, 58)), "tile_orange": ("tile", (190, 110, 70)),
+    "tile_red": ("tile", (146, 84, 66)), "tile_orange": ("tile", (168, 108, 80)),
     "tile_brown": ("tile", (118, 74, 58)), "tile_dark": ("tile", (82, 76, 74)),
     "seam_grey": ("seam", (142, 148, 152)), "seam_green": ("seam", (98, 132, 116)), "seam_red": ("seam", (130, 58, 48)),
     "flat_light": ("flat", (184, 182, 176)), "flat_grey": ("flat", (128, 126, 122)), "flat_gravel": ("gravel", (142, 134, 122)),

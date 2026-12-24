@@ -74,6 +74,8 @@ class Building:
     roof_color: str = ""
     min_height: float = 0.0
     name: str = ""
+    roof_height: float = 0.0
+    parent: str = ""            # id of the building this is a part of
 
 
 @dataclasses.dataclass
@@ -286,12 +288,37 @@ def _kind(b: dict, area: float, landuse: str) -> str:
     return "house" if area < 260 else ("commercial" if area < 1500 else "industrial")
 
 
+def _in_parts(b: Building, parts) -> list[Building]:
+    """Landmarks are mapped in parts, each with its own height and roof. Ground that no part covers keeps the usual height of the parts."""
+    out = []
+    for r, polys in parts:
+        height = float(r["height"] or (r["num_floors"] or 0) * 3.3 or b.height)
+        low = float(r["min_height"] or 0)
+        if height - low < 1:
+            continue
+        for i, p in enumerate(polys):
+            out.append(dataclasses.replace(
+                b, id=f"{r['id']}#{i}", poly=p, height=min(height, 600.0), floors=int(r["num_floors"] or max(1, round((height - low) / 3.3))), height_known=True,
+                roof_shape=r["roof_shape"] or "", facade_color=r["facade_color"] or b.facade_color, facade_material=r["facade_material"] or b.facade_material,
+                roof_color=r["roof_color"] or b.roof_color, min_height=low, roof_height=float(r["roof_height"] or 0), parent=b.id))
+    if not out:
+        return [b]
+    standing = [q for q in out if q.min_height < 2]
+    rest = b.poly.difference(unary_union([q.poly for q in standing]).buffer(0.05)).buffer(-0.4, join_style="mitre").buffer(0.4, join_style="mitre")
+    tops = np.sort([q.height for q in standing] or [b.height])
+    height = min(b.height, float(tops[len(tops) // 2]))
+    for i, p in enumerate(_polys(rest)):
+        if p.area > 12:
+            out.append(dataclasses.replace(b, id=f"{b.id}#{i}", poly=p, height=height, floors=max(1, round(height / 3.3)), roof_shape="", roof_height=0.0, parent=b.id))
+    return out
+
+
 def load_vectors(w: World, cache: Path, release: str | None = None, progress=lambda *_: None) -> None:
     release = release or overture.pick_release(cache)
     ext = w.extent
     raw = {}
-    for i, k in enumerate(("segment", "building", "water", "land_use", "land", "infrastructure")):
-        progress(f"Downloading {k.replace('_', ' ')} data", i / 6)
+    for i, k in enumerate(("segment", "building", "building_part", "water", "land_use", "land", "infrastructure")):
+        progress(f"Downloading {k.replace('_', ' ')} data", i / 7)
         raw[k] = overture.fetch(k, w.bbox, cache, release)
     geom = lambda r: w.project(wkb.loads(bytes(r["geometry"])))
 
@@ -347,6 +374,10 @@ def load_vectors(w: World, cache: Path, release: str | None = None, progress=lam
 
     use = [a for a in w.areas if a.cls in ("industrial", "commercial", "retail", "residential")]
     tree = shapely.STRtree([a.poly for a in use]) if use else None
+    parts: dict[str, list] = {}
+    for r in raw["building_part"]:
+        if not r["is_underground"]:
+            parts.setdefault(r["building_id"], []).append(r)
     for r in raw["building"]:
         if r["is_underground"]:
             continue
@@ -358,10 +389,11 @@ def load_vectors(w: World, cache: Path, release: str | None = None, progress=lam
             known = r["height"] is not None or r["num_floors"] is not None
             floors = r["num_floors"] or (max(1, round(r["height"] / 3.3)) if r["height"] else DEFAULT_FLOORS[kind])
             height = r["height"] or floors * 3.3
-            w.buildings.append(Building(
+            whole = Building(
                 r["id"], p, float(np.clip(height, 2.4, 600)), int(floors), kind, known, r["roof_shape"] or "",
                 r["facade_color"] or "", r["facade_material"] or "", r["roof_color"] or "",
-                float(r["min_height"] or 0), (r["names"] or {}).get("primary") or ""))
+                float(r["min_height"] or 0), (r["names"] or {}).get("primary") or "", float(r["roof_height"] or 0))
+            w.buildings += _in_parts(whole, [(q, [g for g in _polys(geom(q)) if g.area > 4 and ext.contains(g)]) for q in parts.get(r["id"], ())])
 
 
 def finalize_heights(w: World) -> None:

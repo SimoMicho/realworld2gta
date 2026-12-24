@@ -117,6 +117,10 @@ def _flat(sink: Sink, plan: Plan, tier: Tier, last: bool, hole, detail: bool):
     """Parapet, coping and roof deck; `hole` is the outline of the tier standing on this one."""
     look, z = plan.look, plan.z + tier.top
     collide = None if detail else "ROOF_FELT"
+    if plan.attic and last:
+        return _attic(sink, plan, tier, z, detail)
+    if plan.crown and last:
+        return _crown(sink, plan, tier.rings[0], z, None if detail else "ROOF_TILE")
     height = plan.parapet
     inner = [offset_ok(r, -0.28) for r in tier.rings]
     if any(r is None for r in inner):
@@ -137,6 +141,77 @@ def _flat(sink: Sink, plan: Plan, tier: Tier, last: bool, hole, detail: bool):
             ring_box(sink, wall, back, ring, z, z + height, "t", "CONCRETE")
     if detail:
         _rooftop(sink, plan, deck, z)
+
+
+CROWNS = {"pyramidal": [(1, 0), (0, 1)], "cone": [(1, 0), (0, 1)], "dome": [(np.cos(a), np.sin(a)) for a in np.linspace(0, np.pi / 2, 7)],
+          "onion": [(1, 0), (0.98, 0.15), (0.86, 0.33), (0.6, 0.52), (0.3, 0.68), (0.1, 0.82), (0, 1)]}
+
+
+def _crown(sink: Sink, plan: Plan, ring, z, collide):
+    """Domes, onions and pyramids: the outline shrinks towards its middle on the way up."""
+    shape, high = plan.crown
+    mid = np.asarray(Polygon(ring).centroid.coords[0])
+    size = np.hypot(*(np.roll(ring, -1, 0) - ring).T)
+    along = np.concatenate(([0], np.cumsum(size)))
+    skin = "b_r_" + (plan.look.skin if not plan.look.skin.startswith("tile") or shape == "pyramidal" else "seam_grey")
+    reach, run = float(np.hypot(*(ring - mid).T).max()), 0.0
+    for (k0, h0), (k1, h1) in zip(CROWNS[shape][:-1], CROWNS[shape][1:]):
+        a, b = mid + (ring - mid) * k0, mid + (ring - mid) * k1
+        up = float(np.hypot((k0 - k1) * reach, (h1 - h0) * high))
+        for i in range(len(ring)):
+            j = (i + 1) % len(ring)
+            u0, u1 = along[i], along[i + 1]
+            if u1 - u0 < 0.02:
+                continue
+            pts = [(*a[i], z + h0 * high), (*a[j], z + h0 * high), (*b[j], z + h1 * high), (*b[i], z + h1 * high)]
+            uv = [(u0, -run), (u1, -run), (u1, -run - up), (u0, -run - up)]
+            if k1 < 1e-6:
+                pts, uv = pts[:3], uv[:3]
+            sink.face(skin, pts, uv, collide)
+        run += up
+
+
+def _attic(sink: Sink, plan: Plan, tier: Tier, z, detail: bool):
+    """Steep storey under a nearly flat top, as on the boulevards of Paris: zinc, dormers, chimney walls on the party walls."""
+    look, rnd, high = plan.look, plan.rnd(17), plans.ATTIC[1]
+    skin, wall, collide = "b_r_" + look.skin, "b_w_" + look.wall, None if detail else "ROOF_TILE"
+    win = f"b_win_{look.frame}"
+    for ring, inner, edges in zip(tier.rings, plan.attic, tier.edges):
+        for i, e in enumerate(edges):
+            j = (i + 1) % len(ring)
+            if e.length < 0.05:
+                continue
+            f = Frame(sink, e.a, e.b, z)
+            local = [((p - ring[i]) @ np.array(f.u), (p - ring[i]) @ np.array(f.n)) for p in (inner[j], inner[i])]
+            (s1, d1), (s0, d0) = local
+            party = min(d0, d1) > -0.05
+            f.quad(wall if party else skin, (0, 0, 0), (e.length, 0, 0), (s1, high, d1), (s0, high, d0), None, "CONCRETE" if party and not detail else collide)
+            if not detail:
+                continue
+            if party:
+                if e.length > 6:                             # a wall of flues with clay pots
+                    a, b = e.length * 0.3, e.length * 0.3 + min(3.2, e.length * 0.4)
+                    f.box("b_w_brick_buff" if rnd.random() < 0.4 else wall, a, high, -0.62, b, high + 1.3, -0.06, "fklrt")
+                    for s in np.arange(a + 0.25, b - 0.1, 0.42):
+                        f.box("b_r_tile_red", s - 0.09, high + 1.3, -0.43, s + 0.09, high + 1.65, -0.25, "t")
+                        f.box("b_w_stucco_terracotta", s - 0.09, high + 1.3, -0.43, s + 0.09, high + 1.65, -0.25, "fklr")
+                continue
+            if e.street > 40 and not e.front or min(d0, d1) > -0.6:
+                continue
+            n = int((e.length - 1.2) / look.bay + 0.5) if e.length > 2.6 else 0
+            for k in range(n):
+                s, w = e.length * (k + 0.5) / n, 0.62
+                back = lambda h: -plans.ATTIC[0] * h / high
+                for side in (-1, 1):                         # cheeks end on the slope
+                    p = [(s + side * w, 0.35, -0.12), (s + side * w, 2.2, back(2.2)), (s + side * w, 2.2, -0.12)]
+                    if side < 0:
+                        p = [p[0], p[2], p[1]]
+                    sink.face("b_t_" + look.trim, [f.at(*q) for q in p], [(q[2], -q[1]) for q in p])
+                f.front("b_t_" + look.trim, s - w, 0.3, s + w, 2.2, -0.12)
+                f.front(win, s - w + 0.14, 0.45, s + w - 0.14, 2.05, -0.1, cell(win, k % 2, 2))
+                f.box(skin, s - w - 0.1, 2.2, back(2.2) - 0.1, s + w + 0.1, 2.3, 0.0, "t")
+                f.box("b_t_" + look.trim, s - w - 0.1, 2.2, back(2.2) - 0.1, s + w + 0.1, 2.3, 0.0, "flr")
+    flat_face(sink, skin, Polygon(plan.attic[0], plan.attic[1:]), z + high, collide)
 
 
 def _rooftop(sink: Sink, plan: Plan, deck, z):
@@ -168,7 +243,7 @@ def _rooftop(sink: Sink, plan: Plan, deck, z):
         f.front("b_door", 1.0, 0.05, 1.9, 2.1, 2.12, cell("b_door", 4, 1))
     if tall and plan.where == "us" and plan.kind != "office" and rnd.random() < 0.55 and (f := place(3.0, 3.0)):
         _tank(f)
-    if plan.kind not in ("house", "shed"):
+    if plan.kind not in ("house", "shed", "religious"):
         for _ in range(min(6, int(deck.area / 130) + (deck.area > 70))):
             wide, high = rnd.uniform(1.4, 2.8), rnd.uniform(0.9, 1.5)
             if f := place(wide, 1.5):
@@ -198,7 +273,7 @@ def _tank(f: Frame):
 def _church_tower(plan: Plan):
     """(frame corners, side, height) of the tower at the entrance, or None."""
     edge = next(e for e in plan.tiers[0].edges[0] if e.front)
-    if plan.kind != "religious" or edge.length < 6 or plan.b.poly.area < 140:
+    if plan.kind != "religious" or plan.b.parent or plan.crown or plan.tiers[-1].top < 3.5 or edge.length < 6 or plan.b.poly.area < 140:
         return None
     side = float(np.clip(edge.length * 0.36, 3.2, 7.0))
     u = (edge.b - edge.a) / edge.length

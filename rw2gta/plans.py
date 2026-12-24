@@ -11,9 +11,11 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.geometry.polygon import orient
 
 from . import roofs
+from .shapes import offset_ok
 from .styles import Look, region, seed, style
 from .world import STREETS, Building, World
 
+ATTIC = (1.15, 2.7)              # depth and height of a mansard storey
 BASEMENT = 2.75
 HOMELY = ("house", "shed", "religious")
 
@@ -60,6 +62,8 @@ class Plan:
     sheet: roofs.Sheet | None
     parapet: float
     raised: bool                                             # stands clear of the ground (min_height)
+    crown: tuple[str, float] | None = None                   # dome, onion or pyramidal roof and its height
+    attic: list[np.ndarray] | None = None                    # upper outline of a steep zinc storey on top
 
     def basements(self, edge: Edge) -> int:
         """Storeys a slope exposes below the floor level on one side."""
@@ -81,6 +85,11 @@ class Site:
     def __init__(self, w: World):
         self.w = w
         self.polys = [b.poly for b in w.buildings]
+        self.base: dict[str, float] = {}                      # floor level shared by the parts of a building
+        for b in w.buildings:
+            if b.parent:
+                x, y = np.asarray(b.poly.exterior.coords).T
+                self.base[b.parent] = max(self.base.get(b.parent, -math.inf), float(np.max(w.height(x, y))) + 0.2)
         self.tree = shapely.STRtree(self.polys)
         streets = [r for r in w.roads if r.cls in STREETS and not r.tunnel and len(r.line) > 1] or \
                   [r for r in w.roads if r.drivable and len(r.line) > 1]
@@ -103,7 +112,7 @@ class Site:
     def neighbour_top(self, me: Building, p) -> float:
         """Roof height (above ground) of another building at a point, 0 if there is none."""
         return max((self.w.buildings[i].height for i in self.tree.query(Point(p), predicate="within")
-                    if self.w.buildings[i] is not me), default=0.0)
+                    if self.w.buildings[i] is not me and self.w.buildings[i].min_height < 2.2), default=0.0)
 
     def edges(self, me: Building, ring: np.ndarray, z: float) -> list[Edge]:
         out = []
@@ -213,7 +222,16 @@ def make(site: Site, b: Building) -> Plan | None:
 
     # roof: squared wings, a sheet over odd outlines, or flat
     span = poly.area / max(poly.minimum_rotated_rectangle.length / 4, 1)
-    pitched = look.roof != "flat" and not poly.interiors and b.floors <= 6 and \
+    crown = None
+    if b.roof_shape in ("dome", "onion", "pyramidal", "cone") and len(edges) >= 4 and not poly.interiors and poly.area > 0.75 * poly.convex_hull.area:
+        half = math.sqrt(poly.area) / 2
+        high = min(b.roof_height or half * {"onion": 1.8, "pyramidal": 0.8}.get(b.roof_shape, 1.0), b.height - b.min_height - 2.6)
+        crown = (b.roof_shape, high) if high > 0.8 else None
+    steep = not crown and look.roof == "mansard" and kind not in ("shed", "religious", "industrial") and 4 <= b.floors <= 9 and b.height < 34
+    attic = [offset_ok(r, [0.0 if e.blank > b.height - 4.5 else -ATTIC[0] for e in ee]) for r, ee in
+             zip(rings, [edges, *(site.edges(b, r, 0.0) for r in rings[1:])])] if steep else [None]
+    attic = None if any(r is None for r in attic) or Polygon(attic[0]).area < 40 or not Polygon(attic[0], attic[1:]).is_valid else attic
+    pitched = look.roof != "flat" and not attic and not crown and not poly.interiors and b.floors <= 6 and \
         (span < 15 or kind in ("industrial", "religious")) and b.height < 24
     wings, sheet = [], None
     rise = 0.0
@@ -248,18 +266,24 @@ def make(site: Site, b: Building) -> Plan | None:
     ends = site.height(front.a), site.height(front.b)
     z = max((max(ends) if kind in HOMELY else 0.7 * max(ends) + 0.3 * min(ends)) + raise_, hi + 0.1 - (0.9 if kind in HOMELY else 1.8))
     raised = b.min_height > 2.2
+    if b.parent:
+        z = site.base[b.parent]
     if raised:
-        z = lo + b.min_height
+        z = (site.base[b.parent] if b.parent else lo) + b.min_height
 
     parapet = 0.0 if look.roof != "flat" else 0.35 if kind in ("house", "shed") else 0.9 if kind in ("commercial", "civic") else 0.7
+    if attic:
+        look.roof, look.tower, parapet = "mansard", "plain", 0.0
+    if crown:
+        look.tower, parapet = "plain", 0.0
     total = max(b.height - (b.min_height if raised else 0.0), 2.4)
     if rise:
         least = 2.3 if kind == "shed" else 2.7
         storeys = min(b.floors, max(1, round(total / 2.6))) if kind in ("house", "apartments", "commercial", "civic") else 1
         height = max(least * storeys, total - rise * (0.5 if kind != "religious" else 0.3), least)
     else:
-        height = max(total - parapet, 2.5)
-    levels = _levels(kind, height, b.floors)
+        height = max(total - parapet - (ATTIC[1] if attic else crown[1] if crown else 0.0), 2.5)
+    levels = _levels(kind, height, b.floors - bool(attic))
     tiers = []
     body = Polygon(rings[0], rings[1:]) if not wings else None
     for part, i0, i1 in (_massing(body, look, height, levels, rnd) if body is not None else [(None, 0, len(levels) - 1)]):
@@ -276,6 +300,6 @@ def make(site: Site, b: Building) -> Plan | None:
         wg.party = (site.neighbour_top(b, ends[0] - d * 0.45) > 0, site.neighbour_top(b, ends[1] + d * 0.45) > 0)
     if party or kind == "shed":
         look.over = min(look.over, 0.2)
-    return Plan(b, kind, look, where, number, z, lo - z, tiers, wings, sheet, parapet, raised)
+    return Plan(b, kind, look, where, number, z, lo - z, tiers, wings, sheet, parapet, raised, crown, attic)
 
 
