@@ -28,13 +28,14 @@ Generated maps are stored in `%LocalAppData%\RealWorld2GTA`.
     pip install -r requirements.txt
     python -m rw2gta.app                                              # the app
     python devtools/generate.py 46.1885 -123.8313 1500 out            # only the pipeline
-    python tests/test_ground.py                                       # also test_roads, test_buildings, test_life, test_look, test_app
+    python tests/test_ground.py                                       # also test_roads, test_buildings, test_life, test_look, test_nature, test_app
     python tools/build_windows.py dist                                # portable Windows app, built on Linux
 
 | Part | Files in `rw2gta/` |
 |---|---|
 | Map data | `overture.py`, `osm.py`, `world.py` |
 | Ground, streets, water, bridges | `terrain.py`, `ground.py`, `lanes.py`, `junctions.py`, `roads.py`, `signs.py`, `bridges.py`, `textures.py` |
+| Climate, plants, yards | `raster.py` (satellite rasters), `climate.py`, `nature.py`, `gardens.py`, `grass.py` |
 | Buildings | `styles.py`, `plans.py`, `elevations.py`, `roofs.py`, `facades.py`, `buildings.py`, `supports.py` |
 | Real building data | `places.py` (businesses), `special.py` (gas stations, tanks and more), `lidar.py`, `measured.py`, `aerial.py`, `panorama.py`, `streets.py` |
 | Rooms one can enter | `rooms.py` |
@@ -52,6 +53,9 @@ Open Data registry; single road signs: Overpass API. Building heights without a 
 (Zhu et al. 2025). Roofs in the USA: laser scans of the USGS 3D Elevation Program (public domain).
 Roof colours are measured in open aerial photos: USDA NAIP / USGS, IGN BD ORTHO, opendata.beeldmateriaal.nl, PNOA (scne.es), swisstopo, CUZK, Digitaal
 Vlaanderen, basemap.at, GSI Japan, Geoportal Berlin, Bayerische Vermessungsverwaltung, LGL Baden-Wuerttemberg, LGLN Niedersachsen. Wall colours are measured in
-street photos of the Panoramax contributors (CC BY-SA 4.0 and Licence Ouverte 2.0). No photo becomes part of a map. Elevation: Terrain Tiles (Mapzen/Tilezen).
+street photos of the Panoramax contributors (CC BY-SA 4.0 and Licence Ouverte 2.0). No photo becomes part of a map. Elevation: Terrain Tiles (Mapzen/Tilezen)
+and, where those are coarse, Copernicus DEM GLO-30 (© DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by
+the European Union and ESA; all rights reserved). Tree heights: Meta and World Resources Institute (CC BY 4.0). Land cover: © ESA WorldCover project 2021,
+contains modified Copernicus Sentinel data (2021) processed by the ESA WorldCover consortium (CC BY 4.0). Climate zones: Rubel et al. 2017.
 Place search: Nominatim. If you share a map, keep this attribution. Bundled software is listed in [LICENSES.md](LICENSES.md).
 No Rockstar files are included or copied; trees and street furniture are placed by name and come from your own game.

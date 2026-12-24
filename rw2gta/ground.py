@@ -276,6 +276,10 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
         claim(dense, "paving" if stony else "sidewalk", angle=None)
     yards, courts, business = _fill(w, left)
     claim(courts, "paving" if stony else "concrete")
+    if business is not None:                                 # no car park where no car gets to: mountain villages, islands
+        ways = [shapely.LineString(r.line) for r in w.roads if r.drivable and not r.tunnel and not r.bridge and len(r.line) > 1]
+        business = _areas(business.intersection(unary_union(ways).buffer(70, quad_segs=2))) if ways else None
+        business = None if business is None or business.is_empty else business
     if business is not None:                                 # forecourts: a walk along the shops, a green edge, marked bays
         claim(shopping.intersection(business), "sidewalk", angle=None)
         layers["sidewalk"] = unary_union([layers["sidewalk"], shopping.intersection(business)])

@@ -239,6 +239,32 @@ def litter(w, p, rng, most=1600) -> int:
 NEEDLES = ("cedar", "pine", "cypress", "snow_tree")
 
 
+def _fir(rng):
+    """A conifer from afar: ragged skirts of branches above each other. Vertices for a height of 1, triangles, normals."""
+    v, t, wide = [], [], rng.uniform(0.85, 1.2)
+    for low, r, top in ((0.07, 0.17, 0.46), (0.26, 0.145, 0.64), (0.45, 0.11, 0.82), (0.63, 0.075, 1.0)):
+        a = np.arange(7) * 2 * np.pi / 7 + rng.uniform(0, 6)
+        out = r * wide * np.where(np.arange(7) % 2, 0.62, 1.0) * rng.uniform(0.75, 1.2, 7)
+        n = len(v)
+        v += [(c * q, s * q, low + z) for c, s, q, z in zip(np.cos(a), np.sin(a), out, 0.05 * (out < 0.8 * r) + rng.uniform(-0.025, 0.025, 7))] + [(*rng.uniform(-0.008, 0.008, 2), top)]
+        t += [(n + i, n + (i + 1) % 7, n + 7) for i in range(7)]
+    v = np.array(v)
+    way = v * (1, 1, 0)
+    return v, np.array(t), way / np.maximum(np.hypot(*way.T[:2])[:, None], 0.02) * (1, 1, 0) + (0, 0, 0.45)
+
+
+def _crown(rng):
+    """The same for a broad-leaved tree: a lumpy crown on nothing."""
+    rows = np.array([(0.2, 0.08), (0.36, 0.3), (0.6, 0.36), (0.83, 0.24), (1.0, 0.05)])
+    a = np.arange(6) * 2 * np.pi / 6
+    r = rows[:, 1:] * rng.uniform(0.7, 1.25, (5, 6)) * rng.uniform(0.85, 1.1)
+    z = rows[:, :1] + rng.uniform(-0.06, 0.06, (5, 6)) * [[0.5], [1], [1], [1], [0.3]]
+    turn = a + rng.uniform(-0.25, 0.25, (5, 6))
+    v = np.stack((np.cos(turn) * r, np.sin(turn) * r, z), -1).reshape(-1, 3)
+    t = [q for row in range(0, 24, 6) for i in range(6) for q in ((row + i, row + (i + 1) % 6, row + 6 + i), (row + (i + 1) % 6, row + 6 + (i + 1) % 6, row + 6 + i))]
+    return v, np.array(t), v * (1, 1, 0.8) - (0, 0, 0.42)
+
+
 def far_trees(w, tiles) -> list:
     """Simple crowns for each tile. The game stops drawing its own trees at about 200 m, which would leave mountains bald."""
     from .mesh import MeshBuilder
@@ -247,35 +273,26 @@ def far_trees(w, tiles) -> list:
              for kind, m, x, y, yaw, s, h in getattr(w, "placed", ()) if kind == "tree" and "dead" not in m]
     if not trees:
         return out
-    a = np.arange(5) * 2 * np.pi / 5
-    ring = np.column_stack((np.cos(a), np.sin(a)))
-
-    def solid(sections):
-        v = np.concatenate([np.column_stack((ring * r, np.full(5, z))) for z, r in sections])
-        t = [(p, q, p + 5) if k == 0 else (q, q + 5, p + 5) for low in range(0, 5 * len(sections) - 5, 5) for i in range(5)
-             for p, q in ((low + i, low + (i + 1) % 5),) for k in (0, 1)]
-        n = v * (1, 1, 0.6) + (0, 0, -0.15)
-        return v, np.array(t), n
-
-    shapes = {"y_leaves": solid([(0.22, 0.06), (0.42, 0.33), (0.78, 0.28), (1.0, 0.05)]), "y_needles": solid([(0.12, 0.2), (0.55, 0.12), (1.0, 0.01)])}
-    shapes["y_snowy"] = shapes["y_needles"]
+    shapes = {mat: [(_fir if mat != "y_leaves" else _crown)(np.random.default_rng(n)) for n in range(5)] for mat in ("y_leaves", "y_needles", "y_snowy")}
     xy = np.array([t[:2] for t in trees])
     z = w.surface(xy[:, 0], xy[:, 1])
     hit = shapely.STRtree(tiles).query(shapely.points(xy), predicate="intersects")
     tile = np.full(len(xy), -1)
     tile[hit[0]] = hit[1]
     kinds = np.array([t[4] for t in trees])
+    kind_of = np.arange(len(xy)) * 7 % 5
     for k in np.unique(tile[tile >= 0]):
-        for mat in shapes:
-            m = np.flatnonzero((tile == k) & (kinds == mat))
+        for mat, one in ((mat, n) for mat in shapes for n in range(5)):
+            m = np.flatnonzero((tile == k) & (kinds == mat) & (kind_of == one))
             if not len(m):
                 continue
-            v, t, n = shapes[mat]
+            v, t, n = shapes[mat][one]
             high, turn = np.array([trees[i][2] for i in m]), np.array([trees[i][3] for i in m])
             c, s = np.cos(turn)[:, None], np.sin(turn)[:, None]
             spin = lambda q: np.stack((q[:, 0] * c - q[:, 1] * s, q[:, 0] * s + q[:, 1] * c, np.broadcast_to(q[:, 2], (len(m), len(q)))), -1)
             pos = spin(v) * high[:, None, None] + np.column_stack((xy[m], z[m]))[:, None]
-            uv = np.dstack((np.tile(np.arange(len(v)) % 5 * 0.4, (len(m), 1)) + turn[:, None], -v[None, :, 2] * high[:, None] / 5))
+            round_ = np.arctan2(v[:, 1], v[:, 0]) / 3
+            uv = np.dstack((round_ + turn[:, None], -v[None, :, 2] * high[:, None] / 5))
             tris = (t[None] + np.arange(len(m))[:, None, None] * len(v)).reshape(-1, 3)
             out[k].add(mat, pos.reshape(-1, 3), uv.reshape(-1, 2), tris, normals=spin(n).reshape(-1, 3), color=(0.8, 0.02, 0.47, 1.0), collide=None)
     return out

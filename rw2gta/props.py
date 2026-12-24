@@ -117,7 +117,7 @@ class Placer:
         self.area = w.extent.buffer(-1.5).difference(w.water.buffer(0.8, quad_segs=2))
         self.treeless = climate.of(w).treeless
         self.hard = cover(w, "road", "parking", "drive", "sidewalk", "concrete")
-        kerbs = [_pieces(r) for part in shapely.get_parts(self.hard) for r in (part.exterior, *part.interiors)]
+        kerbs = [_pieces(r) for part in shapely.get_parts(self.hard) if part.geom_type == "Polygon" for r in (part.exterior, *part.interiors)]
         self.kerbs = shapely.STRtree(np.concatenate(kerbs)) if kerbs else None
         shapely.prepare(self.hard)
         play = [a.poly for a in w.areas if a.cls in ("pitch", "playground")]

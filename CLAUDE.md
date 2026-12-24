@@ -110,10 +110,30 @@ can walk into, the F10 map with waypoint, route and directions. 60 frames per se
 - People appear only where navmesh polygons carry density: 1 in suburbs, 3 downtown, none on roads. Check that the
   `sidewalk` layer never contains roads (it once did, and people walked all over the streets).
 - z = 0 is the game's ocean. Other water is a sheet with pool shader over a shallow bed; nobody can swim in it.
-- Coarse elevation (`eudem`, `srtm`) contains roofs, so dense cities get levelled ground (`world._level_city`).
+- Coarse elevation (`eudem`, `srtm`) contains roofs, so dense cities get levelled ground (`world._level_city`), and towers become dunes,
+  which `world._without_towers` removes. A tile that also names a fine survey is fine (`world.is_coarse`): Manhattan was once taken for coarse.
 - Overture has no lane counts (`osm.py` reads them elsewhere), few surfaces and few building styles; those are guessed by rules.
 - fivefury reads grass instances wrongly (they sit in the graphics segment) but writes them correctly.
 - The sandbox cannot run GTA. Only VLAD can confirm things in the game, unless they allow using their screen.
+
+## Land and nature (branch `claude/project-thread-dkri4c`)
+
+Rules for every place, nothing drawn by hand:
+
+- `raster.py` reads three free satellite rasters by range request: tree heights (Meta/WRI, 1 m), land cover (ESA WorldCover, 10 m), elevation
+  (Copernicus, 30 m). `nature.py` turns them into real trees (`crowns`, `plant`), wild ground (`wild`), rocks and cacti (`litter`) and simple
+  shapes for forests beyond 215 m (`far_trees`), where the game stops drawing its own.
+- `climate.py` knows the Koeppen zone of any place: plants, colours of soil and rock, tree line, snow, weather. Weather is only forced in deserts,
+  tundra, ice and winter. `Options.season = "winter"` (checkbox "Winter" in the app) lays snow where the place has real winters.
+- `gardens.py` gives each house its plot (Voronoi cells), with the fences, hedges or walls usual in the region, patios and beds.
+- `props.TRUNK` lists thick trunks, estimated from pictures; they keep 0.5 m off pavements, drives and walls. Slim trees may stand in pavements.
+- Places without streets, houses or trees work. Business areas out of reach of cars get no car park (Namche Bazaar once was one).
+
+Seen in the game: the Chicago suburb and Zermatt. Not yet: desert, arctic, jungle and winter maps, cacti, rocks, fences close up.
+Compared with laser ground in US downtowns, `_without_towers` ends 0 to 1 m off on average in San Francisco and Los Angeles (scatter 5 to 8 m), but
+still 31 m too high in the Loop of Chicago, if only the coarse survey is used. So a core as dense as that outside the USA (Shanghai, Hong Kong) may
+still get a false hill. Licence wording of Copernicus and WorldCover comes from memory: compare it with their pages before publishing the app.
+Tropical houses look North American.
 
 ## Big map and directions
 

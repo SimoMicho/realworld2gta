@@ -121,6 +121,8 @@ def _generate(w, out: Path, name: str, progress) -> dict:
             "far_triangles": sum((a.far or a.mesh).triangle_count for a in assets), "pack": str(path.relative_to(out)),
             "attribution": "Map data (c) OpenStreetMap contributors, Overture Maps Foundation (ODbL). "
                            "Elevation: Terrain Tiles (Mapzen/Tilezen; SRTM, 3DEP, GMTED2010 courtesy of USGS and others). "
+                           + ("Copernicus DEM GLO-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS "
+                              "by the European Union and ESA; all rights reserved. " if w.copernicus else "")
                            + ("Tree heights: Meta and World Resources Institute (CC BY 4.0). " if w.canopy else "")
                            + ("Land cover: ESA WorldCover 2021, contains modified Copernicus Sentinel data (CC BY 4.0). " if w.landcover else "")
                            + "Climate zones: Rubel et al. 2017."

@@ -153,6 +153,7 @@ class World:
         self.dem = np.zeros((2, 2))
         self.dem_step = 1.0
         self.land = self.bed = self.water_z = None  # grids like dem: dry ground, water bed, water surface (terrain.grade)
+        self.copernicus = False                 # whether that survey was used, for the credits
         self.city = None                        # (height, weight) grids: level ground of dense blocks, see _level_city
         self.extent = box(-half_w, -half_h, half_w, half_h)
 
@@ -274,6 +275,7 @@ def _bare_ground(w: World, h: np.ndarray, cache: Path) -> np.ndarray:
     new = seen.smooth(x, y)
     if np.ptp(new) == 0 and np.ptp(h) > 3:                   # a gap in the survey
         return h
+    w.copernicus = True
     cover = np.zeros(x.shape)
     if w.canopy is not None:
         cover = w.canopy.value(x, y) * 0.75

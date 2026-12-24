@@ -177,6 +177,15 @@ def test_no_trees_in_the_arctic():
     assert not [i for i in props.place(w, traffic.Graph(w)).items if props.MODELS[i[0]].kind == "tree"]
 
 
+def test_far_trees_are_ragged():
+    for make in (nature._fir, nature._crown):
+        v, t, n = make(np.random.default_rng(1))
+        assert len(t) <= 48 and 0.85 < v[:, 2].max() <= 1.1 and t.max() < len(v) == len(n)
+        a, b, c = v[t].transpose(1, 0, 2)
+        side = np.cross(b - a, c - a)
+        assert (np.einsum("ij,ij->i", side, n[t].mean(1)) > 0).mean() > 0.95      # faces look outwards
+
+
 def test_wilderness_without_roads():
     w = town()
     w.roads, w.buildings, w.features = [], [], []
