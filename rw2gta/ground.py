@@ -18,7 +18,7 @@ import shapely
 from shapely.geometry import LineString, Polygon, box
 from shapely.ops import unary_union
 
-from . import bridges, look, roads, sports, terrain
+from . import bridges, climate, look, nature, roads, sports, terrain
 from .mesh import MeshBuilder
 from .world import World
 
@@ -30,12 +30,13 @@ LAND, ROAD, BED, APRON = range(4)
 
 # land_use / land classes by ground cover; earlier covers win
 COVER = [
-    ("sand", {"beach", "sand", "bunker"}), ("gravel", {"riverbed", "shingle", "scree", "quarry"}),
+    ("snow", {"glacier", "snow"}), ("sand", {"beach", "sand", "bunker"}), ("gravel", {"riverbed", "shingle", "scree", "quarry"}),
+    ("rock", {"bare_rock", "rock", "cliff"}), ("field", {"farmland"}), ("marsh", {"wetland"}), ("scrub", {"scrub", "shrub", "heath"}),
     ("paving", {"pedestrian", "plaza", "platform"}), ("concrete", {"pier"}),
-    ("grass", {"park", "grass", "garden", "meadow", "grave_yard", "cemetery", "golf_course", "recreation_ground", "pitch",
-               "playground", "village_green", "wetland", "flowerbed", "fairway", "green", "tee", "rough"}),
-    ("forest", {"forest", "wood", "scrub", "orchard", "nature_reserve"}),
-    ("dirt", {"brownfield", "construction", "landfill", "farmland", "farmyard", "allotments"}),
+    ("grass", {"park", "grass", "garden", "grave_yard", "cemetery", "golf_course", "recreation_ground", "pitch",
+               "playground", "village_green", "flowerbed", "fairway", "green", "tee", "rough"}),
+    ("forest", {"forest", "wood", "orchard"}), ("meadow", {"meadow", "grassland"}),
+    ("dirt", {"brownfield", "construction", "landfill", "farmyard", "allotments"}),
 ]
 BUSINESS = {"retail", "commercial", "industrial", "military", "railway"}
 # material: (metres per texture repeat, collision)
@@ -44,6 +45,8 @@ MATERIAL = {
     "mark_white": (2.0, "TARMAC"), "mark_yellow": (2.0, "TARMAC"), "zebra": (1.2, "TARMAC"), "drive": (4.0, "CONCRETE"),
     "cobble": (4.0, "COBBLESTONE"), "paving": (4.0, "PAVING_SLAB"), "concrete": (6.0, "CONCRETE"), "grass": (8.0, "GRASS"), "forest": (7.0, "SOIL"),
     "dirt": (7.0, "DIRT_TRACK"), "sand": (7.0, "SAND_LOOSE"), "gravel": (5.0, "GRAVEL_SMALL"), "rock": (9.0, "ROCK"),
+    "snow": (12.0, "SNOW_LOOSE"), "meadow": (9.0, "GRASS_LONG"), "scrub": (9.0, "GRASS_SHORT"), "field": (9.0, "SOIL"), "marsh": (9.0, "MARSH"),
+    "moss": (9.0, "ROCK_MOSSY"), "desert": (11.0, "SAND_COMPACT"),
     "seabed": (10.0, "SAND_UNDERWATER"), "pool": (4.0, "CONCRETE"),
     "chalk": (2.0, "GRASS"), "bark": (4.0, "SAND_LOOSE"), "court_blue": (6.0, "TARMAC"), "court_green": (6.0, "TARMAC"), "court_red": (6.0, "TARMAC"),
 }
@@ -188,7 +191,7 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
     walks = unary_union([walks, *(Polygon(r) for r in rings if Polygon(r).area < 30)]).difference(roadway)      # nor scraps of lawn between them
     lots = _clean([p for p in shapely.get_parts(lots.difference(walks)) if p.area > 45])
     paint, crossings = roads.markings(w, roadway)
-    lined = {"grass": [], "forest": [], "dirt": [], "gravel": [], "sand": [], "paving": [], "concrete": []}
+    lined = {name: [] for name, _ in COVER}
     for a in w.areas:
         for name, classes in COVER:
             if a.cls in classes:
@@ -254,8 +257,16 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
     for name, geom in fields.items():
         claim(geom, name)
     claim(roads.trails(w), "gravel")
+    seen = nature.wild(w)
+    bare = unary_union([seen[k] for k in ("snow", "rock", "desert", "gravel", "scrub") if k in seen])
     for name, _ in COVER:
-        claim(unary_union(lined[name]) if lined[name] else None, name)
+        area = unary_union(lined[name]) if lined[name] else None
+        if name in ("grass", "forest", "meadow") and area is not None and not bare.is_empty:      # a park in the desert is no lawn
+            area = area.difference(bare) if name != "grass" else area.difference(bare.difference(_managed(w)))
+        if name == "field" and area is not None:             # rows run along each field
+            for p in shapely.get_parts(area):
+                claim(p, "field", angle=_long_side(p))
+        claim(area, name)
     narrow = _narrow(w, left, stony)
     claim(narrow, "paving" if stony else "sidewalk", angle=None)
     dense = _dense(w)
@@ -275,8 +286,13 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
         claim(unary_union(islands) if islands else None, "grass")
         w.planters += [p.centroid.coords[0] for p in islands]
         claim(field.difference(shopping), "lot", ROAD)
-    claim(yards, "grass")
-    patches.append(Patch(_clean(left), "grass"))
+    for name, area in seen.items():
+        if name == "field":
+            for p in shapely.get_parts(area):
+                claim(p, "field", angle=_long_side(p))
+        claim(area, name)
+    claim(yards, nature.floor_of_yards(w))
+    patches.append(Patch(_clean(left), nature.floor_of_yards(w)))
     w.ground = {name: shapely.union_all([q for p in patches if p.material == name for q in shapely.get_parts(p.geom)])
                 for name in {p.material for p in patches}}        # what lies where, by material alone
     for name in set(w.ground) - set(layers):
@@ -290,6 +306,20 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
     layers["water"] = w.water
     w.layers = layers
     return Strata(w, patches, roadway, decks)
+
+
+def _managed(w: World):
+    """Green that people water and mow, whatever the climate."""
+    own = [a.poly for a in w.areas if a.cls in nature.MANAGED]
+    return unary_union(own) if own else Polygon()
+
+
+def _long_side(p) -> float:
+    c = shapely.get_coordinates(shapely.minimum_rotated_rectangle(p))
+    if len(c) < 4:
+        return 0.0
+    d = max((c[1] - c[0], c[2] - c[1]), key=lambda v: np.hypot(*v))
+    return float(np.arctan2(d[1], d[0]))
 
 
 def _squares(area, reach=5.0):
@@ -508,7 +538,7 @@ def _tile(w, s: Strata, tile, near, heading, mb):
     p = np.dstack((xy[tri], z))
     fn = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
     steep = np.hypot(fn[:, 0], fn[:, 1]) > 0.95 * fn[:, 2]
-    mats[steep & np.isin(mats, ("grass", "forest", "dirt")) & (np.abs(fn[:, 2]) > 0.5)] = "rock"
+    mats[steep & np.isin(mats, climate.WILD) & (np.abs(fn[:, 2]) > 0.5)] = "rock"
     angle = np.array([np.nan if q.angle is None else q.angle for q in s.patches])[label]
     free = np.isnan(angle)
     laid = np.zeros((len(tri), 3, 2))
@@ -641,7 +671,7 @@ def _skirt(w, mb, p, q, zp, zq):
             a, b = len(pos) + np.arange(n), len(pos) + n + np.arange(n)
         tris = np.concatenate((np.column_stack((a, d, c)), np.column_stack((a, c, b))))
         mean = quads[tris][:, :, 2].mean(1)
-        for mat, k in (("grass", mean > 2.5), ("sand", (mean <= 2.5) & (mean > -1.5)), ("seabed", mean <= -1.5)):
+        for mat, k in ((nature.floor_of_yards(w), mean > 2.5), ("sand", (mean <= 2.5) & (mean > -1.5)), ("seabed", mean <= -1.5)):
             if k.any():
                 idx, t = np.unique(tris[k], return_inverse=True)
                 size, col = MATERIAL[mat]

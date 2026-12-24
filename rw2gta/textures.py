@@ -192,6 +192,55 @@ def _planks(r):
     return img * (1 + 0.05 * band(r, 256, 8, 60).mean(1)[:, None, None])
 
 
+def _snow(r):
+    drift = band(r, 512, 5, 18)
+    img = _paint((224, 230, 238), (drift, 0.018), (band(r, 512, 40, 200), 0.012))
+    return _mix(img, (196, 208, 226), np.clip(-drift - 0.9, 0, 1) * 0.5)
+
+
+def _meadow(r):
+    """Knee-high grass that nobody mows: longer blades, more straw, a few flowers."""
+    img = _grass(r, (104, 106, 56), 512)
+    img = _mix(img, (142, 130, 80), np.clip(band(r, 512, 14, 50) - 0.7, 0, 1) * 0.45)
+    return _mix(img, (76, 88, 44), np.clip(band(r, 512, 12, 44) - 0.8, 0, 1) * 0.5)
+
+
+def _scrub(r):
+    """Dry tufts on open soil."""
+    img = _paint((138, 124, 82), (band(r, 512, 50, 250), 0.09), (band(r, 512, 16, 50), 0.05))
+    img = _mix(img, (112, 106, 60), np.clip(band(r, 512, 26, 90) - 0.5, 0, 1) * 0.6)
+    return _mix(img, (86, 78, 52), np.clip(band(r, 512, 60, 200) - 1.5, 0, 1) * 0.6)
+
+
+def _field(r):
+    """Ploughed land with young crops, 12 rows to the tile."""
+    y = np.arange(512)[:, None] * 12 / 512 * 2 * np.pi
+    wave = np.sin(y + 0.5 * band(r, 512, 6, 20))
+    img = _paint((118, 98, 70), (wave, 0.13), (band(r, 512, 40, 240), 0.09))
+    return _mix(img, (88, 104, 48), np.clip(wave - 0.45 + 0.35 * band(r, 512, 24, 120), 0, 0.8))
+
+
+def _marsh(r):
+    img = _paint((88, 88, 52), (band(r, 512, 30, 200), 0.14))
+    img = _mix(img, (56, 58, 46), np.clip(band(r, 512, 8, 30) - 0.5, 0, 1) * 0.75)
+    return _mix(img, (120, 118, 66), np.clip(band(r, 512, 30, 120) - 1.0, 0, 1) * 0.6)
+
+
+def _moss(r):
+    """Tundra: moss and lichen between stones."""
+    img = _paint((104, 100, 74), (band(r, 512, 40, 220), 0.10))
+    img = _mix(img, (90, 98, 58), np.clip(band(r, 512, 12, 40), 0, 1) * 0.55)
+    img = _mix(img, (128, 88, 62), np.clip(band(r, 512, 16, 60) - 1.1, 0, 1) * 0.5)
+    return _mix(img, (148, 146, 138), np.clip(band(r, 512, 24, 70) - 1.3, 0, 1) * 0.9)
+
+
+def _desert(r):
+    """Hard sand with small stones."""
+    img = _paint((184, 156, 116), (band(r, 512, 60, 250), 0.045), (band(r, 512, 8, 26), 0.025))
+    img = _mix(img, (142, 118, 88), np.clip(band(r, 512, 50, 160) - 1.7, 0, 1) * 0.8)
+    return _mix(img, (208, 184, 146), np.clip(band(r, 512, 10, 40) - 1.0, 0, 1) * 0.35)
+
+
 GROUND = {
     "road": _road, "lot": _lot, "parking": _bays, "zebra": _zebra,
     "mark_white": _mark((216, 215, 208)), "mark_yellow": _mark((206, 160, 44)),
@@ -204,6 +253,7 @@ GROUND = {
     "bridge": lambda r: _paint((152, 149, 142), (band(r, 256, 40, 128), 0.035), (band(r, 256, 12, 40), 0.015)),
     "curb": lambda r: _paint((174, 171, 163), (band(r, 256, 30, 128), 0.045)),
     "grass": _grass, "forest": _forest, "gravel": _gravel, "rock": _rock, "water": _water, "pool": _pool,
+    "snow": _snow, "meadow": _meadow, "scrub": _scrub, "field": _field, "marsh": _marsh, "moss": _moss, "desert": _desert,
     "dirt": _soil((122, 102, 76), 0.09), "sand": _soil((198, 180, 142), 0.045), "seabed": _soil((116, 108, 84), 0.08),
     "chalk": _mark((214, 216, 206)), "bark": _gravel_of((124, 88, 58)),
     "court_blue": _soil((62, 92, 122), 0.02), "court_green": _soil((66, 104, 78), 0.02), "court_red": _soil((142, 74, 58), 0.03),
