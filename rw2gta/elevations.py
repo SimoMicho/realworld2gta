@@ -11,7 +11,7 @@ import math
 import numpy as np
 from shapely.geometry import Polygon
 
-from . import roofs
+from . import places, roofs
 from .facades import SASHES, cell, pattern
 from .plans import BASEMENT, Edge, Plan, Site, Tier
 from .shapes import Frame, Sink, arch, offset, ring_box
@@ -52,7 +52,6 @@ class Elevation:
         self.rnd = plan.rnd(number)
         shared = plan.rnd()                                  # choices that every wall of a building shares
         self.leaf = shared.randrange(8)
-        self.unit = shared.uniform(6.0, 8.5)
         self.paint = "b_t_" + shared.choice(("dark", "black", "green", "blue", "red", "bronze", "cream", "wood"))
         self.fins, self.ledges = shared.choice((1, 2, 2, 4)), shared.choice((0, 0, 1, 3))
         self.railing = shared.choice(("b_t_frost", "b_t_" + plan.look.trim, "b_t_dark", "b_t_steel"))
@@ -196,6 +195,8 @@ class Elevation:
         public = e.front or e.street < 16
         if self.plan.shops(e) and pattern(self.wall) != "curtain":
             self._shopfront(top)
+            if k != "commercial" and e.front:                # the door to the flats, between the shops
+                self._entrance(0.0)
             return
         if pattern(self.wall) == "curtain":
             if e.front:
@@ -251,6 +252,14 @@ class Elevation:
             return
         if k == "civic" and self.tier.top < floor + PORTICO:
             k = "office"                                     # no room for columns under this roof
+        use = self.plan.b.use
+        if self.kind != "house" and use in places.SIGN_USES and self.edge.front:
+            sw = min(5.6 if self.kind == "civic" else 3.6, ln - 0.6)
+            z = floor + (high + 0.6 if k != "civic" else high + 1.62)
+            if k != "civic" and z + sw / 8 < self.tier.top - 0.2 or k == "civic" and z + sw / 8 < self.tier.top - 1:
+                if k != "civic":
+                    self._sign(use, s, z, sw, 0.06 if k != "civic" else 2.7)
+                    self.blocked.append((s - sw / 2, z - 0.1, s + sw / 2, z + sw / 8 + 0.1))
         porch = {"house": look.porch, "civic": "portico", "office": "hood", "apartments": "hood"}.get(k, "hood")
         self._porch(porch, s, wide, floor, high)
 
@@ -381,17 +390,20 @@ class Elevation:
     def _shopfront(self, top):
         """Shop units: piers, glazing over a bulkhead, a recessed door, sign band and awning."""
         f, ln, look = self.f, self.length, self.look
-        units = max(1, round(ln / self.unit))
+        units = self.plan.units(self.edge)
         if len(self.tier.levels) == 2:                       # leave the cornice clear of the sign
             top -= {"bracket": 0.5, "plain": 0.25}.get(look.cornice, 0.0)
-        wide = ln / units
         head = min(2.9, top - 0.75)
-        front = self.paint
         door_col = self.leaf
-        for i in range(units):
-            a, b = i * wide + 0.35, (i + 1) * wide - 0.35
-            if b - a < 1.6:
+        paints = ("b_t_dark", "b_t_black", "b_t_green", "b_t_blue", "b_t_red", "b_t_bronze", "b_t_wood")
+        alive = bool(getattr(self.site.w, "places", None))
+        for i, (start, end, use) in enumerate(units):
+            a, b = start + 0.35, end - 0.35
+            if b - a < 1.6 or use == "-":
                 continue
+            if not use and not alive:                        # no business data for this part of the world
+                use = self.rnd.choice(("restaurant", "clothes", "convenience", "hair", "pharmacy", "cafe", "bakery", "electronics", "hardware", "gifts"))
+            front = self.paint if len(units) == 1 or self.rnd.random() < 0.3 else self.rnd.choice(paints)
             level = max(self.ground(a), self.ground(b), 0.0)
             where = a + 0.75 if self.rnd.random() < 0.35 else b - 0.75 if self.rnd.random() < 0.5 else (a + b) / 2
             has_door = self.add(where - 0.55, max(0.0, self.ground(where, 0.3) + 0.02), where + 0.55, min(2.35, head), "glassdoor", column=door_col)
@@ -408,15 +420,19 @@ class Elevation:
                     f.box(front, p, level - 0.05, 0, q, level + 0.42, 0.06, "flrt")
             z0 = head + 0.08
             z1 = min(z0 + 0.62, top - 0.1)
-            row = self.rnd.randrange(8)
             f.box(front, a - 0.12, z0 - 0.06, 0, b + 0.12, z1 + 0.06, 0.1, "flrtb")
-            sw = min((z1 - z0) * 8, b - a)
-            f.front("b_sign", (a + b - sw) / 2, z0, (a + b + sw) / 2, z1, 0.115, cell("b_sign", 0, row))
+            if use:
+                self._sign(use, (a + b) / 2, z0, min((z1 - z0) * 8, b - a, 6.4), 0.115)
             if look.awning != "none" and self.rnd.random() < 0.6 and self.edge.street > 0.9:
                 self._awning(a, b, head + 0.02, min(1.3, self.edge.street - 0.3))
-            for s in (i * wide, (i + 1) * wide):
+            for s in (start, end):
                 p, q = max(0.0, s - 0.24), min(ln, s + 0.24)
                 f.box(self.trim if self.wooden else self.base, p, min(self.edge.ground[0], 0) - 0.3, 0, q, top - 0.12, 0.11, "flrt")
+
+    def _sign(self, use, s, z, wide, d):
+        """Lettered board, eight times as wide as it is high."""
+        mat, row = places.sign(self.site.w, use)
+        self.f.front(mat, s - wide / 2, z, s + wide / 2, z + wide / 8, d, cell(mat, 0, row))
 
     def _awning(self, a, b, z, deep):
         f = self.f
@@ -668,7 +684,10 @@ def bay_texture(plan: Plan) -> str:
         return f"b_l_{look.wall}-grey-dark-3-70-28-84"
     if plan.kind == "industrial":
         return f"b_l_{look.wall}-grey-dark-1-50-64-90"
-    return f"b_l_{look.wall}-stone-{frame}-0-38-28-80"
+    sash = 0 if look.sash in ("double", "grid") else 2
+    if float(look.size.split("x")[1]) >= 1.85:               # tall French windows
+        return f"b_l_{look.wall}-stone-{frame}-{sash}-37-15-78"
+    return f"b_l_{look.wall}-stone-{frame}-{sash}-38-28-80"
 
 
 def mouldings(sink: Sink, plan: Plan, tier: Tier, last: bool, first: bool):

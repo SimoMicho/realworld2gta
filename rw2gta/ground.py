@@ -175,7 +175,7 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
     """Decide the ground cover of the whole map. Tiles keep the geometry operations small."""
     decks = bridges.decks(w)
     land = w.extent.difference(w.water)
-    feet = unary_union([b.poly for b in w.buildings]).buffer(0) if w.buildings else Polygon()
+    feet = unary_union([b.poly for b in w.buildings if b.special != "canopy"]).buffer(0) if w.buildings else Polygon()
     roadway = _clean(roads.carriageways(w).intersection(land))
     shopping = _aprons(w).difference(roadway)
     lots, bays, islands = roads.parking(w, roadway, unary_union([feet, shopping]))
@@ -225,6 +225,10 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
     w.planters = [p.centroid.coords[0] for p in islands]
     claim(lots, "lot", ROAD)
     layers["parking"] = lots
+    if getattr(w, "forecourts", None):                       # gas stations
+        yard = unary_union(w.forecourts).difference(unary_union([feet, walks]))
+        claim(yard, "lot", ROAD)
+        layers["parking"] = unary_union([lots, yard])
     claim(apron, "drive", APRON)
     claim(drives, "drive")
     layers["sidewalk"] = walks.intersection(land).difference(unary_union([feet, lots, drives, roadway]))      # people appear here

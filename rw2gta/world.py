@@ -80,6 +80,11 @@ class Building:
     family: str = ""            # shared by buildings that were built as one and so look alike
     front: tuple = ()           # point on the front wall, if something already decided which one it is
     garage: bool = False        # a garage of its own, with a drive to its door
+    cls: str = ""               # class in the map data, more precise than `kind`
+    known: bool = False         # the kind comes from the map and is no guess
+    use: str = ""               # what is in it, see places.USES
+    shops: list = dataclasses.field(default_factory=list)    # (x, y, use) of the businesses in it
+    special: str = ""           # not a building with walls and windows, see `special`
 
 
 @dataclasses.dataclass
@@ -349,11 +354,12 @@ def _in_parts(b: Building, parts) -> list[Building]:
 
 
 def load_vectors(w: World, cache: Path, release: str | None = None, progress=lambda *_: None) -> None:
+    from . import measured, places, special                  # need the classes above
     release = release or overture.pick_release(cache)
     ext = w.extent
     raw = {}
-    for i, k in enumerate(("segment", "building", "building_part", "water", "land_use", "land", "infrastructure")):
-        progress(f"Downloading {k.replace('_', ' ')} data", i / 7)
+    for i, k in enumerate(("segment", "building", "building_part", "water", "land_use", "land", "infrastructure", "place")):
+        progress(f"Downloading {k.replace('_', ' ')} data", i / 8)
         raw[k] = overture.fetch(k, w.bbox, cache, release)
     geom = lambda r: w.project(wkb.loads(bytes(r["geometry"])))
 
@@ -428,8 +434,13 @@ def load_vectors(w: World, cache: Path, release: str | None = None, progress=lam
             whole = Building(
                 r["id"], p, float(np.clip(height, 2.4, 600)), int(floors), kind, known, r["roof_shape"] or "",
                 r["facade_color"] or "", r["facade_material"] or "", r["roof_color"] or "",
-                float(r["min_height"] or (r["min_floor"] or 0) * 3.3), (r["names"] or {}).get("primary") or "", float(r["roof_height"] or 0))
+                float(r["min_height"] or (r["min_floor"] or 0) * 3.3), (r["names"] or {}).get("primary") or "", float(r["roof_height"] or 0),
+                cls=r["class"] or "", known=bool(r["class"] or r["subtype"]))
             w.buildings += _in_parts(whole, [(q, [g for g in _polys(geom(q)) if g.area > 4 and ext.contains(g)]) for q in parts.get(r["id"], ())])
+    places.load(w, raw["place"])
+    progress("Measuring heights", 1.0)
+    measured.fill(w, cache)
+    special.find(w, [(geom(r), r["class"] or "", r.get("height"), dict(r.get("source_tags") or {})) for r in raw["infrastructure"]])
     widen_main_streets(w)
 
 

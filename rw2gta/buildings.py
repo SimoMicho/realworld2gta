@@ -10,7 +10,7 @@ import numpy as np
 import shapely
 from shapely.geometry import Point, Polygon
 
-from . import boats, plans, roofs, supports
+from . import boats, plans, roofs, special, supports
 from .elevations import Elevation, Opening, bay_texture, mouldings
 from .facades import cell, pattern
 from .mesh import MeshBuilder
@@ -369,9 +369,12 @@ def _simple(sink: Sink, site: Site, plan: Plan):
                 continue
             start = lv[0]
             if k == 0 and plan.shops(e) and not glassy and len(lv) > 2:
-                n, head = max(1, round(ln / 7)), min(2.9, lv[1] - 0.7)
-                for i in range(n):
-                    f.front("b_shop", ln * i / n, 0, ln * (i + 1) / n, head, 0.0, cell("b_shop", (plan.seed + i) % 4, i % 2), "CONCRETE")
+                head = min(2.9, lv[1] - 0.7)
+                for i, (a, c, use) in enumerate(plan.units(e)):
+                    if use == "-":
+                        f.front(bay, a, 0, c, head, 0.0, (0, 0, max(1, round((c - a) / look.bay)), 0.94), "CONCRETE")
+                    else:
+                        f.front("b_shop", a, 0, c, head, 0.0, cell("b_shop", (plan.seed + i) % 4, i % 2), "CONCRETE")
                 quad("b_w_" + (look.base or look.wall), head, lv[1])
                 start = lv[1]
             rows = len([v for v in lv if v >= start]) - 1
@@ -399,6 +402,16 @@ def _per_tile(w, tiles, progress, message, draw) -> list[MeshBuilder]:
         hit = tree.query(plan.b.poly.representative_point(), predicate="intersects")
         if len(hit):
             draw(sinks[hit[0]], site, plan)
+    detail = draw is _detailed
+    for b in w.buildings:
+        if b.special:
+            for i in tree.query(b.poly.representative_point(), predicate="intersects")[:1]:
+                special.draw(sinks[i], w, b, detail)
+    for s in getattr(w, "structures", ()):
+        for i in tree.query(Point(s.x, s.y), predicate="intersects")[:1]:
+            special.draw_point(sinks[i], w, s, detail)
+    if getattr(w, "wires", None):
+        special.draw_wires(sinks, w, tiles)
     for b in w.boats:
         for i in tree.query(b.poly.representative_point(), predicate="intersects")[:1]:
             boats.draw(sinks[i], w, b)

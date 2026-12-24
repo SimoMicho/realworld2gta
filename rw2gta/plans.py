@@ -31,6 +31,7 @@ class Edge:
     blank: float                                             # a neighbour covers the wall up to here
     convex: tuple[bool, bool] = (True, True)
     front: bool = False
+    shops: list = dataclasses.field(default_factory=list)    # (metres along the wall, use) of the businesses behind it
 
     @property
     def length(self) -> float:
@@ -78,7 +79,28 @@ class Plan:
 
     def shops(self, edge: Edge) -> bool:
         """Shopfronts face the street, but not up a long flight of steps."""
-        return not self.raised and self.kind == "commercial" and (edge.front or edge.street < 16) and edge.length > 2.6 and abs(sum(edge.ground)) < 2.6
+        if self.raised or edge.length < 2.6 or abs(sum(edge.ground)) > 2.6:
+            return False
+        if self.kind == "commercial" and self.b.use != "garage":
+            return edge.front or edge.street < 16
+        return bool(edge.shops)
+
+    def units(self, edge: Edge) -> list[tuple[float, float, str]]:
+        """Shop units along a wall: (start, end, use). Use is "" for a unit without a known business and "-" for a
+        stretch of a house with flats that is no shop at all."""
+        ln, shared = edge.length, self.rnd()
+        n = max(1, round(ln / shared.uniform(6.0, 8.5)))
+        if self.b.use in ("supermarket", "cinema") or self.b.use == "fuel":
+            n = max(1, round(ln / 30))
+        wide, uses = ln / n, ["" if self.kind == "commercial" else "-"] * n
+        for s, use in sorted(edge.shops):
+            free = [i for i in range(n) if uses[i] in ("", "-")]
+            if not free:
+                break
+            uses[min(free, key=lambda i: abs((i + 0.5) * wide - s))] = use
+        if self.b.use in ("supermarket", "cinema", "fuel") and (edge.front or not edge.shops):
+            uses[n // 2] = "convenience" if self.b.use == "fuel" else self.b.use
+        return [(i * wide, (i + 1) * wide, use) for i, use in enumerate(uses)]
 
     def rnd(self, salt=0) -> random.Random:
         return random.Random(self.seed * 31 + salt)
@@ -206,6 +228,17 @@ def _front(edges: list[Edge], b: Building, kind: str) -> Edge:
     return max(edges, key=score)
 
 
+def _settle(b: Building, edges: list[Edge]) -> None:
+    """Put the businesses of a building behind the closest wall that faces a street."""
+    walls = [e for e in edges if (e.front or e.street < 16) and e.blank < 1 and e.length > 2.6]
+    for x, y, use in b.shops if walls else ():
+        def away(e):
+            t = float(np.clip((np.array((x, y)) - e.a) @ (e.b - e.a) / e.length ** 2, 0, 1))
+            return float(np.hypot(*(e.a + (e.b - e.a) * t - (x, y)))), t
+        e = min(walls, key=lambda e: away(e)[0])
+        e.shops.append((away(e)[1] * e.length, use))
+
+
 def _massing(poly, look: Look, height: float, levels: list[float], rnd: random.Random):
     """[(polygon, first storey, last storey)] with setbacks for tall buildings."""
     n = len(levels) - 1
@@ -239,6 +272,8 @@ def all_plans(w: World, progress=lambda *_: None) -> tuple[Site, list[Plan]]:
 
 
 def make(site: Site, b: Building) -> Plan | None:
+    if b.special:
+        return None
     poly = orient(b.poly.simplify(0.3), 1.0)
     if poly.is_empty or poly.geom_type != "Polygon" or poly.area < 5:
         return None
@@ -327,7 +362,7 @@ def make(site: Site, b: Building) -> Plan | None:
         height = max(total - parapet - (ATTIC[1] if attic else crown[1] if crown else 0.0), 2.5)
     if mapped and rise:
         height = max(total - rise, 0.3)
-    levels = _levels(kind, height, b.floors - bool(attic)) if height > 2 else [0.0, height]
+    levels = _levels("commercial" if b.shops and kind == "apartments" else kind, height, b.floors - bool(attic)) if height > 2 else [0.0, height]
     tiers = []
     body = Polygon(rings[0], rings[1:]) if not wings else None
     for part, i0, i1 in (_massing(body, look, height, levels, rnd) if body is not None else [(None, 0, len(levels) - 1)]):
@@ -341,6 +376,7 @@ def make(site: Site, b: Building) -> Plan | None:
                 e.blank = math.inf
         tiers.append(Tier(rr, ee, levels[i0:i1 + 1]))
     _front(tiers[0].edges[0], b, kind).front = True
+    _settle(b, tiers[0].edges[0])
     for wg in wings:                                          # no overhang into a neighbour
         ends = [(wg.b0 + wg.a0) / 2, (wg.b1 + wg.a1) / 2]
         d = (ends[1] - ends[0]) / max(np.linalg.norm(ends[1] - ends[0]), 0.1)

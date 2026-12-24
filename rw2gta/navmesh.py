@@ -16,7 +16,7 @@ import numpy as np
 import shapely
 from shapely.geometry import LineString
 
-from . import rsc, supports
+from . import rsc, special, supports
 from .traffic import cover
 
 CELL, GRID_MIN, GRID_N = 150.0, -6000.0, 100
@@ -36,7 +36,8 @@ VFT = {"root": 0x4061E7E8, "vertices": 0x4061E8F8, "indices": 0x4061E8D8, "edges
 def _posts(w):
     """Pillars and stair cores of buildings that people can walk below."""
     made = getattr(w, "building_plans", None)
-    return [p.buffer(BODY, join_style="mitre") for p in supports.footprints(made[1])] if made else []
+    solid = (supports.footprints(made[1]) if made else []) + special.solid_footprints(w)
+    return [p.buffer(BODY, join_style="mitre") for p in solid]
 
 
 def _faces(w, origin):
