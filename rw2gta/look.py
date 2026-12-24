@@ -34,10 +34,16 @@ def shiny(name: str) -> bool:
     return name.startswith(("b_win", "b_shop", "b_door")) or name.startswith("b_") and facades.pattern(name) == "curtain"
 
 
-def normal_map(img: np.ndarray, strength: float) -> np.ndarray:
+CALM = {"ashlar", "brick", "rubble", "paving", "cobble", "panel"}       # laid stones: their joints matter, not their stains
+
+
+def normal_map(img: np.ndarray, strength: float, calm: bool = False) -> np.ndarray:
     """Relief from a picture whose joints and gaps are darker than its stones. Green points up the picture, as in the game."""
     h = img.astype(float) @ (0.3, 0.59, 0.11) / 255
     h = (h * 2 + np.roll(h, 1, 0) + np.roll(h, -1, 0) + np.roll(h, 1, 1) + np.roll(h, -1, 1)) / 6
+    if calm:                                                   # flat faces with a trace of grain, cut by the dark joints
+        face = np.percentile(h, 35)
+        h = np.minimum(h, face) + 0.12 * np.maximum(h - face, 0)
     k = strength * img.shape[1] / 256 * 1.6
     x, y = (np.roll(h, 1, 1) - np.roll(h, -1, 1)) * k, (np.roll(h, -1, 0) - np.roll(h, 1, 0)) * k
     top = np.hypot(x, y)
@@ -60,7 +66,7 @@ def extra_maps(images: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
     for name, img in images.items():
         img = np.asarray(img)[..., :3]
         if relief_of(name):
-            n = normal_map(img, relief_of(name))
+            n = normal_map(img, relief_of(name), (facades.pattern(name) if name.startswith("b_") else name) in CALM)
             if img.shape[0] > 512:
                 n = np.asarray(Image.fromarray(n).resize((512, 512), Image.BOX))
             out[f"{name}_n"] = n

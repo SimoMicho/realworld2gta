@@ -7,9 +7,12 @@ because soft blotches repeat visibly on long walls.
 from __future__ import annotations
 
 import functools
+import unicodedata
 
 import numpy as np
+from PIL import Image, ImageDraw, ImageFont
 
+from . import places
 from .textures import rng_for
 
 # material: (pattern, main colour, second colour)
@@ -30,6 +33,8 @@ WALLS = {
     "siding_yellow": ("siding", (206, 178, 108), None),
     "siding_red": ("siding", (132, 58, 48), None),
     "siding_tan": ("siding", (172, 150, 122), None),
+    "siding_wood": ("siding", (124, 88, 60), None),
+    "siding_brown": ("siding", (92, 66, 50), None),
     "shake_brown": ("shake", (126, 98, 74), None),
     "shake_grey": ("shake", (128, 126, 120), None),
     "batten_white": ("batten", (210, 208, 200), None),
@@ -61,6 +66,7 @@ WALLS = {
     "glass_green": ("curtain", (78, 112, 108), (92, 96, 96)),
     "glass_grey": ("curtain", (92, 100, 108), (52, 54, 58)),
     "glass_bronze": ("curtain", (104, 88, 72), (58, 48, 42)),
+    "glass_house": ("panes", (150, 176, 168), (222, 224, 218)),
 }
 ROOFS = {
     "shingle_charcoal": ("shingle", (74, 74, 76)), "shingle_brown": ("shingle", (104, 84, 68)),
@@ -80,10 +86,11 @@ TRIMS = {
 }
 AWNINGS = {"red": (150, 44, 40), "green": (48, 92, 66), "blue": (50, 78, 122), "black": (50, 50, 52), "tan": (188, 162, 116)}
 _METRES = {"brick": 2.4, "siding": 2.4, "shake": 2.6, "batten": 2.4, "stucco": 3.0, "ashlar": 3.2, "rubble": 3.0,
-           "panel": 3.0, "ribbed": 2.4, "shingle": 3.2, "slate": 3.0, "tile": 2.4, "seam": 3.2, "flat": 6.0, "gravel": 4.0}
+           "panel": 3.0, "ribbed": 2.4, "shingle": 3.2, "slate": 3.0, "tile": 2.4, "seam": 3.2, "panes": 3.0, "flat": 6.0, "gravel": 4.0}
 # atlas: (columns, rows) of cells
 ATLAS = {"b_win_white": (4, 4), "b_win_dark": (4, 4), "b_win_wood": (4, 4), "b_shop": (4, 2), "b_door": (8, 2),
-         "b_garage": (2, 2), "b_sign": (1, 8)}
+         "b_garage": (2, 2)}
+ATLAS |= {f"b_sign_{tongue}{page}": (1, places.ROWS) for tongue in places.WORDS for page in range((len(places.SIGN_USES) - 1) // places.ROWS + 1)}
 SASHES = ("double", "grid", "casement", "single")        # window atlas rows
 
 
@@ -97,6 +104,12 @@ def metres(name: str) -> float:
     if name in ATLAS or name.startswith("b_l_") or pattern(name) == "curtain":
         return 1.0
     return _METRES.get(pattern(name), 1.0)
+
+
+def nearest_trim(wall: str, lighter: float = 1.08) -> str:
+    """The plain trim closest in colour to a wall, a little lighter: corner stones match their house."""
+    c = np.array((WALLS.get(wall[4:]) or ("", (190, 182, 164)))[1], float) * lighter
+    return min(("white", "cream", "grey", "stone", "concrete", "wood", "red"), key=lambda t: float(np.abs(np.array(TRIMS[t]) - c).sum()))
 
 
 def cell(name: str, col: int, row: int) -> tuple[float, float, float, float]:
@@ -229,6 +242,14 @@ def _curtain(r, c, frame, size=512):
     return img
 
 
+def _panes(r, c, frame, size=256):
+    """Greenhouse glass in thin white bars."""
+    img = _flat(size, c, r, 0.02) * np.repeat(np.repeat(1 + 0.07 * r.standard_normal((4, 4)), size // 4, 0), size // 4, 1)[..., None]
+    y, x = np.mgrid[0:size, 0:size] % (size // 4)
+    img[(x < 5) | (y < 5)] = frame
+    return img
+
+
 def _shingle(r, c, _, size=512):
     tone, fx, fy = _blocks(size, r, 20, 11, lambda i: (i * 0.41) % 1, 0.085)
     img = _flat(size, c, r, 0.07) * tone[..., None]
@@ -274,7 +295,7 @@ def _plain(r, c, _, size=64):
 
 
 _PATTERN = {"brick": _brick, "siding": _siding, "shake": _shake, "batten": _batten, "stucco": _stucco, "ashlar": _ashlar,
-            "rubble": _rubble, "panel": _panel, "ribbed": _ribbed, "curtain": _curtain, "shingle": _shingle, "slate": _slate,
+            "rubble": _rubble, "panel": _panel, "ribbed": _ribbed, "curtain": _curtain, "panes": _panes, "shingle": _shingle, "slate": _slate,
             "tile": _tile, "seam": _seam, "flat": _membrane, "gravel": _gravel}
 
 
@@ -417,23 +438,20 @@ def _garage(col, row, r, h=256, w=256):
     return img
 
 
-def _sign(row, r, h=64, w=512):
-    """Shop sign boards with abstract marks instead of lettering."""
-    ground = ((128, 40, 36), (36, 62, 92), (46, 78, 58), (44, 44, 46), (206, 194, 164), (150, 108, 48), (98, 68, 48), (70, 98, 108))[row]
-    ink = (226, 214, 180) if row != 4 else (92, 58, 40)
+BOARDS = (((128, 40, 36), (240, 230, 204)), ((36, 62, 92), (236, 238, 240)), ((46, 78, 58), (238, 228, 196)), ((44, 44, 46), (232, 206, 130)), ((214, 204, 176), (92, 48, 36)),
+          ((168, 116, 44), (252, 246, 232)), ((98, 68, 48), (238, 222, 190)), ((70, 98, 108), (240, 242, 240)), ((232, 230, 224), (168, 38, 34)), ((232, 230, 224), (34, 74, 128)))
+COLOURS = {"police": 1, "fire": 0, "hospital": 8, "pharmacy": 2, "bank": 1, "fuel": 0, "butcher": 0, "flowers": 2, "post": 9, "doctor": 9, "tattoo": 3, "jewelry": 3, "bar": 3, "convenience": 0}
+
+
+def _sign(tongue, page, row, h=64, w=512):
+    """Sign board that says what the place is, in the language of the country."""
+    k = page * places.ROWS + row
+    use = places.SIGN_USES[k] if k < len(places.SIGN_USES) else ""
+    ground, ink = BOARDS[COLOURS.get(use, k * 7 % len(BOARDS))]
     img = np.broadcast_to(np.asarray(ground, float), (h, w, 3)).copy()
-    for a in ((6, 5, w - 6, 8), (6, h - 8, w - 6, h - 5), (6, 5, 9, h - 5), (w - 9, 5, w - 6, h - 5)):
-        _rect(img, *a, ink)
-    yy, xx = np.mgrid[0:h, 0:w]
-    cx = w / 2
-    mark = np.abs(xx - cx) + np.abs(yy - h / 2) < 17 if row % 2 else np.hypot(xx - cx, yy - h / 2) < 15
-    img[mark] = ink
-    for side in (-1, 1):
-        for k, ln in enumerate((120, 70)):
-            y = h / 2 - 8 + k * 13
-            x = cx + side * 32
-            _rect(img, min(x, x + side * ln), y, max(x, x + side * ln), y + 4, ink)
-    return img
+    for a in ((5, 4, w - 5, 6), (5, h - 6, w - 5, h - 4), (5, 4, 7, h - 4), (w - 7, 4, w - 5, h - 4)):
+        _rect(img, *a, np.asarray(ink, float) * 0.85)
+    return _write(img, places.lettering(tongue, page, row), (26, 11, w - 26, h - 12), ink) if use else img
 
 
 def _hvac(r, size=256):
@@ -447,6 +465,56 @@ def _hvac(r, size=256):
     d = np.hypot(xx - 186, yy - 114)
     img[d < 52] = c * 0.35
     img[(d < 52) & (d % 9 < 2)] = c * 0.8
+    return img
+
+
+def _write(img, text, box, color, bold=True):
+    """Letter a sign: the text fills the box (x0, y0, x1, y1) as well as it can. The font that comes with Pillow has no
+    accented letters, so the accents are drawn."""
+    x0, y0, x1, y1 = box
+    plain, marks = "", []
+    for ch in unicodedata.normalize("NFD", text.replace("Ł", "L\u0335").replace("Ø", "O\u0335")):
+        if unicodedata.combining(ch) or ch == "\u0335":
+            marks.append((len(plain) - 1, ch))
+        else:
+            plain += ch
+    canvas = Image.fromarray(np.clip(img, 0, 255).astype(np.uint8))
+    pen, size = ImageDraw.Draw(canvas), int((y1 - y0) * 1.25)
+    ink, ring = tuple(int(v) for v in color), 0
+    while size > 6:
+        font, ring = ImageFont.load_default(size), size // 22 if bold else 0
+        a, b, c, d = pen.textbbox((0, 0), plain, font=font, stroke_width=ring)
+        if c - a <= x1 - x0 and d - b <= (y1 - y0) * (0.84 if marks else 1.0):
+            break
+        size -= 1
+    x, y = (x0 + x1 - a - c) / 2, (y1 - d if marks else (y0 + y1 - b - d) / 2)
+    pen.text((x, y), plain, font=font, fill=ink, stroke_width=ring, stroke_fill=ink)
+    e, thick = size * 0.10, max(2, size // 9)
+    for i, mark in marks:
+        m = x + (font.getlength(plain[:i]) + font.getlength(plain[:i + 1])) / 2
+        top, foot = y + b - 1.5 * e, y + d
+        lines = {"\u0301": [(-0.6, 0.6, 0.9, -0.7)], "\u0300": [(-0.9, -0.7, 0.6, 0.6)], "\u0302": [(-1.2, 0.6, 0, -0.7), (0, -0.7, 1.2, 0.6)], "\u030c": [(-1.2, -0.7, 0, 0.6), (0, 0.6, 1.2, -0.7)],
+                 "\u0303": [(-1.3, 0.3, -0.4, -0.3), (-0.4, -0.3, 0.4, 0.3), (0.4, 0.3, 1.3, -0.3)]}.get(mark, [])
+        for p, q, r, t in lines:
+            pen.line((m + p * e, top + q * e, m + r * e, top + t * e), fill=ink, width=thick)
+        for dx in {"\u0308": (-1.1, 1.1), "\u0307": (0,), "\u030a": (0,)}.get(mark, ()):
+            pen.ellipse((m + dx * e - thick * 0.7, top - thick * 0.7, m + dx * e + thick * 0.7, top + thick * 0.7), fill=ink)
+        if mark in "\u0327\u0328":
+            pen.line((m, foot - 1, m + (-e if mark == "\u0327" else e), foot + e * 1.2), fill=ink, width=thick)
+        elif mark == "\u0335":
+            pen.line((m - 2.2 * e, (top + foot) / 2 + e * 1.5, m + 0.6 * e, (top + foot) / 2 - e * 0.5), fill=ink, width=thick)
+    return np.asarray(canvas).astype(float)
+
+
+def _price(r, size=256):
+    """Board of a gas station with three lit prices."""
+    img = np.broadcast_to(np.array((30, 32, 36), float), (size, size, 3)).copy()
+    for i, color in enumerate(((240, 70, 50), (240, 70, 50), (90, 220, 110))):
+        y = 10 + i * 82
+        _rect(img, 8, y, size - 8, y + 74, (14, 15, 17))
+        _rect(img, 14, y + 8, 58, y + 66, ((206, 60, 48), (62, 104, 168), (70, 150, 84))[i])
+        img = _write(img, ("95", "98", "D")[i], (18, y + 18, 54, y + 56), (240, 240, 236))
+        img = _write(img, f"{r.uniform(3.1, 4.9):.2f}", (76, y + 12, size - 20, y + 62), color)
     return img
 
 
@@ -508,7 +576,12 @@ def texture(name: str) -> np.ndarray:
     elif group == "garage":
         img = _grid(name, 256, 256, lambda c, k: _garage(c, k, r))
     elif group == "sign":
-        img = _grid(name, 64, 512, lambda _, k: _sign(k, r))
+        img = _grid(name, 64, 512, lambda _, k: _sign(key[:-1], int(key[-1]), k))
+    elif group == "lamp":
+        img = np.full((64, 64, 3), 250.0)
+        img[:4] = img[-4:] = img[:, :4] = img[:, -4:] = 150.0
+    elif group == "price":
+        img = _price(r)
     else:
         img = _hvac(r)
     return np.clip(img, 0, 255).astype(np.uint8)

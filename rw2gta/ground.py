@@ -175,14 +175,17 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
     """Decide the ground cover of the whole map. Tiles keep the geometry operations small."""
     decks = bridges.decks(w)
     land = w.extent.difference(w.water)
-    feet = unary_union([b.poly for b in w.buildings]).buffer(0) if w.buildings else Polygon()
+    feet = unary_union([b.poly for b in w.buildings if b.special != "canopy"]).buffer(0) if w.buildings else Polygon()
     roadway = _clean(roads.carriageways(w).intersection(land))
     shopping = _aprons(w).difference(roadway)
     lots, bays, islands = roads.parking(w, roadway, unary_union([feet, shopping]))
     drives, paths = roads.drives(w, roadway, feet)
     apron = drives.intersection(roadway.buffer(RAMP))
-    walks = roads.sidewalks(w).difference(roadway)
+    walks = roads.sidewalks(w, roadway, decks).difference(roadway)
+    over, dropped = roads.walkovers(w).intersection(roadway), roads.ramps(w, roadway)
     walks = unary_union([walks, roadway]).buffer(0.7, quad_segs=2).buffer(-0.7, quad_segs=2).simplify(0.12)  # no slits along kerbs
+    rings = [r for p in shapely.get_parts(unary_union([walks, roadway])) if p.geom_type == "Polygon" for r in p.interiors]
+    walks = unary_union([walks, *(Polygon(r) for r in rings if Polygon(r).area < 30)]).difference(roadway)      # nor scraps of lawn between them
     lots = _clean([p for p in shapely.get_parts(lots.difference(walks)) if p.area > 45])
     paint, crossings = roads.markings(w, roadway)
     lined = {"grass": [], "forest": [], "dirt": [], "gravel": [], "sand": [], "paving": [], "concrete": []}
@@ -216,7 +219,13 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
     cut = unary_union([p.geom for p in inner]) if inner else Polygon()
     left = _each(shapely.difference, left, cut)
     stone, loose, stone_walks, stony = roads.by_surface(w)
-    claim(stone.intersection(roadway), "cobble", ROAD, angle=None)
+    foot = feet.buffer(0.45, join_style="mitre").difference(feet).intersection(roadway)
+    claim(foot.buffer(-0.08).buffer(0.08, join_style="mitre"), "paving" if stony else "concrete", ROAD)      # no wall stands straight in the street
+    stone = stone.intersection(roadway).buffer(-0.8, quad_segs=3).buffer(1.6, quad_segs=3).buffer(-0.8, quad_segs=3).simplify(0.1).intersection(roadway)
+    for square, turn, corner in _squares(stone, 8.0):
+        claim(square, "cobble", ROAD, origin=corner, angle=turn)
+    claim(stone, "cobble", ROAD, angle=None)
+    claim(over.difference(stone).difference(loose), "sidewalk", ROAD, angle=None)
     claim(loose.intersection(roadway), "gravel", ROAD)
     claim(roadway, "road", ROAD)
     layers["road"] = roadway
@@ -225,9 +234,17 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
     w.planters = [p.centroid.coords[0] for p in islands]
     claim(lots, "lot", ROAD)
     layers["parking"] = lots
+    if getattr(w, "forecourts", None):                       # gas stations
+        yard = unary_union(w.forecourts).difference(unary_union([feet, walks]))
+        claim(yard, "lot", ROAD)
+        layers["parking"] = unary_union([lots, yard])
     claim(apron, "drive", APRON)
     claim(drives, "drive")
     layers["sidewalk"] = walks.intersection(land).difference(unary_union([feet, lots, drives, roadway]))      # people appear here
+    claim(walks.intersection(dropped), "paving" if stony else "sidewalk", APRON, angle=None)
+    if stony:
+        for square, turn, corner in _squares(walks):
+            claim(square, "paving", origin=corner, angle=turn)
     claim(walks if stony else walks.intersection(stone_walks), "paving", angle=None)
     claim(walks, "sidewalk", angle=None)
     claim(paths, "drive")
@@ -243,6 +260,8 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
     claim(narrow, "paving" if stony else "sidewalk", angle=None)
     dense = _dense(w)
     if not dense.is_empty:                                   # city blocks: unmapped ground is paved, not lawn
+        for square, turn, corner in _squares(_areas(dense.intersection(unary_union([p for p in left if not p.is_empty])))):
+            claim(square, "paving" if stony else "sidewalk", origin=corner, angle=turn)
         claim(dense, "paving" if stony else "sidewalk", angle=None)
     yards, courts, business = _fill(w, left)
     claim(courts, "paving" if stony else "concrete")
@@ -258,8 +277,10 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
         claim(field.difference(shopping), "lot", ROAD)
     claim(yards, "grass")
     patches.append(Patch(_clean(left), "grass"))
-    for name in {p.material for p in patches} - set(layers):
-        layers[name] = shapely.union_all([q for p in patches if p.material == name for q in shapely.get_parts(p.geom)])
+    w.ground = {name: shapely.union_all([q for p in patches if p.material == name for q in shapely.get_parts(p.geom)])
+                for name in {p.material for p in patches}}        # what lies where, by material alone
+    for name in set(w.ground) - set(layers):
+        layers[name] = w.ground[name]
     lakes = unary_union([p for p, _ in w.lakes]) if w.lakes else Polygon()
     pools = unary_union(w.pools).intersection(lakes) if w.pools else Polygon()
     for g, lake, bed in ((pools, True, "pool"), (lakes.difference(pools), True, "seabed"), (w.extent.intersection(w.water).difference(lakes), False, "seabed")):
@@ -269,6 +290,20 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
     layers["water"] = w.water
     w.layers = layers
     return Strata(w, patches, roadway, decks)
+
+
+def _squares(area, reach=5.0):
+    """Open places inside a paved area, which get one direction of their own: [(shape, angle, corner)]."""
+    wide = area.buffer(-reach, quad_segs=2)
+    out = []
+    for p in shapely.get_parts(wide):
+        if p.geom_type != "Polygon" or p.area < 60:
+            continue
+        c = np.asarray(shapely.minimum_rotated_rectangle(p).exterior.coords)
+        side = max((c[1] - c[0], c[2] - c[1]), key=lambda v: np.hypot(*v))
+        out.append((p.buffer(reach, join_style="mitre", mitre_limit=2.0).simplify(0.3).intersection(area),
+                    float(np.arctan2(side[1], side[0]) % np.pi), tuple(c[0])))
+    return out
 
 
 def _narrow(w: World, rest, everywhere):
@@ -392,20 +427,69 @@ def build(w: World, tiles: list[Polygon], progress=lambda *_: None) -> list[Mesh
 
 
 class _Heading:
-    """Direction of the nearest street in whole degrees."""
+    """Lays stones along the streets: u runs with the nearest street, v away from it, so that courses follow its bends."""
 
-    def __init__(self, w):
-        lines = [r.line for r in w.roads if r.drivable and not r.tunnel]
-        a, b = (np.concatenate([c[s] for c in lines]) if lines else np.zeros((0, 2)) for s in (slice(None, -1), slice(1, None)))
-        self.angle = np.round(np.degrees(np.arctan2(*(b - a).T[::-1])) % 180)
-        self.tree = shapely.STRtree(shapely.linestrings(np.stack((a, b), 1)) if len(a) else [])
+    def __init__(self, w, extend=40.0):
+        groups: dict[str, list] = {}
+        for k, r in enumerate(w.roads):
+            if r.drivable and not r.tunnel and len(r.line) > 1:
+                groups.setdefault(r.name or str(k), []).append(r.line)
+        lines = [p for g in groups.values() for p in shapely.get_parts(shapely.line_merge(shapely.MultiLineString([c[:, :2] for c in g])))]
+        self.lines = []
+        for p in lines:
+            c = shapely.get_coordinates(p.simplify(0.25))
+            a, b = c[0] - c[1], c[-1] - c[-2]
+            self.lines.append(np.vstack((c[0] + a / max(np.hypot(*a), 1e-6) * extend, c, c[-1] + b / max(np.hypot(*b), 1e-6) * extend)))
+        self.tree = shapely.STRtree(lines)
+        self.whole = np.array([LineString(c) for c in self.lines], object)
+        for g in self.whole:
+            shapely.prepare(g)
 
-    def __call__(self, pts):
-        out = np.zeros(len(pts))
-        if len(self.angle) and len(pts):
+    def street(self, pts):
+        """Index of the nearest street for each point, -1 without any."""
+        out = np.full(len(pts), -1)
+        if len(self.lines) and len(pts):
             p, g = self.tree.query_nearest(pts, all_matches=False)
-            out[p] = self.angle[g]
+            out[p] = g
         return out
+
+    def along(self, street, xy):
+        """(metres along, metres to the left, direction) of points beside one street."""
+        c = self.lines[street]
+        d = np.diff(c, axis=0)
+        ln = np.maximum(np.hypot(*d.T), 1e-9)
+        start = np.concatenate(([0.0], np.cumsum(ln)))
+        s = shapely.line_locate_point(self.whole[street], shapely.points(xy))
+        k = np.clip(np.searchsorted(start, s, side="right") - 1, 0, len(d) - 1)
+        t = d[k] / ln[k][:, None]
+        foot = c[k] + t * (s - start[k])[:, None]
+        off = xy - foot
+        side = np.sign(t[:, 0] * off[:, 1] - t[:, 1] * off[:, 0])
+        return s, side * np.hypot(*off.T), np.arctan2(t[:, 1], t[:, 0])
+
+
+def _laid(heading, street, corners):
+    """Texture position in metres of triangle corners (n, 3, 2) that follow a street each.
+
+    Where a triangle lies on the inside of a sharp bend this would smear the stones; such triangles are laid straight.
+    """
+    out = np.zeros(corners.shape)
+    for k in np.unique(street):
+        m = street == k
+        xy = corners[m]
+        if k < 0:
+            out[m] = xy
+            continue
+        s, v, turn = heading.along(k, xy.reshape(-1, 2))
+        uv = np.dstack((s.reshape(-1, 3), v.reshape(-1, 3)))
+        true, laid = (np.hypot(*np.moveaxis(p - np.roll(p, 1, axis=1), 2, 0)) for p in (xy, uv))
+        bad = (np.abs(laid - true) > 0.06 + 0.3 * true).any(1)
+        if bad.any():
+            a = np.round(np.degrees(turn.reshape(-1, 3)[bad, 0])) * np.pi / 180
+            x, y = xy[bad, :, 0], xy[bad, :, 1]
+            uv[bad] = np.dstack((x * np.cos(a)[:, None] + y * np.sin(a)[:, None], y * np.cos(a)[:, None] - x * np.sin(a)[:, None]))
+        out[m] = uv
+    return out
 
 
 def _tile(w, s: Strata, tile, near, heading, mb):
@@ -427,23 +511,26 @@ def _tile(w, s: Strata, tile, near, heading, mb):
     mats[steep & np.isin(mats, ("grass", "forest", "dirt")) & (np.abs(fn[:, 2]) > 0.5)] = "rock"
     angle = np.array([np.nan if q.angle is None else q.angle for q in s.patches])[label]
     free = np.isnan(angle)
+    laid = np.zeros((len(tri), 3, 2))
     if free.any():
         f = np.unique(face[free])
-        turn = np.zeros(len(faces))
-        turn[f] = np.radians(heading(rep[f]))
-        angle[free] = turn[face[free]]
+        street = np.zeros(len(faces), int)
+        street[f] = heading.street(rep[f])
+        laid[free] = _laid(heading, street[face[free]], xy[tri[free]])
     origin = np.array([q.origin for q in s.patches])[label]
 
     for m in np.unique(mats):
         k = mats == m
         size, col = MATERIAL[m]
+        place, o = xy[tri[k]].reshape(-1, 2), np.repeat(origin[k], 3, axis=0)
+        a, d = np.repeat(np.where(free[k], 0.0, angle[k]), 3), place - o
+        uv = np.column_stack((d[:, 0] * np.cos(a) + d[:, 1] * np.sin(a), d[:, 1] * np.cos(a) - d[:, 0] * np.sin(a)))
+        uv = np.where(np.repeat(free[k], 3)[:, None], laid[k].reshape(-1, 2), uv)
         corner = np.column_stack((tri[k].ravel(), np.repeat(kind[k], 3), np.repeat(deck[k], 3), np.repeat(label[k], 3),
-                                  np.repeat(np.round(angle[k] * 1000), 3).astype(int)))
+                                  np.round(uv * 100).astype(int)))
         _, first, inv = np.unique(corner, axis=0, return_index=True, return_inverse=True)
         pos = np.dstack((xy[tri[k]], z[k])).reshape(-1, 3)[first]
-        a, o = np.repeat(angle[k], 3)[first], np.repeat(origin[k], 3, axis=0)[first]
-        d = pos[:, :2] - o
-        uv = np.column_stack((d[:, 0] * np.cos(a) + d[:, 1] * np.sin(a), d[:, 1] * np.cos(a) - d[:, 0] * np.sin(a))) / size
+        uv = uv[first] / size
         if m in ("parking",):
             uv[:, 1] += 0.5
         grid = w.bed if m in ("seabed", "pool") else w.land

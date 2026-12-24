@@ -15,6 +15,7 @@ import shapely
 
 from fivefury import CarGen, Quaternion, Vector3, Ymap, YmapEntityFlags, YmapLodLevel, jenk_hash
 
+from . import junctions
 from .traffic import cover
 from .world import STREETS
 
@@ -57,6 +58,7 @@ MODELS: dict[str, Model] = {
     "prop_news_disp_02a": Model("news", -1.0, 1.1, True),
     "prop_busstop_02": Model("busstop", -1.0, 2.8, False),
     "prop_telegraph_01b": Model("pole", 150.0, 11.0, False),
+    **{f"prop_gas_pump_1{k}": Model("pump", -1.0, 1.9, True) for k in "abcd"},
     "prop_elecbox_05a": Model("elecbox", -1.0, 1.3, False),
     "prop_bollard_02a": Model("bollard", -1.0, 1.0, False),
     "prop_dumpster_01a": Model("dumpster", -1.0, 1.4, True),
@@ -116,13 +118,17 @@ class Placer:
     def __init__(self, w):
         self.w = w
         self.road = cover(w, "road", "parking", "drive")
-        self.walls = shapely.STRtree([b.poly for b in w.buildings]) if w.buildings else None
+        solid = [b.poly for b in w.buildings] + list(getattr(w, "obstacles", ()))
+        self.walls = shapely.STRtree(solid) if solid else None
         self.edge = shapely.get_parts(self.road.segmentize(20.0).boundary)
         self.edge = shapely.STRtree(np.concatenate([_pieces(e) for e in self.edge])) if len(self.edge) else None
         self.area = w.extent.buffer(-1.5).difference(w.water.buffer(0.8, quad_segs=2))
         play = [a.poly for a in w.areas if a.cls in ("pitch", "playground")]
         if play:                                             # nothing stands on a sports field but its own goals
             self.area = self.area.difference(shapely.union_all(play).buffer(1.0, quad_segs=2))
+        decks = [d.outline.buffer(1.5) for d in getattr(getattr(w, "strata", None), "decks", ())]
+        if decks:                                            # crowns and lamps would come up through a bridge
+            self.area = self.area.difference(shapely.union_all(decks))
         shapely.prepare(self.road)
         shapely.prepare(self.area)
         self.items: list[tuple[str, float, float, float, float]] = []   # model, x, y, yaw, scale
@@ -208,36 +214,58 @@ def _streets(w, p, rng, pal, busy):
                 p.add(tree, x, y, chance[k, 0] * 6.283, 0.75 + 0.3 * chance[k, 1], room=3.5, same=10.0)
 
 
-def _junctions(p, graph):
-    """Signals on the far right corner of a junction, stop signs on the near right one."""
-    def corner(at, step, start):
-        """First point from `start` along `step` that is clear of the carriageway."""
-        pts = at + start + step * np.arange(0.0, 9.0, 0.4)[:, None]
-        ok = np.flatnonzero(p.clear(pts, wall=0.4, road=0.4))
-        return pts[ok[0]] if len(ok) else None
+def _junctions(p, w):
+    """Lights and stop signs at the junctions. North America hangs its lights beyond a crossing, elsewhere they stand at the stop line."""
+    found, beyond = junctions.find(w), -170 < w.lon0 < -52
 
-    for i in sorted(graph.signals):
-        arms = graph.junction[i]
-        for a in arms:
+    def corner(at, step):
+        """Points from `at` along `step` that are clear of the carriageway, the first ones."""
+        pts = at + step * np.arange(0.0, 9.0, 0.4)[:, None]
+        return pts[p.clear(pts, wall=0.4, road=0.4)][:8]
+
+    def put(model, at, step, travel, same):
+        for q in corner(at, step / max(np.hypot(*step), 1e-6)):
+            if p.add(model, *map(float, q), math.atan2(travel[1], travel[0]) - math.pi / 2, room=0.9, same=same):
+                break
+
+    lit = [j for j in found if j.signals]
+    for j in lit:
+        near = [o.point - j.point for o in lit if o is not j and np.hypot(*(o.point - j.point)) < 34 and any(x.road.oneway for x in o.arms)]
+        for a in j.arms:
             travel = -a.direction                      # of cars arriving through this arm
             right = np.array((travel[1], -travel[0]))
-            if not a.inbound:
+            if not a.inbound or any(v @ a.direction > 0.85 * np.hypot(*v) for v in near):
+                continue                               # between the halves of a divided street
+            model = "prop_traffic_01a" if a.road.width > 9 else "prop_traffic_01d"
+            edge = junctions.trim(a, j)
+            if beyond:
+                depth = max([v @ travel for v in near if abs(v @ right) < 14] or [0.0])
+                across = max([o.road.width for o in j.arms if abs(o.direction @ travel) < 0.7] or [6.0]) / 2
+                put(model, j.point + travel * (max(depth, 0.0) + across) + right * a.road.width / 2, travel + right, travel, 1.5)
+            elif a.free > edge:
+                put(model, j.point - travel * (edge + 0.5) + right * (a.road.width / 2 + 0.5), right, travel, 1.5)
+    for r, at, travel in w.midblock:                   # lights for people crossing between junctions
+        line = shapely.LineString(r.line)
+        q, o = (np.array(line.interpolate(float(np.clip(at + d, 0, line.length))).coords[0]) for d in (-1, 1))
+        u = (o - q) / max(np.hypot(*(o - q)), 1e-6)
+        for t in (u, -u):
+            if travel is None or t @ travel > 0:
+                right = np.array((t[1], -t[0]))
+                put("prop_traffic_01a" if r.width > 9 else "prop_traffic_01d", (q + o) / 2 + t * 2.0 + right * (r.width / 2 + 0.5), right, t, 1.5)
+    for j in found:
+        for a in j.arms:
+            if j.signals or a.control != "stop" or not a.inbound:
                 continue
-            across = max([b.width for b in arms if abs(b.direction @ travel) < 0.7] or [6.0]) / 2
-            q = corner(graph.xy[i], (travel + right) / math.sqrt(2), travel * across + right * a.width / 2)
-            if q is not None:
-                p.add("prop_traffic_01a" if a.width > 9 else "prop_traffic_01d", *q,
-                      math.atan2(travel[1], travel[0]) - math.pi / 2, room=1.0, same=1.5)
-    for i, arms in sorted(graph.junction.items()):
-        for a in arms:
-            if i in graph.signals or a.next not in graph.stops:
-                continue
-            travel = -a.direction
+            edge, travel = junctions.trim(a, j), -a.direction
+            back = a.sign_at if a.sign_at and edge < a.sign_at < edge + 14 else edge + 1.0
+            line = shapely.LineString(a.road.line)
+            q = np.array(line.interpolate(float(np.clip(a.at + a.way * back, 0, line.length))).coords[0])
             right = np.array((travel[1], -travel[0]))
-            across = max([b.width for b in arms if abs(b.direction @ travel) < 0.7] or [6.0]) / 2
-            q = corner(graph.xy[i], (right - travel) / math.sqrt(2), -travel * (across + 1.5) + right * (a.width / 2 + 0.5))
-            if q is not None:
-                p.add("prop_sign_road_01a", *q, math.atan2(travel[1], travel[0]) - math.pi / 2, room=0.8, same=3.0)
+            put("prop_sign_road_01a", q + right * (a.road.width / 2 + 0.6), right, travel, 3.0)
+    for r, at, travel, kind in w.exits:
+        if kind == "stop":
+            right = np.array((travel[1], -travel[0]))
+            put("prop_sign_road_01a", np.array(shapely.LineString(r.line).interpolate(at).coords[0]) + right * (r.width / 2 + 0.6), right, travel, 3.0)
 
 
 MAPPED = {"fire_hydrant": "prop_fire_hydrant_1", "bench": "prop_bench_01a", "waste_basket": "prop_bin_05a",
@@ -410,7 +438,12 @@ def place(w, graph) -> Placer:
             out[shops.query(shapely.points(xy), predicate="dwithin", distance=12.0)[0]] = True
         return out
 
-    _junctions(p, graph)
+    for x, y in getattr(w, "poles", ()):                     # signs of our own stand there already
+        p.grid.setdefault((int(x // 10), int(y // 10)), []).append((x, y, 0.8, "sign"))
+    _junctions(p, w)
+    for model, x, y, yaw in getattr(w, "pumps", ()):          # gas pumps stand on their islands, whatever is around
+        p.items.append((model, x, y, yaw, 1.0))
+        p.grid.setdefault((int(x // 10), int(y // 10)), []).append((x, y, 2.0, "pump"))
     _mapped(w, p, rng, pal)
     _streets(w, p, rng, pal, busy)
     for x, y in getattr(w, "planters", ()):                  # islands between parking bays
@@ -429,7 +462,7 @@ def build(w, graph, surface, origin, name: str, props: bool = True, cars: bool =
     w.placed = [(MODELS[i[0]].kind, *i, MODELS[i[0]].height) for i in p.items]       # for the preview
     if props and p.items:
         xy = np.array([(i[1], i[2]) for i in p.items])
-        z = surface(xy[:, 0], xy[:, 1])
+        z = surface(xy[:, 0], xy[:, 1]) + np.array([0.14 if MODELS[i[0]].kind == "pump" else 0.0 for i in p.items])
         # a trunk on a slope must not show a gap on the downhill side
         ring = np.array([surface(xy[:, 0] + dx, xy[:, 1] + dy) for dx, dy in ((0.4, 0), (-0.4, 0), (0, 0.4), (0, -0.4))])
         drop = z - ring.min(0)

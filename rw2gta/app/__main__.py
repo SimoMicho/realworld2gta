@@ -63,8 +63,29 @@ def run(data: Path) -> None:
     app.cancel()
 
 
+def writable(folder: Path) -> bool:
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        probe = folder / f"probe{os.getpid()}"
+        probe.mkdir()
+        probe.rmdir()
+        return True
+    except OSError:
+        return False
+
+
+def data_folder() -> Path:
+    """Where maps and downloads go. Windows gives programs that start from some folders no right to write to the user's
+    own data folder (a folder that is shared with Claude is one of them); then everything stays beside the app."""
+    if os.environ.get("RW2GTA_DATA"):
+        return Path(os.environ["RW2GTA_DATA"])
+    usual = Path(os.environ.get("LocalAppData") or Path.home()) / "RealWorld2GTA"
+    beside = Path(__file__).resolve().parents[2] / "data"
+    return usual if writable(usual) or not writable(beside) else beside
+
+
 def main() -> None:
-    data = Path(os.environ.get("RW2GTA_DATA") or Path(os.environ.get("LocalAppData") or Path.home()) / "RealWorld2GTA")
+    data = data_folder()
     data.mkdir(parents=True, exist_ok=True)
     if sys.platform == "win32":                              # pythonw has no console: keep what it says in a file
         sys.stdout = sys.stderr = open(data / "app.log", "a", encoding="utf-8", buffering=1)

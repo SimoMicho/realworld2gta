@@ -27,13 +27,13 @@ Generated maps are stored in `%LocalAppData%\RealWorld2GTA`.
     pip install -r requirements.txt
     python -m rw2gta.app                                              # the app
     python devtools/generate.py 46.1885 -123.8313 1500 out            # only the pipeline
-    python tests/test_ground.py                                       # also test_buildings, test_life, test_app
+    python tests/test_ground.py                                       # also test_roads, test_buildings, test_life, test_look, test_app
     python tools/build_windows.py dist                                # portable Windows app, built on Linux
 
 | Part | Files in `rw2gta/` |
 |---|---|
-| Map data | `overture.py`, `world.py` |
-| Ground, streets, water, bridges | `terrain.py`, `ground.py`, `roads.py`, `bridges.py`, `textures.py` |
+| Map data | `overture.py`, `osm.py`, `world.py` |
+| Ground, streets, water, bridges | `terrain.py`, `ground.py`, `lanes.py`, `junctions.py`, `roads.py`, `signs.py`, `bridges.py`, `textures.py` |
 | Buildings | `styles.py`, `plans.py`, `elevations.py`, `roofs.py`, `facades.py`, `buildings.py` |
 | Living world | `props.py`, `traffic.py`, `navmesh.py`, `life.py` |
 | Game files | `export.py`, `rsc.py`, `rpfedit.py`, `game.py` |
@@ -43,6 +43,9 @@ How the formats work and what was verified inside the game is written down in [r
 
 ## Data and licences
 
-Map data © OpenStreetMap contributors and Overture Maps Foundation (ODbL). Elevation: Terrain Tiles (Mapzen/Tilezen).
+Map data © OpenStreetMap contributors and Overture Maps Foundation (ODbL). Lane data: OpenStreetMap
+planet file on the AWS Open Data registry; single road signs: Overpass API. Building heights without a mapped one:
+GlobalBuildingAtlas (Zhu et al. 2025). Roofs in the USA: laser scans of the USGS 3D Elevation Program (public domain).
+Elevation: Terrain Tiles (Mapzen/Tilezen).
 Place search: Nominatim. If you share a map, keep this attribution. Bundled software is listed in [LICENSES.md](LICENSES.md).
 No Rockstar files are included or copied; trees and street furniture are placed by name and come from your own game.

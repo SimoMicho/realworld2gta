@@ -33,6 +33,12 @@ class Deck:
             self.half = self.edge = edge
             self.outline = strip(self.road.line, 0, self.line.length, 0, 2 * edge + 0.5)
 
+    def walk_to(self, edge: float) -> None:
+        """Pavements out to this distance from the middle."""
+        if edge > self.edge:
+            self.walk, self.edge = edge - self.half, edge
+            self.outline = strip(self.road.line, 0, self.line.length, 0, 2 * edge + 0.5)
+
     def z(self, x, y):
         at = shapely.line_locate_point(self.line, shapely.points(x, y))
         return np.interp(at, stations(self.road.line), self.road.z)
@@ -49,6 +55,15 @@ def decks(w: World) -> list[Deck]:
             if o.line.intersection(around).length > 0.75 * o.line.length and o.line.length > 0.6 * d.line.length:
                 side = shapely.distance(d.line, shapely.points(o.line.segmentize(4.0).coords))
                 d.widen(float(np.median(side)) + o.edge)
+                found.remove(o)
+    # and so are those of a road bridge: they become its own pavement instead of planks hanging beside it
+    for d in [d for d in found if d.road.drivable]:
+        around = d.line.buffer(d.edge + 7.5, cap_style="flat")
+        for o in [o for o in found if not o.road.drivable and o.half < 2.5]:
+            if abs(o.road.level - d.road.level) < 2 and o.line.intersection(around).length > 0.7 * o.line.length:
+                side = float(np.median(shapely.distance(d.line, shapely.points(o.line.segmentize(4.0).coords))))
+                if o.line.length > 0.6 * d.line.length:
+                    d.walk_to(side + o.half)
                 found.remove(o)
     out = []
     for d in sorted(found, key=lambda d: -d.edge):
@@ -127,6 +142,36 @@ def build(w: World, strata, tiles, out: list[MeshBuilder]) -> None:
                 for side in (d.edge - 0.05, 0.05 - d.edge):
                     _railing(out[tile], offset(line, side), z, s, k)
         _pillars(w, strata, d, tree, out)
+        _abutments(w, strata, d, tree, out)
+
+
+def _abutments(w, strata, d, tree, out, thick=1.4):
+    """Solid ends: where the ground beside a road falls away, a deck must not stop in mid-air."""
+    length = d.line.length
+    if length < 4 * thick:
+        return
+    others = [o for o in strata.decks if o is not d]
+    for end, way in ((0.0, 1), (length, -1)):
+        a, b = (np.array(d.line.interpolate(end + way * t).coords[0]) for t in (-0.0, thick))
+        if any(o.outline.distance(shapely.Point(a)) < 0.3 and abs(float(o.z(*a)) - float(d.z(*a))) < 1 for o in others):
+            continue                                         # the next span goes on from here
+        f = (b - a) / max(np.hypot(*(b - a)), 1e-6)
+        side = np.array((-f[1], f[0])) * (d.edge + 0.25)
+        c = np.array([a + side, a - side, b - side, b + side])                 # counter-clockwise from above or reversed, put right below
+        if shapely.linearrings(np.vstack((c, c[:1]))).is_ccw:
+            c = c[::-1]
+        ground = strata.z(*np.vstack((c, (c + np.roll(c, 1, 0)) / 2)).T)
+        top = d.z(*c.T) - d.depth + 0.03
+        home = tree.query(shapely.Point((a + b) / 2), predicate="intersects")
+        if not len(home) or (top - ground[:4]).max() < 0.15:
+            continue
+        if np.isin(strata.kinds[strata.label(*c.T)], (1,)).any() and (top - ground[:4]).max() > 2.0:
+            continue                                         # a road runs right below
+        low = float(ground.min()) - 0.6
+        for i in range(4):
+            p, q = c[i], c[(i + 1) % 4]
+            u, v = float(np.hypot(*(q - p))) / 4, (max(top) - low) / 4
+            out[home[0]].quad("wall", (*q, low), (*p, low), (*p, top[i]), (*q, top[(i + 1) % 4]), (0, 0), (u, v), collide="CONCRETE")
 
 
 def _loft(mb, mat, col, p, q, s, v0, v1, k):

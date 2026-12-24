@@ -17,6 +17,10 @@ from .traffic import cover
 LIFT = 0.012
 FRINGE, GUTTER = 0.34, 0.75          # how far they reach over the hard side, in metres
 FRINGE_LONG, GUTTER_LONG = 2.4, 4.0  # metres per repeat
+COURSE, SEAM, DUST, FOOT = 0.26, 0.34, 1.1, 0.5     # whole width of what lies on the border of two materials; reach of dirt at a wall
+HARD = ("road", "lot", "parking", "sidewalk", "paving", "cobble", "concrete", "drive", "court_blue", "court_green", "court_red")
+STONES = ("cobble", "paving")
+LOOSE = ("gravel", "dirt", "sand", "bark")
 
 
 # ---------------------------------------------------------------- pictures (RGBA)
@@ -93,7 +97,53 @@ def _stains(r):
     return np.vstack((np.hstack(c[:2]), np.hstack(c[2:])))
 
 
-PICTURES = {"d_fringe": _fringe, "d_gutter": _gutter, "d_stains": _stains}
+def _course(r):
+    """One row of worn setts, as laid along the edge of a stone street, in a line of dirt."""
+    w, h, n = 512, 64, 14
+    out = np.zeros((h, w, 4))
+    y, x = np.mgrid[0:h, 0:w]
+    out[..., :3] = (58, 53, 46)
+    out[..., 3] = 150 * np.clip(1.25 - np.abs(y / (h - 1) - 0.5) * 2.5 + 0.2 * _strip(r, h, w, 3), 0, 1)
+    ends = np.arange(n + 1) * w / n + np.concatenate(([0], r.uniform(-3, 3, n - 1), [0]))
+    grain = _strip(r, h, w, 1.2)
+    for a, b in zip(ends, ends[1:]):
+        tone = np.array((128, 122, 113)) * r.uniform(0.82, 1.12)
+        edge = np.minimum(np.minimum(x - a, b - 1 - x) - 1.5, np.minimum(y - 9, h - 10 - y) + r.uniform(-1.5, 1.5))
+        k = np.clip(edge / 2.0, 0, 1)[..., None]
+        out[..., :3] = out[..., :3] * (1 - k) + k * (tone * np.clip(0.72 + edge / 22, 0.72, 1)[..., None] + 7 * grain[..., None])
+        out[..., 3] = np.maximum(out[..., 3], k[..., 0] * 255)
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
+def _seam(r):
+    """A joint filled with dirt, fading out to both sides."""
+    h, w = 64, 512
+    y = np.abs(np.linspace(-1, 1, h))[:, None]
+    line = np.clip(1 - np.abs(np.linspace(-1, 1, h)[:, None] - 0.12 * _strip(r, 1, w, 9)) / 0.16, 0, 1)
+    soft = np.clip(1 - y, 0, 1) ** 1.3 * np.clip(0.5 + 0.3 * _strip(r, h, w, 6), 0, 1)
+    return np.dstack((np.full((h, w, 3), (50.0, 46, 40)) + 6 * _strip(r, h, w, 2)[..., None], np.clip(line * 200 + soft * 120, 0, 235))).clip(0, 255).astype(np.uint8)
+
+
+def _dust(r):
+    """Loose grains that strayed over the edge, denser at the middle."""
+    h, w = 128, 512
+    y = np.abs(np.linspace(-1, 1, h))[:, None]
+    fade = np.clip(1 - y, 0, 1)
+    cloud = np.clip(fade ** 1.2 * (0.75 + 0.35 * _strip(r, h, w, 10)), 0, 1)
+    grain = (r.random((h, w)) < 0.5 * fade ** 1.5)
+    rgb = np.array((136, 122, 98)) + 16 * _strip(r, h, w, 1.0)[..., None]
+    return np.dstack((rgb, np.clip(cloud * 150 + grain * 95 * fade, 0, 240))).clip(0, 255).astype(np.uint8)
+
+
+def _foot(r):
+    """Splashed dirt along the foot of a wall."""
+    h, w = 64, 512
+    fade = np.linspace(1, 0, h)[:, None] ** 1.8
+    a = np.clip(0.7 + 0.3 * _strip(r, h, w, 12) + 0.1 * _strip(r, h, w, 2), 0, 1) * fade
+    return np.dstack((np.full((h, w, 3), (44.0, 40, 35)) + 5 * _strip(r, h, w, 4)[..., None], a * 170)).clip(0, 255).astype(np.uint8)
+
+
+PICTURES = {"d_fringe": _fringe, "d_gutter": _gutter, "d_stains": _stains, "d_course": _course, "d_seam": _seam, "d_dust": _dust, "d_foot": _foot}
 
 
 def texture(name: str) -> np.ndarray:
@@ -134,6 +184,74 @@ def _strips(w, mat, a, b, side, wide, repeat, keep, put, rng):
     if side < 0:
         pos, uv = pos[:, ::-1], uv[:, ::-1]
     put(mat, pos[ok], uv[ok])
+
+
+def _rows(w, mat, a, b, wide, repeat, put, rng):
+    """A band of `wide` metres along the middle of a border, its quads mitred so that no gap opens at a bend."""
+    d = b - a
+    ln = np.hypot(*d.T)
+    ok = ln > 0.05
+    a, b, d, ln = a[ok], b[ok], d[ok], ln[ok]
+    if not len(a):
+        return
+    n = np.column_stack((-d[:, 1], d[:, 0])) / ln[:, None]
+    key = lambda p: [tuple(q) for q in np.round(p, 2)]
+    ends: dict[tuple, list] = {}
+    for i, (p, q) in enumerate(zip(key(a), key(b))):
+        ends.setdefault(p, []).append(i)
+        ends.setdefault(q, []).append(i)
+
+    def mitre(p):
+        out = n * 1.0
+        for i, k in enumerate(key(p)):
+            mate = ends[k]
+            if len(mate) == 2:
+                m = n[mate[0]] + n[mate[1]]
+                size = np.hypot(*m)
+                if size > 1.2:                                   # a sharper corner keeps its square ends
+                    out[i] = m / size / (size / 2)
+        return out * wide / 2
+    na, nb = mitre(a), mitre(b)
+    corner = np.stack((a - na, b - nb, b + nb, a + na), 1)
+    z = w.surface(*corner.reshape(-1, 2).T).reshape(-1, 4)
+    ok = np.ptp(z, axis=1) < 0.05 + 0.2 * ln                     # both sides lie flush
+    start = rng.random(len(a))
+    u0, u1 = start, start + ln / repeat
+    uv = np.stack([np.column_stack(q) for q in ((u0, 0 * u0 + 1), (u1, 0 * u0 + 1), (u1, 0 * u0), (u0, 0 * u0))], 1)
+    if ok.any():
+        put(mat, np.dstack((corner, z + LIFT * 1.3))[ok], uv[ok])
+
+
+def _borders_between(w, put, rng):
+    """Something to look at where two flat materials meet: setts beside stone, dust beside loose ground, else a dirty joint."""
+    shape = {m: g for m, g in w.ground.items() if m in HARD + LOOSE and not g.is_empty}
+    have = [m for m in HARD + LOOSE if m in shape]
+    for m in have:
+        shapely.prepare(shape[m])
+    rank = {m: 0 if m in STONES else 1 if m in LOOSE else 2 for m in have}
+    order = sorted(have, key=lambda m: (rank[m], HARD.index(m) if m in HARD else 0))
+    for i, m in enumerate(order):
+        rest = order[i + 1:]
+        if not rest or m in ("parking",):
+            continue
+        a, b = _borders(shape[m], 2.5)
+        if not len(a):
+            continue
+        d = b - a
+        n = np.column_stack((d[:, 1], -d[:, 0])) / np.maximum(np.hypot(*d.T), 1e-9)[:, None]       # away from the material
+        out = (a + b) / 2 + n * 0.1
+        other = np.full(len(a), "", object)
+        for q in rest:
+            if {m, q} <= {"road", "lot", "parking"}:
+                continue
+            free = other == ""
+            other[free & shapely.contains_xy(shape[q], out[:, 0], out[:, 1])] = q
+        loose = np.isin(other, LOOSE) | (m in LOOSE) & (other != "")
+        stone = (other != "") & ~loose & ((m == "cobble") | (m == "paving") & np.isin(other, ("road", "lot", "parking", "concrete", "drive")))
+        seam = (other != "") & ~loose & ~stone
+        for mat, k, wide, repeat in (("d_dust", loose, DUST, 3.0), ("d_course", stone, COURSE, 3.0), ("d_seam", seam, SEAM, 4.0)):
+            if k.any():
+                _rows(w, mat, a[k], b[k], wide, repeat, put, rng)
 
 
 def _stain_quads(w, put, rng):
@@ -196,6 +314,16 @@ def build(w, tiles, meshes) -> None:
 
     if not lawn.is_empty:
         _strips(w, "d_fringe", *_borders(lawn, 3.0), -1, FRINGE, FRINGE_LONG, beside, put, rng)
+    _borders_between(w, put, rng)
+    walls = [b.poly for b in w.buildings if b.min_height < 2 and getattr(b, "special", "") != "canopy"]
+    if walls:                                                # dirt where walls stand on hard ground
+        ground = cover(w, *HARD)
+        shapely.prepare(ground)
+
+        def open_ground(mid, n):
+            q = mid + n * 0.2
+            return shapely.contains_xy(ground, q[:, 0], q[:, 1])
+        _strips(w, "d_foot", *_borders(shapely.union_all(walls), 4.0), -1, FOOT, GUTTER_LONG, open_ground, put, rng)
     if not road.is_empty:
         _strips(w, "d_gutter", *_borders(road, 5.0), 1, GUTTER, GUTTER_LONG, kerb, put, rng)
         _stain_quads(w, put, rng)

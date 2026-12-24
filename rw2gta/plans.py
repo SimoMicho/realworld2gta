@@ -10,7 +10,7 @@ import shapely
 from shapely.geometry import LineString, Point, Polygon
 from shapely.geometry.polygon import orient
 
-from . import roofs
+from . import roofs, supports
 from .shapes import offset_ok
 from .styles import Look, region, seed, style
 from .world import STREETS, Building, World
@@ -31,6 +31,7 @@ class Edge:
     blank: float                                             # a neighbour covers the wall up to here
     convex: tuple[bool, bool] = (True, True)
     front: bool = False
+    shops: list = dataclasses.field(default_factory=list)    # (metres along the wall, use) of the businesses behind it
 
     @property
     def length(self) -> float:
@@ -67,6 +68,8 @@ class Plan:
     attic: list[np.ndarray] | None = None                    # upper outline of a steep zinc storey on top
     door: float | None = None                                # entrance, metres along the front wall (set by `yards`)
     garage: tuple[float, float] | None = None                # middle and width of a garage door in the front wall
+    posts: list = dataclasses.field(default_factory=list)    # pillars and stair cores below a raised building (supports.design)
+    cores: list = dataclasses.field(default_factory=list)
 
     def basements(self, edge: Edge) -> int:
         """Storeys a slope exposes below the floor level on one side."""
@@ -76,7 +79,32 @@ class Plan:
 
     def shops(self, edge: Edge) -> bool:
         """Shopfronts face the street, but not up a long flight of steps."""
-        return self.kind == "commercial" and (edge.front or edge.street < 16) and edge.length > 2.6 and abs(sum(edge.ground)) < 2.6
+        if self.raised or edge.length < 2.6 or edge.ground[1] > 1.6 or edge.ground[0] < -9:
+            return False
+        if self.kind == "commercial" and self.b.use != "garage":
+            return edge.front or edge.street < 16
+        return bool(edge.shops)
+
+    def level_shops(self, edge: Edge) -> bool:
+        """The same for the far version, which has shops only where the street is level with the floor."""
+        return abs(sum(edge.ground)) < 2.6 and self.shops(edge)
+
+    def units(self, edge: Edge) -> list[tuple[float, float, str]]:
+        """Shop units along a wall: (start, end, use). Use is "" for a unit without a known business and "-" for a
+        stretch of a house with flats that is no shop at all."""
+        ln, shared = edge.length, self.rnd()
+        n = max(1, round(ln / shared.uniform(6.0, 8.5)))
+        if self.b.use in ("supermarket", "cinema") or self.b.use == "fuel":
+            n = max(1, round(ln / 30))
+        wide, uses = ln / n, ["" if self.kind == "commercial" else "-"] * n
+        for s, use in sorted(edge.shops):
+            free = [i for i in range(n) if uses[i] in ("", "-")]
+            if not free:
+                break
+            uses[min(free, key=lambda i: abs((i + 0.5) * wide - s))] = use
+        if self.b.use in ("supermarket", "cinema", "fuel") and (edge.front or not edge.shops):
+            uses[n // 2] = "convenience" if self.b.use == "fuel" else self.b.use
+        return [(i * wide, (i + 1) * wide, use) for i, use in enumerate(uses)]
 
     def rnd(self, salt=0) -> random.Random:
         return random.Random(self.seed * 31 + salt)
@@ -94,6 +122,8 @@ class Site:
                 x, y = np.asarray(b.poly.exterior.coords).T
                 self.base[b.parent] = max(self.base.get(b.parent, -math.inf), float(np.max(w.height(x, y))) + 0.2)
         self.tree = shapely.STRtree(self.polys)
+        self.levels = {id(w.buildings[i]): z for i, z in supports.base_levels(w).items()}
+        self._ways = None
         streets = [r for r in w.roads if r.cls in STREETS and not r.tunnel and len(r.line) > 1] or \
                   [r for r in w.roads if r.drivable and len(r.line) > 1]
         self.lines = [LineString(r.line) for r in streets]
@@ -111,6 +141,15 @@ class Site:
             return True
         near = self.roads.query(poly.buffer(9))
         return all(self.lines[i].distance(poly) > self.widths[i] / 2 + street_gap for i in near)
+
+    def passages(self, poly):
+        """Roads and paths below a raised building, where no pillar may stand. None if there are none."""
+        if self._ways is None:
+            lines = [LineString(r.line) for r in self.w.roads if not r.tunnel and len(r.line) > 1]
+            self._ways = lines, [r.width / 2 for r in self.w.roads if not r.tunnel and len(r.line) > 1], shapely.STRtree(lines)
+        lines, half, tree = self._ways
+        hit = tree.query(poly, predicate="intersects")
+        return shapely.union_all([lines[i].buffer(half[i] + 0.7) for i in hit]) if len(hit) else None
 
     def neighbour_top(self, me: Building, p) -> float:
         """Roof height (above ground) of another building at a point, 0 if there is none."""
@@ -193,6 +232,19 @@ def _front(edges: list[Edge], b: Building, kind: str) -> Edge:
     return max(edges, key=score)
 
 
+def _settle(b: Building, edges: list[Edge]) -> None:
+    """Put the businesses of a building behind the closest wall that faces a street."""
+    walls = [e for e in edges if (e.front or e.street < 16) and e.blank < 1 and e.length > 2.6]
+    for x, y, use in b.shops if walls else ():
+        if use in ("school", "court", "hospital", "station", "fire"):    # these are no shops, whatever the register says
+            continue
+        def away(e):
+            t = float(np.clip((np.array((x, y)) - e.a) @ (e.b - e.a) / e.length ** 2, 0, 1))
+            return float(np.hypot(*(e.a + (e.b - e.a) * t - (x, y)))), t
+        e = min(walls, key=lambda e: away(e)[0])
+        e.shops.append((away(e)[1] * e.length, use))
+
+
 def _massing(poly, look: Look, height: float, levels: list[float], rnd: random.Random):
     """[(polygon, first storey, last storey)] with setbacks for tall buildings."""
     n = len(levels) - 1
@@ -226,11 +278,13 @@ def all_plans(w: World, progress=lambda *_: None) -> tuple[Site, list[Plan]]:
 
 
 def make(site: Site, b: Building) -> Plan | None:
+    if b.special:
+        return None
     poly = orient(b.poly.simplify(0.3), 1.0)
     if poly.is_empty or poly.geom_type != "Polygon" or poly.area < 5:
         return None
     w, kind = site.w, _kind(b)
-    where = region(w.lat0, w.lon0)
+    where = region(w.lat0, w.lon0, w)
     gen = seed(b)
     number = int(gen.integers(1 << 31))
     rnd = random.Random(number)
@@ -247,12 +301,16 @@ def make(site: Site, b: Building) -> Plan | None:
         half = math.sqrt(poly.area) / 2
         high = min(b.roof_height or half * {"onion": 1.8, "pyramidal": 0.8}.get(b.roof_shape, 1.0), b.height - b.min_height - 2.6)
         crown = (b.roof_shape, high) if high > 0.8 else None
-    steep = not crown and look.roof == "mansard" and kind not in ("shed", "religious", "industrial") and 4 <= b.floors <= 9 and b.height < 34
+    scan = b.scan if b.scan and not crown and not b.parent else None        # the roof as a laser saw it
+    if scan and scan.shape:
+        look.roof, look.pitch = scan.shape, scan.pitch or look.pitch
+    steep = not crown and not (scan and scan.shape) and look.roof == "mansard" and kind not in ("shed", "religious", "industrial") and 4 <= b.floors <= 9 and b.height < 34
     attic = [offset_ok(r, [0.0 if e.blank > b.height - 4.5 else -ATTIC[0] for e in ee]) for r, ee in
              zip(rings, [edges, *(site.edges(b, r, 0.0) for r in rings[1:])])] if steep else [None]
     attic = None if any(r is None for r in attic) or Polygon(attic[0]).area < 40 or not Polygon(attic[0], attic[1:]).is_valid else attic
     pitched = look.roof != "flat" and not attic and not crown and not poly.interiors and b.floors <= 6 and \
-        (span < 15 or kind in ("industrial", "religious")) and b.height < 24
+        (span < (26 if where in ("alps", "nordic", "europe", "balkan") and poly.area < 1300 else 15) or kind in ("industrial", "religious")) and b.height < 24 or \
+        bool(scan and scan.shape in ("gable", "hip", "shed") and not poly.interiors)
     # landmarks have their roofs mapped with their real height, often as a part of its own on top of the walls
     mapped = bool(b.parent) and b.roof_shape in MAPPED_ROOFS and 1.5 < b.roof_height <= b.height - b.min_height + 0.1 and not poly.interiors
     if mapped:
@@ -269,7 +327,9 @@ def make(site: Site, b: Building) -> Plan | None:
             ridge = np.array(((p.b - p.a)[1], -(p.b - p.a)[0])) / p.length
         elif kind == "religious":
             ridge = np.array((along[1], -along[0]))
-        limit = b.roof_height if mapped else 9.0 if kind == "religious" else 5.5
+        if scan and scan.ridge and look.roof != "shed":
+            ridge = np.array(scan.ridge)
+        limit = b.roof_height if mapped else max(scan.top - scan.eave, 0.5) * 1.35 if scan and scan.shape else 9.0 if kind == "religious" else 7.0 if span > 15 else 5.5
         pitch = 20.0 if mapped else look.pitch                # as steep as it takes to reach the limit
         end = look.roof if look.roof in ("hip", "halfhip") else "hip" if look.roof == "mansard" else "gable"
         got = roofs.wings(rings[0], pitch, end, limit, ridge) if look.roof != "shed" else None
@@ -294,11 +354,11 @@ def make(site: Site, b: Building) -> Plan | None:
     z = max((max(ends) if kind in HOMELY else 0.7 * max(ends) + 0.3 * min(ends)) + raise_, hi + 0.1 - (0.9 if kind in HOMELY else 1.8))
     if kind == "shed" and poly.area < 40:                     # small enough to stand in the slope instead of on top of it
         z = min(z, (lo + hi) / 2 + 0.1)
-    raised = b.min_height > 2.2
+    raised = b.min_height > supports.RAISED
     if b.parent:
         z = site.base[b.parent]
     if raised:
-        z = (site.base[b.parent] if b.parent else lo) + b.min_height
+        z = site.base[b.parent] + b.min_height if b.parent else site.levels.get(id(b), lo + b.min_height)
 
     parapet = 0.0 if look.roof != "flat" else 0.35 if kind in ("house", "shed") else 0.9 if kind in ("commercial", "civic") else 0.7
     if attic:
@@ -314,7 +374,9 @@ def make(site: Site, b: Building) -> Plan | None:
         height = max(total - parapet - (ATTIC[1] if attic else crown[1] if crown else 0.0), 2.5)
     if mapped and rise:
         height = max(total - rise, 0.3)
-    levels = _levels(kind, height, b.floors - bool(attic)) if height > 2 else [0.0, height]
+    if scan and scan.shape:                                   # eaves where they were measured, whatever the floor level is
+        height = max(scan.eave - max(z - (lo + hi) / 2, 0.0) - (parapet if not rise else 0.0), 2.3)
+    levels = _levels("commercial" if b.shops and kind == "apartments" else kind, height, b.floors - bool(attic)) if height > 2 else [0.0, height]
     tiers = []
     body = Polygon(rings[0], rings[1:]) if not wings else None
     for part, i0, i1 in (_massing(body, look, height, levels, rnd) if body is not None else [(None, 0, len(levels) - 1)]):
@@ -328,12 +390,17 @@ def make(site: Site, b: Building) -> Plan | None:
                 e.blank = math.inf
         tiers.append(Tier(rr, ee, levels[i0:i1 + 1]))
     _front(tiers[0].edges[0], b, kind).front = True
+    _settle(b, tiers[0].edges[0])
     for wg in wings:                                          # no overhang into a neighbour
         ends = [(wg.b0 + wg.a0) / 2, (wg.b1 + wg.a1) / 2]
         d = (ends[1] - ends[0]) / max(np.linalg.norm(ends[1] - ends[0]), 0.1)
         wg.party = (site.neighbour_top(b, ends[0] - d * 0.45) > 0, site.neighbour_top(b, ends[1] + d * 0.45) > 0)
     if party or kind == "shed":
         look.over = min(look.over, 0.2)
-    return Plan(b, kind, look, where, number, z, lo - z, tiers, wings, sheet, parapet, raised, crown, attic)
+    plan = Plan(b, kind, look, where, number, z, lo - z, tiers, wings, sheet, parapet, raised, crown, attic)
+    if raised:
+        long = max(edges, key=lambda e: e.length)
+        plan.posts, plan.cores = supports.design(site, b, poly, (long.b - long.a) / max(long.length, 0.1))
+    return plan
 
 

@@ -6,17 +6,17 @@ import zlib
 from pathlib import Path
 
 import numpy as np
-from shapely import union_all
+from shapely import contains_xy, union_all
 from shapely.geometry import Polygon, box
 from shapely.affinity import rotate, translate
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fivefury import read_ydr, read_ytd  # noqa: E402
 
-from rw2gta import buildings, facades, pipeline, rsc, styles  # noqa: E402
+from rw2gta import buildings, facades, lidar, pipeline, roofs, rsc, styles  # noqa: E402
 from rw2gta.export import Asset, export  # noqa: E402
 from rw2gta.textures import to_gta  # noqa: E402
-from rw2gta.world import DEFAULT_FLOORS, Building, Road, World  # noqa: E402
+from rw2gta.world import DEFAULT_FLOORS, Area, Building, Road, World  # noqa: E402
 
 KINDS = {"house": (10, 13, 6), "apartments": (18, 14, 14), "commercial": (16, 20, 8), "office": (30, 26, 70), "industrial": (30, 40, 8),
          "civic": (28, 18, 12), "religious": (12, 26, 11), "shed": (4, 6, 2.8)}
@@ -28,7 +28,8 @@ SHAPES = {
     "odd": lambda a, b: Polygon([(0, 0), (a, 0), (a * 1.2, b * 0.6), (a * 0.5, b), (0, b * 0.7)]),
 }
 ROOF_SHAPES = ("", "gabled", "hipped", "half_hipped", "gambrel", "mansard", "skillion", "flat", "dome", "onion", "pyramidal")
-PLACES = {"us": (46.2, -123.8), "us_sw": (34.0, -118.0), "uk": (52.5, -1.5), "europe": (49.9, 10.9), "france": (48.85, 2.35), "med": (41.9, 12.5), "nordic": (60.0, 15.0), "asia": (35.7, 139.7), "flat": (-23.0, -46.0)}
+PLACES = {"us": (46.2, -123.8), "us_sw": (34.0, -118.0), "uk": (52.5, -1.5), "europe": (49.9, 10.9), "france": (48.85, 2.35), "med": (41.9, 12.5), "nordic": (60.0, 15.0), "asia": (35.7, 139.7), "flat": (-23.0, -46.0), "us_midwest": (42.0, -88.0),
+          "us_mountain": (39.2, -106.8), "alps": (47.5, 13.6), "balkan": (50.0, 20.0), "desert": (24.7, 46.7), "tropic": (6.5, 3.4)}
 
 
 def world(place="us", roof_shapes=("",), kinds=tuple(KINDS)) -> World:
@@ -105,7 +106,7 @@ def test_all_places():
 
 
 def test_styles_name_real_materials():
-    for region, kinds in styles.REGIONS.items():
+    for region, kinds in {**styles.REGIONS, **styles.US_PARTS}.items():
         for kind, table in kinds.items():
             for field, options in {**styles.GENERIC[kind], **table}.items():
                 assert field in styles.Look.__dataclass_fields__, (region, kind, field)
@@ -118,6 +119,35 @@ def test_deterministic():
     a, b = (buildings.build(w := world(), [w.extent])[0] for _ in range(2))
     for x, y in zip(a.merged(), b.merged()):
         assert x[0] == y[0] and np.array_equal(x[2], y[2])
+
+
+def test_laser_roofs():
+    """The roof a laser would see is found again, also when the footprint lies a metre off."""
+    rnd = np.random.default_rng(1)
+    poly = rotate(box(0, 0, 14, 9), 20, origin=(0, 0))
+    ring = np.asarray(poly.exterior.coords)[:-1]
+    xy = rnd.uniform((-4, 0), (14, 14), (3000, 2))
+    xy = xy[contains_xy(poly, *xy.T)]
+    for shape in ("gable", "hip"):
+        h = 3.0 + lidar._over(roofs.wings(ring, 0.5, shape, 99.0)[1], xy) + rnd.normal(0, 0.03, len(xy))
+        got = lidar.fit(poly, xy + (0.9, 0.0), h)
+        assert got.shape == shape and abs(got.eave - 3.0) < 0.4 and abs(got.pitch - 0.5) < 0.1, got
+    flat = lidar.fit(poly, xy, 6 + rnd.normal(0, 0.03, len(xy)))
+    assert flat.shape == "flat" and abs(flat.eave - 6) < 0.1, flat
+
+
+def test_raised_and_special():
+    """Buildings above the ground stand on something, and everything that is no house is drawn in both versions."""
+    w = world()
+    w.buildings = [Building("up", box(-20, -14, 20, 0), 20.0, 4, "civic", True, min_height=6.0)]
+    for i, kind in enumerate(("canopy", "tank", "greenhouse", "carpark", "stadium", "stand")):
+        w.buildings.append(Building(kind, box(-330 + 110 * i, 100, -240 + 110 * i, 170), 9.0, 2, "industrial", True, special=kind))
+    w.areas = [Area(box(125, 114, 185, 156), "pitch")]
+    tiles = [b.poly.buffer(0.01) for b in w.buildings]
+    near, far = buildings.build(w, tiles), buildings.build_lod(w, tiles)
+    assert w.building_plans[1][0].posts, "nothing holds the building up"
+    for b, n, f in zip(w.buildings, near, far):
+        assert n.parts and f.parts and all(c for _, c in f.parts), b.id
 
 
 def test_files():

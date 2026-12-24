@@ -7,6 +7,7 @@ None of this ships with the app. These are quick scripts, kept because they answ
 | Script | Shows |
 |---|---|
 | `shots.sh VIEWS [n]` | four pictures of a map from the app's preview |
+| `plan.py LAT LON SIZE OUT.png [CACHE] [X Y WIDTH]` | plan from above with lane counts, lights and signs, without generating |
 | `ground_heights.py LAT LON SIZE` | bridge ends, coast heights and steep spots (needs a place with water) |
 | `navmesh_kinds.py LAT LON SIZE` | ground area per kind of navmesh |
 | `ynv_density.py <map>` | ped density in the written navmesh files |
