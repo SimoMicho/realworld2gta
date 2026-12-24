@@ -93,6 +93,7 @@ class Building:
     model: str = ""             # shared by houses of one design in different colours, see `streets`
     era: str = ""               # old | postwar | ranch | estate
     seen_from_above: bool = False    # the roof colour comes from an aerial photo
+    wall_seen: tuple = ()       # wall colour in a street photo
     scan: object = None         # lidar.Scan: the roof as a laser saw it
     special: str = ""           # not a building with walls and windows, see `special`
 
@@ -119,9 +120,10 @@ class Options:
     detail: float = 300.0       # metres up to which buildings show their full detail
     plants: int = 9000
     cars: int = 300             # parking places that can hold a car
+    rooms: int = 160            # places one can walk into at most, 0 for none
 
 
-QUALITY = {o.name: o for o in (Options("performance", 180.0, 4000, 150), Options(), Options("high", 450.0, 14000, 600))}
+QUALITY = {o.name: o for o in (Options("performance", 180.0, 4000, 150, 60), Options(), Options("high", 450.0, 14000, 600, 320))}
 
 
 class World:
@@ -143,6 +145,7 @@ class World:
         self.strata = None                      # ground.Strata, set by ground.build
         self.place = ""
         self.z_shift = 0.0
+        self.credits: list[str] = []           # sources that want to be named, besides the map data
         self.dem = np.zeros((2, 2))
         self.dem_step = 1.0
         self.land = self.bed = self.water_z = None  # grids like dem: dry ground, water bed, water surface (terrain.grade)
@@ -383,7 +386,7 @@ def add_signs(w: World, found) -> None:
 
 
 def load_vectors(w: World, cache: Path, release: str | None = None, progress=lambda *_: None) -> None:
-    from . import aerial, lidar, measured, places, special, streets as ages                # need the classes above
+    from . import aerial, lidar, measured, panorama, places, special, streets as ages                # need the classes above
     release = release or overture.pick_release(cache)
     ext = w.extent
     raw = {}
@@ -492,6 +495,8 @@ def load_vectors(w: World, cache: Path, release: str | None = None, progress=lam
     lidar.fill(w, cache)
     measured.fill(w, cache)
     aerial.fill(w, cache)
+    progress("Looking at street photos", 1.0)
+    panorama.fill(w, cache)
     ages.settle(w)
     special.find(w, [(geom(r), r["class"] or "", r.get("height"), dict(r.get("source_tags") or {})) for r in raw["infrastructure"]])
 
