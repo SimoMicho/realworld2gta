@@ -97,6 +97,8 @@ edge of the map; and, from VLAD's 0.5 screenshot of Paris, relief on stone and c
   so walls with a doorway get theirs from `solid_wall` (material `x_solid`, never drawn). Check first in the game: walking
   through a door, how bright rooms are by day and night (`rooms.SKY`, `INDOOR`), whether shop glass (`d_glass`, decal shader) looks
   right, frames per second downtown. No people inside, no navmesh, no lights of their own yet; door leaves are only a picture.
+- Still open here: roof colours outside the ten countries (idea: Sentinel-2, 10 m pixels), a look of its own for South Asia (Mumbai comes
+  out like Europe), Flanders' photo terms were not read (the page did not load).
 
 ## Lessons that cost time
 
