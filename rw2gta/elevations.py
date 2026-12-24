@@ -62,6 +62,7 @@ class Elevation:
         self.base = "b_w_" + (self.look.base or self.look.wall)
         self.trim = "b_t_" + self.look.trim
         self.openings: list[Opening] = []
+        self.blocked: list[tuple] = []                       # (s0, z0, s1, z1) where a porch roof meets the wall
         self.wooden = pattern(self.wall) in WOODEN
         self.w, self.h = (float(v) for v in self.look.size.split("x"))
         self.rich = edge.front or edge.street < 18           # walls seen from the street get full frames
@@ -88,6 +89,8 @@ class Elevation:
         if self.ground_tier and max(self.ground(s0), self.ground(s1)) > z0 + (0.25 if kind != "win" else 0.1):
             return False
         if z0 < self.edge.blank + 0.4 or any(s0 < o.s1 + 0.09 and s1 > o.s0 - 0.09 and z0 < o.z1 + 0.05 and z1 > o.z0 - 0.05 for o in self.openings):
+            return False
+        if any(s0 < b[2] and s1 > b[0] and z0 < b[3] and z1 > b[1] for b in self.blocked):
             return False
         self.openings.append(Opening(s0, z0, s1, z1, kind, min(rise, (s1 - s0) / 2, (z1 - z0) * 0.6), column))
         return True
@@ -127,8 +130,8 @@ class Elevation:
         zones = []
         start = bottom
         if self.ground_tier and not self.plan.raised:
-            foot = -2.75 * below - 0.02
-            if bottom < foot:
+            foot = min([-2.75 * below, *(o.z0 for o in self.openings)]) - 0.02   # garage doors reach below the floor
+            if bottom < foot - 0.02:
                 self.f.box("b_w_" + self.look.foot, -0.05, bottom, 0, ln + 0.05, foot + 0.02, 0.05, "ft")
             start = max(foot - 0.03, bottom)
         if self.base != self.wall and lv and self.ground_tier and len(lv) > 1 and lv[1] < wall_top[0][1] - 0.5:
@@ -240,7 +243,7 @@ class Elevation:
             return
         if k != "house":                                     # on a slope the door sits where the street is level with the floor
             best = min(abs(floor - self.ground(centres[i], 1.0)) for i in free)
-            free = [i for i in free if abs(floor - self.ground(centres[i], 1.0)) < best + 0.25]
+            free = [i for i in free if abs(floor - self.ground(centres[i], 1.0)) < best + 0.25 and self.ground(centres[i]) < floor + 0.2] or free
         door = free[len(free) // 2] if k != "house" or self.rnd.random() < 0.5 else self.rnd.choice((free[0], free[-1]))
         s = centres[door]
         if k in ("house", "apartments") or ln < 6:
@@ -290,7 +293,9 @@ class Elevation:
             if kind == "veranda" or s1 - s0 > 4.6 and kind == "porch":
                 self._lean_to(roof, s0 - 0.2, s1 + 0.2, head + 0.24, 0.55, deep + 0.25)
             else:
-                self._porch_gable(roof, s0, s1, head + 0.24, deep, 0.42 if kind == "portico" else 0.55)
+                pitch = 0.42 if kind == "portico" else 0.55
+                self._porch_gable(roof, s0, s1, head + 0.24, deep, pitch)
+                self.blocked.append((s0 - 0.2, head, s1 + 0.2, head + 0.24 + (s1 - s0) / 2 * pitch))
             if kind == "veranda":
                 self._railing(s0, s1, door, floor, deep)
             self._steps(door, min(1.6, s1 - s0) if kind != "portico" else s1 - s0 - 0.6, floor, deep)
@@ -375,6 +380,8 @@ class Elevation:
         """Shop units: piers, glazing over a bulkhead, a recessed door, sign band and awning."""
         f, ln, look = self.f, self.length, self.look
         units = max(1, round(ln / self.unit))
+        if len(self.tier.levels) == 2:                       # leave the cornice clear of the sign
+            top -= {"bracket": 0.5, "plain": 0.25}.get(look.cornice, 0.0)
         wide = ln / units
         head = min(2.9, top - 0.75)
         front = self.paint
