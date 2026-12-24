@@ -12,7 +12,7 @@ things stand and what cost time. Keep it current: change it in the same commit a
 - VLAD does nothing by hand in Blender, CodeWalker or OpenIV. Every improvement goes into the generator, so that it
   holds for all maps, never into one map.
 - Say what was tested and what was not. "Generated without errors" is not "works in the game".
-- Extra Python packages in the app: `fivefury 0.5.1, szio 1.4.0, duckdb, shapely` were agreed. Ask before adding more.
+- Extra Python packages in the app: `fivefury 0.5.1, szio 1.4.0, duckdb, shapely` were agreed (`lazrs` is not yet, see State). Ask before adding more.
 
 ## Get going (Linux, a fresh container)
 
@@ -81,6 +81,15 @@ edge of the map; and, from VLAD's 0.5 screenshot of Paris, relief on stone and c
 - 3D grass batches on lawns, and their cost in frames per second
 - sports fields, playgrounds, two lanes each way on main streets, the F10 town map
 - no crash when driving fast across the map: 0.2 crashed, 0.3 fixed the cause that was found, no crash reported since
+
+**Buildings from data (branch `claude/project-thread-2h7y9q`, looked at in the preview only, never in the game):**
+- `supports.py`: buildings that begin above the ground (`min_height`) get pillars and stair cores. This was the cause of the
+  hanging buildings in Paris, look at Jussieu `48.8475 2.3552`.
+- `places.py`: real businesses from Overture, signs in the language of the country. `special.py`: gas stations, tanks, silos,
+  greenhouses, car parks, stadiums, masts. `measured.py`: heights where the map has none.
+- `lidar.py`: roof shape, pitch, eaves and height from US laser scans (needs `lazrs`, picked by the coordinator session, VLAD
+  has not been asked). `devtools/lidar_index.py` renews its index. Elsewhere `styles.py` guesses by region.
+- Next: ordinary houses, then rooms one can enter with a switch in the settings (`world.Options`, `app/`).
 
 ## Lessons that cost time
 

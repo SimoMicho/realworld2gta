@@ -58,6 +58,7 @@ MODELS: dict[str, Model] = {
     "prop_news_disp_02a": Model("news", -1.0, 1.1, True),
     "prop_busstop_02": Model("busstop", -1.0, 2.8, False),
     "prop_telegraph_01b": Model("pole", 150.0, 11.0, False),
+    **{f"prop_gas_pump_1{k}": Model("pump", -1.0, 1.9, True) for k in "abcd"},
     "prop_elecbox_05a": Model("elecbox", -1.0, 1.3, False),
     "prop_bollard_02a": Model("bollard", -1.0, 1.0, False),
     "prop_dumpster_01a": Model("dumpster", -1.0, 1.4, True),
@@ -117,7 +118,8 @@ class Placer:
     def __init__(self, w):
         self.w = w
         self.road = cover(w, "road", "parking", "drive")
-        self.walls = shapely.STRtree([b.poly for b in w.buildings]) if w.buildings else None
+        solid = [b.poly for b in w.buildings] + list(getattr(w, "obstacles", ()))
+        self.walls = shapely.STRtree(solid) if solid else None
         self.edge = shapely.get_parts(self.road.segmentize(20.0).boundary)
         self.edge = shapely.STRtree(np.concatenate([_pieces(e) for e in self.edge])) if len(self.edge) else None
         self.area = w.extent.buffer(-1.5).difference(w.water.buffer(0.8, quad_segs=2))
@@ -439,6 +441,9 @@ def place(w, graph) -> Placer:
     for x, y in getattr(w, "poles", ()):                     # signs of our own stand there already
         p.grid.setdefault((int(x // 10), int(y // 10)), []).append((x, y, 0.8, "sign"))
     _junctions(p, w)
+    for model, x, y, yaw in getattr(w, "pumps", ()):          # gas pumps stand on their islands, whatever is around
+        p.items.append((model, x, y, yaw, 1.0))
+        p.grid.setdefault((int(x // 10), int(y // 10)), []).append((x, y, 2.0, "pump"))
     _mapped(w, p, rng, pal)
     _streets(w, p, rng, pal, busy)
     for x, y in getattr(w, "planters", ()):                  # islands between parking bays
@@ -457,7 +462,7 @@ def build(w, graph, surface, origin, name: str, props: bool = True, cars: bool =
     w.placed = [(MODELS[i[0]].kind, *i, MODELS[i[0]].height) for i in p.items]       # for the preview
     if props and p.items:
         xy = np.array([(i[1], i[2]) for i in p.items])
-        z = surface(xy[:, 0], xy[:, 1])
+        z = surface(xy[:, 0], xy[:, 1]) + np.array([0.14 if MODELS[i[0]].kind == "pump" else 0.0 for i in p.items])
         # a trunk on a slope must not show a gap on the downhill side
         ring = np.array([surface(xy[:, 0] + dx, xy[:, 1] + dy) for dx, dy in ((0.4, 0), (-0.4, 0), (0, 0.4), (0, -0.4))])
         drop = z - ring.min(0)

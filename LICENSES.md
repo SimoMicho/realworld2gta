@@ -9,6 +9,7 @@
 | DuckDB | MIT |
 | Pillow | MIT-CMU |
 | trimesh | MIT |
+| lazrs | MIT |
 | Leaflet | BSD 2-Clause, `rw2gta/app/web/leaflet-LICENSE.txt` |
 
 The licence texts of the Python packages are in `python/Lib/site-packages/*.dist-info`.

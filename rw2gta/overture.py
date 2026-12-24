@@ -24,7 +24,7 @@ SHIPPED = Path(__file__).with_name("assets") / "index"
 UA = {"User-Agent": "RealWorld2GTA/0.1"}
 THEMES = {
     "segment": "transportation", "building": "buildings", "building_part": "buildings",
-    "water": "base", "land_use": "base", "land": "base", "infrastructure": "base",
+    "water": "base", "land_use": "base", "land": "base", "infrastructure": "base", "place": "places",
 }
 
 
@@ -83,12 +83,12 @@ def _sparse(path: Path, blocks: list[tuple[int, bytes]]) -> None:
             f.write(data)
 
 
-def _footer(key: str, size: int) -> bytes:
+def _footer(key: str, size: int, store: str = BUCKET) -> bytes:
     """The end of a parquet file, which describes the rest."""
     guess = min(size, 1 << 20)
-    tail = _get(f"{BUCKET}/{key}", (size - guess, size - 1))
+    tail = _get(f"{store}/{key}", (size - guess, size - 1))
     need = struct.unpack("<I", tail[-8:-4])[0] + 8
-    return tail[-need:] if need <= guess else _get(f"{BUCKET}/{key}", (size - need, size - 1))
+    return tail[-need:] if need <= guess else _get(f"{store}/{key}", (size - need, size - 1))
 
 
 def _sql(path) -> str:

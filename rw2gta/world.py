@@ -83,8 +83,18 @@ class Building:
     name: str = ""
     roof_height: float = 0.0
     parent: str = ""            # id of the building this is a part of
+    family: str = ""            # shared by buildings that were built as one and so look alike
     front: tuple = ()           # point on the front wall, if something already decided which one it is
     garage: bool = False        # a garage of its own, with a drive to its door
+    cls: str = ""               # class in the map data, more precise than `kind`
+    known: bool = False         # the kind comes from the map and is no guess
+    use: str = ""               # what is in it, see places.USES
+    shops: list = dataclasses.field(default_factory=list)    # (x, y, use) of the businesses in it
+    model: str = ""             # shared by houses of one design in different colours, see `streets`
+    era: str = ""               # old | postwar | ranch | estate
+    seen_from_above: bool = False    # the roof colour comes from an aerial photo
+    scan: object = None         # lidar.Scan: the roof as a laser saw it
+    special: str = ""           # not a building with walls and windows, see `special`
 
 
 @dataclasses.dataclass
@@ -338,7 +348,7 @@ def _in_parts(b: Building, parts) -> list[Building]:
     out = []
     for r, polys in parts:
         height = float(r["height"] or (r["num_floors"] or 0) * 3.3 or b.height)
-        low = float(r["min_height"] or 0)
+        low = float(r["min_height"] or (r["min_floor"] or 0) * 3.3)
         if height - low < 1:
             continue
         for i, p in enumerate(polys):
@@ -373,11 +383,12 @@ def add_signs(w: World, found) -> None:
 
 
 def load_vectors(w: World, cache: Path, release: str | None = None, progress=lambda *_: None) -> None:
+    from . import aerial, lidar, measured, places, special, streets                  # need the classes above
     release = release or overture.pick_release(cache)
     ext = w.extent
     raw = {}
-    for i, k in enumerate(("segment", "building", "building_part", "water", "land_use", "land", "infrastructure")):
-        progress(f"Downloading {k.replace('_', ' ')} data", i / 7)
+    for i, k in enumerate(("segment", "building", "building_part", "water", "land_use", "land", "infrastructure", "place")):
+        progress(f"Downloading {k.replace('_', ' ')} data", i / 8)
         raw[k] = overture.fetch(k, w.bbox, cache, release)
     geom = lambda r: w.project(wkb.loads(bytes(r["geometry"])))
 
@@ -472,9 +483,17 @@ def load_vectors(w: World, cache: Path, release: str | None = None, progress=lam
             whole = Building(
                 r["id"], p, float(np.clip(height, 2.4, 600)), int(floors), kind, known, r["roof_shape"] or "",
                 r["facade_color"] or "", r["facade_material"] or "", r["roof_color"] or "",
-                float(r["min_height"] or 0), (r["names"] or {}).get("primary") or "", float(r["roof_height"] or 0))
+                float(r["min_height"] or (r["min_floor"] or 0) * 3.3), (r["names"] or {}).get("primary") or "", float(r["roof_height"] or 0),
+                cls=r["class"] or "", known=bool(r["class"] or r["subtype"]))
             w.buildings += _in_parts(whole, [(q, [g for g in _polys(geom(q)) if g.area > 4 and ext.contains(g)]) for q in parts.get(r["id"], ())])
     lanes.assign(w, around)
+    places.load(w, raw["place"])
+    progress("Measuring heights", 1.0)
+    lidar.fill(w, cache)
+    measured.fill(w, cache)
+    aerial.fill(w, cache)
+    streets.settle(w)
+    special.find(w, [(geom(r), r["class"] or "", r.get("height"), dict(r.get("source_tags") or {})) for r in raw["infrastructure"]])
 
 
 def _beyond(w: World, streets, cache: Path, release: str, reach=1300.0) -> list[dict]:

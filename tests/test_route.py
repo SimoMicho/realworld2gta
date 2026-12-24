@@ -87,7 +87,7 @@ def test_every_pair_is_connected_and_continuous(tmp):
     for _ in range(300):
         a, b = rng.uniform(-300, 300, (2, 2))
         p, t = g.find(a, b)
-        assert len(p) > 1 or np.hypot(*(a - b)) < 120
+        assert len(p) > 1
         assert all(0 <= q[0] <= length(p) + 1 for q in t)
 
 

@@ -8,12 +8,14 @@ It is separate from the path nodes of the traffic, which the game changes and sp
 """
 from __future__ import annotations
 
+import dataclasses
 import unicodedata
 
 import numpy as np
 from shapely.geometry import LineString, box
 
 from .roads import section, stations
+from .traffic import components
 
 SPEED = {"motorway": 100, "trunk": 80, "primary": 60, "secondary": 55, "tertiary": 50, "unclassified": 40, "residential": 35,
          "living_street": 15, "service": 12}
@@ -59,7 +61,20 @@ def network(w):
                 continue
             c = np.asarray(line.simplify(0.4).coords)
             edges.append((node(at[a], c[0]), node(at[b], c[-1]), r, c[1:-1]))
-    return np.array(nodes).reshape(-1, 2), edges
+    return _useful(np.array(nodes).reshape(-1, 2), edges)
+
+
+def _useful(nodes, edges, least=8):
+    """Drop scraps without a link to the rest, and open one-way streets that lead off the map or in from its edge."""
+    n = len(nodes)
+    part = components(n, [(a, b) for a, b, *_ in edges] + [(b, a) for a, b, *_ in edges])
+    size = np.bincount([part[a] for a, *_ in edges], minlength=n) if edges else np.zeros(n)
+    big = [e for e in edges if size[part[e[0]]] >= least] or edges
+    ring = components(n, [(a, b) for a, b, *_ in big] + [(b, a) for a, b, r, _ in big if not r.oneway])
+    big = [(a, b, r if ring[a] == ring[b] or not r.oneway else dataclasses.replace(r, oneway=False), c) for a, b, r, c in big]
+    used = sorted({i for a, b, *_ in big for i in (a, b)})
+    new = {i: k for k, i in enumerate(used)}
+    return nodes[used], [(new[a], new[b], r, c) for a, b, r, c in big]
 
 
 def text(w, origin=(0.0, 0.0)) -> str:

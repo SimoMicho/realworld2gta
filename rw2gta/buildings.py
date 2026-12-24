@@ -10,7 +10,7 @@ import numpy as np
 import shapely
 from shapely.geometry import Point, Polygon
 
-from . import boats, plans, roofs
+from . import boats, plans, roofs, special, supports
 from .elevations import Elevation, Opening, bay_texture, mouldings
 from .facades import cell, pattern
 from .mesh import MeshBuilder
@@ -241,7 +241,7 @@ def _rooftop(sink: Sink, plan: Plan, deck, z):
         f.box("b_w_" + wall, 0, 0, -2.1, 3.0, 2.5, 2.1, "fklr", "CONCRETE")
         f.box("b_t_grey", -0.1, 2.5, -2.2, 3.1, 2.65, 2.2, "fklrt", "CONCRETE")
         f.front("b_door", 1.0, 0.05, 1.9, 2.1, 2.12, cell("b_door", 4, 1))
-    if tall and plan.where == "us" and plan.kind != "office" and rnd.random() < 0.55 and (f := place(3.0, 3.0)):
+    if tall and plan.where in ("us", "us_midwest") and plan.kind != "office" and rnd.random() < 0.55 and (f := place(3.0, 3.0)):
         _tank(f)
     if plan.kind not in ("house", "shed", "religious"):
         for _ in range(min(6, int(deck.area / 130) + (deck.area > 70))):
@@ -320,8 +320,9 @@ def _tower(sink: Sink, plan: Plan, detail: bool):
 
 # ---------------------------------------------------------------- whole buildings
 
-def _underside(sink, plan, collide=None):
+def _underside(sink, w, plan, collide=None):
     if plan.raised:
+        supports.draw(sink, w, plan, collide is None)
         flat_face(sink, "b_t_concrete", Polygon(plan.tiers[0].rings[0], plan.tiers[0].rings[1:]), plan.z, collide, up=False)
 
 
@@ -333,17 +334,17 @@ def _detailed(sink: Sink, site: Site, plan: Plan):
             for e in edges:
                 count += 1
                 if e.length > 0.05:
-                    Elevation(sink, site, plan, tier, e, count, k == 0, last).draw(_wall_top(plan, tier, e, last))
-        mouldings(sink, plan, tier, last, k == 0)
+                    Elevation(sink, site, plan, tier, e, count, k == 0 and not plan.raised, last).draw(_wall_top(plan, tier, e, last))
+        mouldings(sink, plan, tier, last, k == 0 and not plan.raised)
         if not (last and (plan.wings or plan.sheet)):
             _flat(sink, plan, tier, last, None if last else plan.tiers[k + 1].rings[0], True)
     if plan.wings or plan.sheet:
         _pitched(sink, plan, True)
     _tower(sink, plan, True)
-    _underside(sink, plan)
+    _underside(sink, site.w, plan)
 
 
-def _simple(sink: Sink, plan: Plan):
+def _simple(sink: Sink, site: Site, plan: Plan):
     """Flat painted walls and bare roofs, with no two faces in the same plane."""
     look, z = plan.look, plan.z
     wall, bay = "b_w_" + look.wall, bay_texture(plan)
@@ -358,19 +359,24 @@ def _simple(sink: Sink, plan: Plan):
             quad = lambda mat, z0, z1, uv=None: f.front(mat, 0, z0, ln, z1, 0.0, uv, "CONCRETE")
             line = _wall_top(plan, tier, e, last)
             if k == 0 and not plan.raised:
-                below = 0 if glassy else plan.basements(e)
+                below = plan.basements(e)
                 bottom = -plans.BASEMENT * below
                 quad("b_w_" + look.foot, min(e.ground[0], bottom) - 0.4, bottom)
-                if below:
+                if below and glassy:
+                    quad(wall, bottom, 0.0, (0, 0, max(1, round(ln / 1.5)) / 4, below / 2))
+                elif below:
                     quad(bay, bottom, 0.0, (0, 0, max(1, round(ln / look.bay)), below))
             if e.blank > tier.top - 0.5 or ln < 1.6 or plan.kind == "shed":
                 f.wall(wall if not glassy else "b_w_concrete_dark", [(0, lv[0]), (ln, lv[0]), *reversed(line)], collide="CONCRETE")
                 continue
             start = lv[0]
-            if k == 0 and plan.shops(e) and not glassy and len(lv) > 2:
-                n, head = max(1, round(ln / 7)), min(2.9, lv[1] - 0.7)
-                for i in range(n):
-                    f.front("b_shop", ln * i / n, 0, ln * (i + 1) / n, head, 0.0, cell("b_shop", (plan.seed + i) % 4, i % 2), "CONCRETE")
+            if k == 0 and plan.level_shops(e) and not glassy and len(lv) > 2:
+                head = min(2.9, lv[1] - 0.7)
+                for i, (a, c, use) in enumerate(plan.units(e)):
+                    if use == "-":
+                        f.front(bay, a, 0, c, head, 0.0, (0, 0, max(1, round((c - a) / look.bay)), 0.94), "CONCRETE")
+                    else:
+                        f.front("b_shop", a, 0, c, head, 0.0, cell("b_shop", (plan.seed + i) % 4, i % 2), "CONCRETE")
                 quad("b_w_" + (look.base or look.wall), head, lv[1])
                 start = lv[1]
             rows = len([v for v in lv if v >= start]) - 1
@@ -385,7 +391,7 @@ def _simple(sink: Sink, plan: Plan):
     if plan.wings or plan.sheet:
         _pitched(sink, plan, False)
     _tower(sink, plan, False)
-    _underside(sink, plan, "CONCRETE")
+    _underside(sink, site.w, plan, "CONCRETE")
 
 
 def _per_tile(w, tiles, progress, message, draw) -> list[MeshBuilder]:
@@ -398,6 +404,16 @@ def _per_tile(w, tiles, progress, message, draw) -> list[MeshBuilder]:
         hit = tree.query(plan.b.poly.representative_point(), predicate="intersects")
         if len(hit):
             draw(sinks[hit[0]], site, plan)
+    detail = draw is _detailed
+    for b in w.buildings:
+        if b.special:
+            for i in tree.query(b.poly.representative_point(), predicate="intersects")[:1]:
+                special.draw(sinks[i], w, b, detail)
+    for s in getattr(w, "structures", ()):
+        for i in tree.query(Point(s.x, s.y), predicate="intersects")[:1]:
+            special.draw_point(sinks[i], w, s, detail)
+    if getattr(w, "wires", None):
+        special.draw_wires(sinks, w, tiles)
     for b in w.boats:
         for i in tree.query(b.poly.representative_point(), predicate="intersects")[:1]:
             boats.draw(sinks[i], w, b)
@@ -416,4 +432,4 @@ def build(w: World, tiles, progress=lambda *_: None) -> list[MeshBuilder]:
 
 def build_lod(w: World, tiles, progress=lambda *_: None) -> list[MeshBuilder]:
     """Cheap buildings for the distance, with the collision of the walls and roofs."""
-    return _per_tile(w, tiles, progress, "Simplifying distant buildings", lambda sink, _, plan: _simple(sink, plan))
+    return _per_tile(w, tiles, progress, "Simplifying distant buildings", _simple)
