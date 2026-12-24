@@ -1,0 +1,377 @@
+"""Vehicle path nodes (.ynd) from the road network.
+
+`Graph` is the drivable network in local coordinates: nodes joined at Overture connectors,
+sampled along the curves, every place reachable from every other. `build` turns it into one
+file per 512 m cell. Flag meanings follow CodeWalker's YndFile and the statistics of vanilla
+files (alleys are "switched off": cars drive through them but do not spawn there).
+"""
+from __future__ import annotations
+
+import dataclasses
+
+import numpy as np
+import shapely
+from shapely.geometry import LineString
+
+from fivefury import Vector2, Vector3
+from fivefury.ynd import YndJunction, YndLink, YndNetwork, YndNode, YndNodeSpecialType
+
+from .ground import CURB
+
+CELL, GRID_MIN, GRID_N = 512.0, -8192.0, 32
+STEP = 22.0          # longest gap between nodes
+MIN_GAP = 4.0        # nodes stay further apart than this
+LANE, NARROW_LANE = 5.5, 4.0   # lane widths the game knows
+THROUGH_CENTRE = 15  # link width code: single track, both directions use the middle
+RANK = {"motorway": 6, "trunk": 5, "primary": 4, "secondary": 3, "tertiary": 2, "residential": 1,
+        "unclassified": 1, "living_street": 1, "service": 0}
+SPEED = {"motorway": 3, "trunk": 2, "primary": 2, "service": 0, "living_street": 0}
+DENSITY = {"motorway": 12, "trunk": 12, "primary": 11, "secondary": 9, "tertiary": 7, "residential": 4,
+           "unclassified": 4, "living_street": 3, "service": 1}
+
+GROUP = 2                                   # value of nearly every vanilla node
+NO_BIG_VEHICLES = 32
+JUNCTION, HIGHWAY, ALLEY = 4, 64, 128 | 16 | 1   # alley: switched off (now and by default), not for GPS
+NARROW, INTO_DEAD_END, FROM_DEAD_END = 2, 4, 8
+
+
+def cover(w, *names):
+    """Union of the ground layers with these names, as far as they exist."""
+    return shapely.union_all([w.layers[n] for n in names if n in w.layers])
+
+
+@dataclasses.dataclass
+class Link:
+    a: int
+    b: int
+    road: object
+    forward: int        # lanes a -> b
+    backward: int       # lanes b -> a
+    narrow: bool
+    width: int
+
+
+@dataclasses.dataclass
+class Arm:
+    """One street at a junction."""
+    direction: np.ndarray   # unit vector away from the junction
+    width: float
+    rank: int
+    next: int               # neighbouring node
+    inbound: bool           # traffic may drive towards the junction
+    outbound: bool
+
+
+def lanes(road) -> tuple[int, int, bool, int]:
+    """Lanes forward and backward, narrow flag and width code that fit the carriageway."""
+    side = road.width if road.oneway else road.width / 2
+    if not road.oneway and side < 3.2:
+        return 1, 1, True, THROUGH_CENTRE
+    n = min(4, max(1, int((side + 0.4) / NARROW_LANE)))
+    return n, 0 if road.oneway else n, side / n < LANE - 0.3, 0
+
+
+class Graph:
+    def __init__(self, w):
+        self.xy: list[tuple[float, float]] = []
+        self.links: list[Link] = []
+        decks = {id(d.road): d for d in getattr(getattr(w, "strata", None), "decks", ())}    # bridges that get built
+        roads = [r for r in w.roads if r.drivable and not r.tunnel and len(r.line) > 1 and (not r.bridge or id(r) in decks)]
+        self.deck: dict[int, object] = {}       # nodes on a bridge
+        # connectors used by several roads, or in the middle of one, become shared nodes
+        uses: dict[str, int] = {}
+        for r in roads:
+            for key, _ in r.connectors:
+                uses[key] = uses.get(key, 0) + 1
+        main: dict[str, float] = {}      # half width of the widest street at each real junction
+        arms: dict[str, int] = {}
+        for r in roads:
+            if r.cls != "service":
+                for key, at in r.connectors:
+                    arms[key] = arms.get(key, 0) + (1 if at < 1e-6 or at > 1 - 1e-6 else 2)
+                    main[key] = max(main.get(key, 0.0), r.width / 2)
+        area = w.extent.buffer(-2.0).difference(w.water)
+        area = area.difference(shapely.union_all([b.poly for b in w.buildings if b.min_height < 4.0]))
+        above = w.extent.buffer(-2.0)
+        shapely.prepare(above)
+        shapely.prepare(area)
+        ids: dict[object, int] = {}
+        for k, r in enumerate(roads):
+            line = LineString(r.line)
+            if line.length < 1.0:
+                continue
+            stops = {0.0: (k, 0), line.length: (k, 1)}
+            for key, at in r.connectors:
+                if uses[key] > 1:
+                    s = float(np.clip(at, 0, 1)) * line.length
+                    s = 0.0 if s < 0.5 else line.length if s > line.length - 0.5 else s
+                    stops[s] = key
+            s = sorted(stops)
+            clear = [main.get(stops[x], 0.0) + 7.0 if arms.get(stops[x], 0) > 2 else 0.0 for x in s]
+            dist, key = [s[0]], [stops[s[0]]]
+            for i in range(1, len(s)):
+                inner = self._sample(line, s[i - 1], s[i], clear[i - 1], clear[i])
+                dist += [*inner, s[i]]
+                key += [(k, float(x)) for x in inner] + [stops[s[i]]]
+            pts = shapely.get_coordinates(shapely.line_interpolate_point(line, dist))[:, :2]
+            deck = decks.get(id(r))
+            room = above if deck else area
+            inside = shapely.contains_xy(room, pts[:, 0], pts[:, 1])
+            free = shapely.covers(room, shapely.linestrings(np.stack((pts[:-1], pts[1:]), 1)))
+            f, b, narrow, width = lanes(r)
+            for i in range(len(pts)):
+                if inside[i] and key[i] not in ids:
+                    ids[key[i]] = len(self.xy)
+                    self.xy.append(tuple(pts[i]))
+                if inside[i] and deck:
+                    self.deck[ids[key[i]]] = deck
+                if i and inside[i] and inside[i - 1] and free[i - 1]:
+                    self._link(ids[key[i - 1]], ids[key[i]], r, f, b, narrow, width)
+        self._connect()
+        self._describe(w)
+
+    @staticmethod
+    def _sample(line, s0, s1, clear0, clear1):
+        """Distances of the nodes between two stops: near junctions, at bends, and at most STEP apart."""
+        need = [s0]
+        gap = s1 - s0
+        if clear0 and gap > clear0 * 1.5:
+            need.append(s0 + clear0)
+        if clear1 and gap > (clear0 + clear1) * 1.4:
+            need.append(s1 - clear1)
+        need.append(s1)
+        c = np.asarray(line.simplify(0.4).coords)[1:-1, :2]
+        bends = shapely.line_locate_point(line, shapely.points(c)) if len(c) else []
+        for b in np.sort(bends):
+            if s0 < b < s1 and min(abs(b - x) for x in need) > MIN_GAP:
+                need.append(float(b))
+        need.sort()
+        out = []
+        for a, b in zip(need, need[1:]):
+            n = max(1, int(np.ceil((b - a) / STEP)))
+            out += [a + (b - a) * i / n for i in range(0 if a > s0 else 1, n)]
+        return out
+
+    def _link(self, a, b, road, f, bk, narrow, width):
+        if a == b or any({l.a, l.b} == {a, b} for l in self.links[-40:]):
+            return
+        self.links.append(Link(a, b, road, f, bk, narrow, width))
+
+    def _connect(self):
+        """Drop parallel links and scraps; open one-way streets that would trap cars at the map edge."""
+        seen, links = set(), []
+        for l in self.links:
+            k = (min(l.a, l.b), max(l.a, l.b))
+            if k not in seen:
+                seen.add(k)
+                links.append(l)
+        n = len(self.xy)
+        parts = components(n, [(l.a, l.b) for l in links] + [(l.b, l.a) for l in links])
+        size = np.bincount(parts, minlength=n)
+        links = [l for l in links if size[parts[l.a]] >= 6]
+        way = [(l.a, l.b) if l.forward else (l.b, l.a) for l in links]
+        way += [(l.b, l.a) for l in links if l.forward and l.backward]
+        strong = components(n, way)
+        for l in links:
+            if strong[l.a] != strong[l.b]:
+                l.forward, l.backward = max(1, l.forward), max(1, l.backward)
+        keep = sorted({i for l in links for i in (l.a, l.b)})
+        new = {old: i for i, old in enumerate(keep)}
+        self.xy = np.array([self.xy[i] for i in keep]).reshape(-1, 2)
+        for l in links:
+            l.a, l.b = new[l.a], new[l.b]
+        self.links = links
+        self.deck = {new[i]: d for i, d in self.deck.items() if i in new}
+
+    def _describe(self, w):
+        n = len(self.xy)
+        self.near: list[list[tuple[Link, int]]] = [[] for _ in range(n)]
+        for l in self.links:
+            self.near[l.a].append((l, l.b))
+            self.near[l.b].append((l, l.a))
+        self.road = [max((l.road for l, _ in x), key=lambda r: RANK[r.cls]) for x in self.near]
+        self.dead = self._dead_ends()
+        streets = [sum(l.road.cls != "service" for l, _ in x) for x in self.near]
+        self.junction = {i: self._arms(i) for i in range(n) if streets[i] >= 3}
+        # a signalled junction is mapped as one or several points on its approaches
+        self.signals: set[int] = set()
+        self.stops: set[int] = set()        # approach nodes that have to give way
+        if not self.junction:
+            return
+        nodes = list(self.junction)
+        tree = shapely.STRtree(shapely.points(self.xy[nodes]))
+        for f in w.features:
+            if f.cls == "traffic_signals":
+                hit, d = tree.query_nearest(shapely.Point(f.x, f.y), return_distance=True, all_matches=False)
+                if len(hit) and d[0] < 30:
+                    self.signals.add(nodes[hit[0]])
+        for i in self.junction.keys() - self.signals:
+            ranks = [a.rank for a in self.junction[i]]
+            if len(set(ranks)) > 1 or len(ranks) > 3:
+                self.stops |= {a.next for a in self.junction[i] if a.inbound and (a.rank < max(ranks) or len(set(ranks)) == 1)
+                               and len(self.near[a.next]) == 2}
+        signs = [(f.x, f.y) for f in w.features if f.cls in ("stop", "give_way")]
+        if len(signs) > 3:                  # the map data knows the signs: trust it
+            signs = shapely.MultiPoint(signs)
+            self.stops = {i for i in self.stops if shapely.distance(signs, shapely.Point(self.xy[i])) < 10}
+
+    def _arms(self, i):
+        out = []
+        for l, j in self.near[i]:
+            d = self.xy[j] - self.xy[i]
+            inbound = l.backward if l.a == i else l.forward
+            outbound = l.forward if l.a == i else l.backward
+            if l.road.cls != "service":
+                out.append(Arm(d / max(np.hypot(*d), 1e-6), l.road.width, RANK[l.road.cls], j, inbound > 0, outbound > 0))
+        return out
+
+    def _dead_ends(self):
+        """Order in which cul-de-sacs peel off when loose ends are removed one by one (0 = through road)."""
+        degree = [len(x) for x in self.near]
+        order = [0] * len(self.near)
+        queue = [i for i, d in enumerate(degree) if d == 1]
+        for turn, i in enumerate(queue, 1):
+            order[i] = turn
+            for _, j in self.near[i]:
+                degree[j] -= 1
+                if degree[j] == 1 and not order[j]:
+                    queue.append(j)
+        return order if len(queue) < 0.6 * len(self.near) else [0] * len(self.near)
+
+
+def components(n: int, edges) -> np.ndarray:
+    """Strongly connected component of every node (Tarjan, iterative)."""
+    out: list[list[int]] = [[] for _ in range(n)]
+    for a, b in edges:
+        out[a].append(b)
+    index, low, comp = [-1] * n, [0] * n, np.full(n, -1)
+    stack, count, found = [], 0, 0
+    for root in range(n):
+        if index[root] >= 0:
+            continue
+        work = [(root, -1)]
+        while work:
+            v, k = work.pop()
+            if k < 0:
+                index[v] = low[v] = count
+                count += 1
+                stack.append(v)
+            for k in range(max(k, 0), len(out[v])):
+                u = out[v][k]
+                if index[u] < 0:
+                    work += [(v, k), (u, -1)]
+                    break
+                if comp[u] < 0:
+                    low[v] = min(low[v], low[u])
+            else:
+                if low[v] == index[v]:
+                    while True:
+                        u = stack.pop()
+                        comp[u] = found
+                        if u == v:
+                            break
+                    found += 1
+    return comp
+
+
+def _heightmap(w, surface, origin, centre, half):
+    """2 m height grid of a junction, which the game uses as road surface for distant cars."""
+    lo = np.floor((centre + origin[:2] - half) * 4) / 4
+    n = int(np.ceil(2 * half / 2)) + 1
+    gx, gy = np.meshgrid(lo[0] + 2.0 * np.arange(n), lo[1] + 2.0 * np.arange(n))
+    z = surface(gx.ravel() - origin[0], gy.ravel() - origin[1]) + origin[2]
+    lo_z = np.floor(z.min() * 32) / 32
+    hi_z = max(np.ceil(z.max() * 32) / 32, lo_z + 1 / 32)
+    data = np.clip(np.round((z - lo_z) / (hi_z - lo_z) * 255), 0, 255).astype(np.uint8)
+    return YndJunction(position=Vector2(float(lo[0]), float(lo[1])), min_z=float(lo_z), max_z=float(hi_z),
+                       heightmap_dim_x=n, heightmap_dim_y=n, heightmap=data.tobytes())
+
+
+def _crossings(g, w):
+    """Pairs of points on both sides of a street where pedestrians cross, one pair per junction arm."""
+    walks = cover(w, "sidewalk", "drive")
+    shapely.prepare(walks)
+    out = []
+    for i, arms in g.junction.items():
+        reach = max(a.width for a in arms) / 2
+        for a in arms:
+            side = np.array((-a.direction[1], a.direction[0])) * (a.width / 2 + 1.1)
+            for back in (2.0, 4.0, 6.0, 8.0):       # behind the rounding of the corner
+                mid = g.xy[i] + a.direction * (reach + back)
+                p = np.array((mid + side, mid - side))
+                if shapely.contains_xy(walks, p[:, 0], p[:, 1]).all():
+                    out.append(p)
+                    break
+    return out
+
+
+def build(w, g: Graph, surface, origin) -> dict[str, bytes]:
+    """All .ynd files. `surface(x, y)` gives the ground height in local coordinates."""
+    if not len(g.xy):
+        return {}
+    origin = np.asarray(origin, float)
+
+    def place(xy):
+        """Stored precision is 1/4 m; keep clear of cell borders so that the cell is never ambiguous."""
+        p = np.round((xy + origin[:2]) * 4) / 4
+        p[np.mod(p - GRID_MIN, CELL) == 0] += 0.25
+        z = np.round((surface(xy[:, 0], xy[:, 1]) + origin[2]) * 32) / 32
+        return np.column_stack((p, z))
+
+    def on_deck(deck):
+        return lambda x, y: deck.z(x, y) - CURB
+
+    pos = place(g.xy)
+    for i, d in g.deck.items():
+        pos[i, 2] = np.round((on_deck(d)(*g.xy[i]) + origin[2]) * 32) / 32
+    approach = {a.next for i in g.signals for a in g.junction[i] if a.inbound and len(g.near[a.next]) == 2}
+    special = YndNodeSpecialType
+    nodes = []
+    run = {0: 0}                        # distance walked so far, a spreading value vanilla files carry too
+    for i in range(len(pos)):
+        for l, j in g.near[i]:
+            run.setdefault(j, (run.get(i, 0) + int(np.hypot(*(pos[i] - pos[j])[:2]))) & 127)
+    for i, near in enumerate(g.near):
+        road = g.road[i]
+        alley = road.cls == "service"
+        state = ALLEY if alley else 0
+        if len(near) > 2:
+            state |= JUNCTION
+        if road.cls == "motorway" or (road.cls == "trunk" and road.oneway):
+            state |= HIGHWAY
+        kind = special.NONE
+        if len(near) > 2 and i not in g.junction:
+            kind = special.FALSE_JUNCTION
+        elif i in approach:
+            kind = special.TRAFFIC_LIGHT
+        elif i in g.stops:
+            kind = special.GIVE_WAY
+        links = []
+        for l, j in near:
+            out = l.a == i
+            shape = NARROW if l.narrow else 0
+            if g.dead[j] and (not g.dead[i] or g.dead[j] < g.dead[i]):
+                shape |= INTO_DEAD_END
+            elif g.dead[i]:
+                shape |= FROM_DEAD_END
+            links.append(YndLink(target_key=j, shape_flags=shape, width=l.width,
+                                 lanes_to_other_node=l.forward if out else l.backward,
+                                 lanes_from_other_node=l.backward if out else l.forward,
+                                 distance=max(1, min(255, int(np.linalg.norm(pos[i] - pos[j]))))))
+        nodes.append(YndNode(
+            node_id=i, key=i, position=Vector3(*map(float, pos[i])), group=GROUP,
+            movement_flags=NO_BIG_VEHICLES if RANK[road.cls] == 0 or road.cls == "living_street" else 0,
+            state_flags=state, special=kind, speed=SPEED.get(road.cls, 1), distance_hash=run.get(i, 0),
+            density=DENSITY[road.cls], dead_endness=7 if g.dead[i] else 0, links=links,
+            junction=_heightmap(w, on_deck(g.deck[i]) if i in g.deck else surface, origin, g.xy[i], max(a.width for a in g.junction[i]) / 2 + 5.0)
+            if i in g.junction else None))
+    for p in _crossings(g, w):
+        q = place(p)
+        ids = len(nodes), len(nodes) + 1
+        for k in (0, 1):
+            nodes.append(YndNode(
+                node_id=ids[k], key=ids[k], position=Vector3(*map(float, q[k])), special=special.PED_CROSSING,
+                speed=1, density=8, dead_endness=7, links=[YndLink(
+                    target_key=ids[1 - k], lanes_to_other_node=1, lanes_from_other_node=1,
+                    distance=max(1, int(np.linalg.norm(q[0] - q[1]))))]))
+    return {f"nodes{y.area_id}.ynd": y.to_bytes() for y in YndNetwork.from_nodes(nodes).build_ynds()}

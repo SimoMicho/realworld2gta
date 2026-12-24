@@ -1,0 +1,425 @@
+"""Vegetation, street furniture and parked cars, placed with the game's own models (.ymap).
+
+Every model name is in the public object list of the base game (DurtyFree/gta-v-data-dumps,
+ObjectList.ini); all but ten of the trees were also seen in Rockstar's own placement files
+(patchday27ng). Which way a model faces was measured on those: a light's arm and the front
+of a bench, bin or sign point along the model's -Y axis.
+"""
+from __future__ import annotations
+
+import dataclasses
+import math
+
+import numpy as np
+import shapely
+
+from fivefury import CarGen, Quaternion, Vector3, Ymap, YmapEntityFlags, YmapLodLevel, jenk_hash
+
+from .traffic import cover
+from .world import STREETS
+
+
+@dataclasses.dataclass(frozen=True)
+class Model:
+    kind: str
+    lod: float          # metres; -1 = distance stored with the model
+    height: float       # approximate, for placement decisions only
+    dynamic: bool       # can be knocked over or pushed
+
+
+TREE, SHRUB = ("tree", 220.0), ("bush", 80.0)
+MODELS: dict[str, Model] = {
+    **{n: Model(*TREE, h, False) for n, h in {
+        "prop_tree_eng_oak_01": 14, "prop_tree_oak_01": 13, "prop_tree_maple_02": 9, "prop_tree_maple_03": 7,
+        "prop_tree_birch_01": 9, "prop_tree_birch_02": 9, "prop_tree_birch_03": 6, "prop_tree_birch_03b": 6,
+        "prop_tree_birch_04": 11, "prop_tree_cedar_02": 20, "prop_tree_cedar_03": 20, "prop_tree_cedar_04": 18,
+        "prop_tree_cedar_s_01": 9, "prop_tree_cedar_s_04": 8, "prop_tree_cedar_s_05": 5, "prop_tree_cedar_s_06": 6,
+        "prop_tree_pine_01": 16, "prop_tree_pine_02": 14, "prop_w_r_cedar_01": 18, "prop_tree_cypress_01": 9,
+        "prop_tree_eucalip_01": 16, "prop_tree_jacada_01": 9, "prop_tree_lficus_02": 9, "prop_tree_lficus_03": 8,
+        "prop_tree_lficus_05": 6, "prop_tree_lficus_06": 7, "prop_tree_olive_01": 7, "prop_tree_mquite_01": 5,
+        "prop_palm_fan_03_b": 9, "prop_palm_fan_03_c": 12, "prop_palm_fan_03_d": 16, "prop_palm_huge_01a": 24,
+        "prop_palm_med_01b": 7, "prop_palm_sm_01a": 5, "prop_palm_sm_01f": 5}.items()},
+    **{n: Model(*SHRUB, h, False) for n, h in {
+        "prop_bush_lrg_01b": 3, "prop_bush_lrg_02b": 3, "prop_bush_med_01": 1.5, "prop_bush_med_02": 1.5,
+        "prop_bush_med_03": 1.2, "prop_bush_med_05": 1.2, "prop_bush_med_06": 1.2, "prop_bush_neat_05": 1,
+        "prop_bush_neat_06": 1, "prop_bush_neat_08": 1, "prop_plant_fern_01b": 0.8, "prop_plant_fern_02b": 0.8,
+        "prop_agave_01": 0.8, "prop_plant_palm_01a": 1.5}.items()},
+    "prop_streetlight_01": Model("light", -1.0, 9.0, True),
+    "prop_streetlight_03": Model("light", -1.0, 9.0, True),
+    "prop_traffic_01a": Model("signal", -1.0, 8.0, True),
+    "prop_traffic_01d": Model("signal", -1.0, 8.0, True),
+    "prop_sign_road_01a": Model("stop", -1.0, 2.6, True),
+    "prop_fire_hydrant_1": Model("hydrant", -1.0, 0.9, True),
+    "prop_bench_01a": Model("bench", -1.0, 0.9, True),
+    "prop_bin_05a": Model("bin", -1.0, 1.0, True),
+    "prop_bin_08a": Model("bin", -1.0, 1.0, True),
+    "prop_postbox_01a": Model("postbox", -1.0, 1.4, True),
+    "prop_news_disp_02a": Model("news", -1.0, 1.1, True),
+    "prop_busstop_02": Model("busstop", -1.0, 2.8, False),
+    "prop_telegraph_01b": Model("pole", 150.0, 11.0, False),
+    "prop_elecbox_05a": Model("elecbox", -1.0, 1.3, False),
+    "prop_bollard_02a": Model("bollard", -1.0, 1.0, False),
+    "prop_dumpster_01a": Model("dumpster", -1.0, 1.4, True),
+    "prop_picnictable_02": Model("table", -1.0, 0.8, True),
+}
+REACH = 150.0            # streaming distance assumed for models that bring their own
+CELL = 300.0
+MAX_PLANTS, MAX_CARS = 9000, 300
+MODULE = 16.6             # an aisle with bays on both sides, as painted by the parking texture
+BAY = MODULE / 6
+VANILLA_FLAGS = 1572864  # set on practically every entity of the game's own files
+LOW_PRIORITY = 2
+CAR_FLAGS = 3680         # the most common value: day and night, both game modes
+FRONT = -math.pi / 2     # direction of the model's front in its own frame
+SIDEWALK = 2.2
+FOREST = {"forest", "wood", "scrub", "shrub", "orchard"}
+PARK = {"park", "garden", "cemetery", "grave_yard", "village_green", "recreation_ground", "playground"}
+OPEN = {"pitch", "farmland", "beach", "sand", "golf_course", "wetland", "meadow", "track", "runway", "construction"}
+
+
+def palettes(lat: float, lon: float) -> dict[str, list[str]]:
+    """Plausible species for a latitude; the North American Pacific coast is conifer country."""
+    a = abs(lat)
+    broad = ["prop_tree_eng_oak_01", "prop_tree_maple_02", "prop_tree_maple_03", "prop_tree_birch_04", "prop_tree_oak_01"]
+    small = ["prop_tree_maple_03", "prop_tree_birch_03b", "prop_tree_birch_03", "prop_tree_birch_04"]
+    needle = ["prop_tree_cedar_02", "prop_tree_cedar_03", "prop_tree_cedar_04", "prop_tree_pine_01", "prop_w_r_cedar_01"]
+    young = ["prop_tree_cedar_s_01", "prop_tree_cedar_s_04", "prop_tree_cedar_s_05", "prop_tree_cedar_s_06"]
+    palms = ["prop_palm_fan_03_b", "prop_palm_fan_03_c", "prop_palm_fan_03_d", "prop_palm_med_01b", "prop_palm_sm_01a"]
+    warm = ["prop_tree_lficus_02", "prop_tree_lficus_03", "prop_tree_lficus_05", "prop_tree_lficus_06"]
+    bush = ["prop_bush_med_01", "prop_bush_med_02", "prop_bush_med_03", "prop_bush_med_05", "prop_bush_med_06"]
+    hedge = ["prop_bush_neat_05", "prop_bush_neat_06", "prop_bush_neat_08", "prop_bush_med_03"]
+    under = ["prop_plant_fern_01b", "prop_plant_fern_02b", "prop_bush_lrg_01b", "prop_bush_med_02"]
+    if a < 27:
+        return {"street": palms + warm, "yard": palms + warm + ["prop_palm_sm_01f"], "park": palms + warm,
+                "forest": warm + ["prop_palm_med_01b"], "bush": hedge + ["prop_plant_palm_01a", "prop_agave_01"],
+                "under": under + ["prop_plant_palm_01a"]}
+    if a < 36:
+        mild = ["prop_tree_eng_oak_01", "prop_tree_olive_01", "prop_tree_jacada_01", "prop_tree_eucalip_01"]
+        return {"street": warm + palms[:3] + ["prop_tree_jacada_01"], "yard": mild + warm + ["prop_tree_cypress_01"],
+                "park": mild + warm, "forest": mild + ["prop_tree_mquite_01", "prop_tree_pine_02"],
+                "bush": hedge + ["prop_agave_01"], "under": bush}
+    pacific = 40 < lat < 61 and -140 < lon < -116
+    forest = needle * 2 + young + broad[:2] if pacific or a > 55 else broad * 2 + needle[:2]
+    return {"street": small, "yard": broad + small + (young + needle[3:] if pacific or a > 50 else young[:1]),
+            "park": broad + needle[2:], "forest": forest, "bush": hedge + bush, "under": under + bush}
+
+
+@dataclasses.dataclass
+class Bays:
+    geom: shapely.Polygon
+    origin: np.ndarray
+    angle: float
+
+
+class Placer:
+    """Accepts placements that stay clear of roads, buildings and each other."""
+
+    def __init__(self, w):
+        self.w = w
+        self.road = cover(w, "road", "parking", "drive")
+        self.walls = shapely.STRtree([b.poly for b in w.buildings]) if w.buildings else None
+        self.edge = shapely.get_parts(self.road.segmentize(20.0).boundary)
+        self.edge = shapely.STRtree(np.concatenate([_pieces(e) for e in self.edge])) if len(self.edge) else None
+        self.area = w.extent.buffer(-1.5).difference(w.water.buffer(0.8, quad_segs=2))
+        shapely.prepare(self.road)
+        shapely.prepare(self.area)
+        self.items: list[tuple[str, float, float, float, float]] = []   # model, x, y, yaw, scale
+        self.grid: dict[tuple[int, int], list[tuple[float, float, float, str]]] = {}
+
+    def clear(self, xy, wall=0.4, road=0.3):
+        """Which points lie on dry land inside the map, off the road and away from walls."""
+        xy = np.asarray(xy, float).reshape(-1, 2)
+        if not len(xy):
+            return np.zeros(0, bool)
+        pts = shapely.points(xy)
+        ok = shapely.contains_xy(self.area, xy[:, 0], xy[:, 1]) & ~shapely.contains_xy(self.road, xy[:, 0], xy[:, 1])
+        for tree, gap in ((self.walls, wall), (self.edge, road)):
+            if tree is not None:
+                ok[tree.query(pts, predicate="dwithin", distance=gap)[0]] = False
+        return ok
+
+    def add(self, model, x, y, yaw=0.0, scale=1.0, room=0.6, same=0.0):
+        """Place a model unless something is within `room` or one of its kind within `same` metres."""
+        kind, reach = MODELS[model].kind, max(room, same, 1.0)
+        n = int(reach // 10) + 1
+        cx, cy = int(x // 10), int(y // 10)
+        for i in range(cx - n, cx + n + 1):
+            for j in range(cy - n, cy + n + 1):
+                for px, py, r, k in self.grid.get((i, j), ()):
+                    if math.hypot(px - x, py - y) < max(room, r, same if k == kind else 0.0):
+                        return False
+        self.grid.setdefault((cx, cy), []).append((x, y, min(room, 2.0), kind))
+        self.items.append((model, x, y, yaw, scale))
+        return True
+
+
+def _pieces(ring):
+    c = shapely.get_coordinates(ring)
+    return shapely.linestrings(np.stack((c[:-1], c[1:]), 1))
+
+
+def _along(line, step, offset):
+    """Points every `step` metres on both sides of a line with the direction towards the road."""
+    d = np.diff(line, axis=0)
+    ln = np.hypot(d[:, 0], d[:, 1])
+    keep = ln > 1e-6
+    a, d, ln = line[:-1][keep], d[keep], ln[keep]
+    if not len(ln):
+        return np.zeros((0, 2)), np.zeros(0)
+    start = np.concatenate(([0.0], np.cumsum(ln)))
+    s = np.arange(step / 2, start[-1], step)
+    i = np.clip(np.searchsorted(start, s, "right") - 1, 0, len(ln) - 1)
+    t = d[i] / ln[i][:, None]
+    p, nrm = a[i] + t * (s - start[i])[:, None], np.column_stack((-t[:, 1], t[:, 0]))
+    xy = np.stack((p + nrm * offset, p - nrm * offset), 1).reshape(-1, 2)
+    to = np.stack((-nrm, nrm), 1).reshape(-1, 2)
+    return xy, np.arctan2(to[:, 1], to[:, 0])
+
+
+def _streets(w, p, rng, pal, busy):
+    """Lights, trees, hydrants and bins on the kerb side of the sidewalks."""
+    rows = {}
+    for r in w.roads:
+        if r.cls in STREETS and not r.bridge and not r.tunnel:
+            xy, to = _along(r.line, 2.0, r.width / 2 + 0.55)
+            ok = p.clear(xy, wall=0.5, road=0.35)
+            rows[r.id] = (r, xy[ok], to[ok])
+    for r, xy, to in rows.values():
+        big = r.cls in ("trunk", "primary", "secondary", "tertiary")
+        for (x, y), a in zip(xy, to):
+            p.add("prop_streetlight_01" if big else "prop_streetlight_03", x, y, a - FRONT, room=1.5,
+                  same=28.0 if big else 38.0)
+    known = any(f.cls == "fire_hydrant" for f in w.features)
+    for r, xy, to in rows.values():
+        shops = busy(xy)
+        chance = rng.random((len(xy), 4))
+        for k, ((x, y), a) in enumerate(zip(xy, to)):
+            if shops[k]:
+                if chance[k, 0] < 0.25:
+                    p.add("prop_bin_05a", x, y, a - FRONT, room=1.2, same=45.0)
+                if chance[k, 0] > 0.9:
+                    p.add("prop_news_disp_02a", x, y, a - FRONT + math.pi, room=1.2, same=90.0)
+            if not known and chance[k, 1] < 0.2:
+                p.add("prop_fire_hydrant_1", x, y, a - FRONT, room=1.2, same=110.0)
+            if chance[k, 2] < 0.3:
+                tree = pal["street"][int(chance[k, 3] * len(pal["street"]))]
+                p.add(tree, x, y, chance[k, 0] * 6.283, 0.75 + 0.3 * chance[k, 1], room=3.5, same=10.0)
+
+
+def _junctions(p, graph):
+    """Signals on the far right corner of a junction, stop signs on the near right one."""
+    def corner(at, step, start):
+        """First point from `start` along `step` that is clear of the carriageway."""
+        pts = at + start + step * np.arange(0.0, 9.0, 0.4)[:, None]
+        ok = np.flatnonzero(p.clear(pts, wall=0.4, road=0.4))
+        return pts[ok[0]] if len(ok) else None
+
+    for i in sorted(graph.signals):
+        arms = graph.junction[i]
+        for a in arms:
+            travel = -a.direction                      # of cars arriving through this arm
+            right = np.array((travel[1], -travel[0]))
+            if not a.inbound:
+                continue
+            across = max([b.width for b in arms if abs(b.direction @ travel) < 0.7] or [6.0]) / 2
+            q = corner(graph.xy[i], (travel + right) / math.sqrt(2), travel * across + right * a.width / 2)
+            if q is not None:
+                p.add("prop_traffic_01a" if a.width > 9 else "prop_traffic_01d", *q,
+                      math.atan2(travel[1], travel[0]) - math.pi / 2, room=1.0, same=1.5)
+    for i, arms in sorted(graph.junction.items()):
+        for a in arms:
+            if i in graph.signals or a.next not in graph.stops:
+                continue
+            travel = -a.direction
+            right = np.array((travel[1], -travel[0]))
+            across = max([b.width for b in arms if abs(b.direction @ travel) < 0.7] or [6.0]) / 2
+            q = corner(graph.xy[i], (right - travel) / math.sqrt(2), -travel * (across + 1.5) + right * (a.width / 2 + 0.5))
+            if q is not None:
+                p.add("prop_sign_road_01a", *q, math.atan2(travel[1], travel[0]) - math.pi / 2, room=0.8, same=3.0)
+
+
+MAPPED = {"fire_hydrant": "prop_fire_hydrant_1", "bench": "prop_bench_01a", "waste_basket": "prop_bin_05a",
+          "post_box": "prop_postbox_01a", "bus_stop": "prop_busstop_02", "street_lamp": "prop_streetlight_03",
+          "power_pole": "prop_telegraph_01b", "utility_pole": "prop_telegraph_01b", "bollard": "prop_bollard_02a",
+          "picnic_table": "prop_picnictable_02", "recycling": "prop_dumpster_01a", "transformer": "prop_elecbox_05a"}
+AWAY = {"postbox", "elecbox"}        # these turn their back to the road
+
+
+def _mapped(w, p, rng, pal):
+    """Objects that are in the map data, moved off the road and out of walls where needed."""
+    ring = np.array([(r * math.cos(t), r * math.sin(t)) for r in (0.0, 1.0, 2.0, 3.5, 5.0, 7.0) for t in np.arange(0, 6.2, 0.52)])
+    streets = [r for r in w.roads if r.drivable]
+    tree = shapely.STRtree([shapely.LineString(r.line) for r in streets]) if streets else None
+    for f in w.features:
+        name = pal["park"][int(rng.random() * len(pal["park"]))] if f.cls == "tree" else MAPPED.get(f.cls)
+        if not name:
+            continue
+        kind = MODELS[name].kind
+        gap = 1.6 if kind == "busstop" else 0.5
+        pts = ring + (f.x, f.y)
+        ok = np.flatnonzero(p.clear(pts, wall=gap, road=gap))
+        if not len(ok):
+            continue
+        x, y = pts[ok[0]]
+        yaw = rng.random() * 6.283
+        if tree is not None and kind != "tree":
+            line = tree.geometries[tree.nearest(shapely.Point(x, y))]
+            q = shapely.line_interpolate_point(line, shapely.line_locate_point(line, shapely.Point(x, y)))
+            to = math.atan2(q.y - y, q.x - x)
+            yaw = to if kind == "pole" else to - FRONT + (math.pi if kind in AWAY else 0.0)
+        p.add(name, float(x), float(y), yaw, room=0.8 if kind != "busstop" else 2.0)
+
+
+def _jitter(w, step, rng):
+    xs, ys = np.arange(-w.half_w, w.half_w, step), np.arange(-w.half_h, w.half_h, step)
+    g = np.stack(np.meshgrid(xs, ys), -1).reshape(-1, 2)
+    return g + rng.random(g.shape) * step
+
+
+def _green(w, p, rng, pal):
+    """Forests, parks, gardens and open ground."""
+    grass = cover(w, "grass", "forest")
+    mapped = lambda names: shapely.union_all([a.poly for a in w.areas if a.cls in names]).intersection(grass)
+    forest, open_ = mapped(FOREST), mapped(OPEN)
+    park = mapped(PARK).difference(forest)
+    for g in (grass, forest, open_, park):
+        shapely.prepare(g)
+    inside = lambda g, q: shapely.contains_xy(g, q[:, 0], q[:, 1]) if not g.is_empty else np.zeros(len(q), bool)
+    budget = MAX_PLANTS - sum(MODELS[i[0]].kind in ("tree", "bush") for i in p.items)
+
+    def scatter(q, ok, names, lo, hi, wall, road, room):
+        q = q[ok]
+        q = q[p.clear(q, wall=wall, road=road)]
+        pick, turn, size = rng.random((3, len(q)))
+        return [(names[int(a * len(names))], float(x), float(y), t * 6.283, lo + (hi - lo) * s, room)
+                for (x, y), a, t, s in zip(q, pick, turn, size)]
+
+    q = _jitter(w, 7.0, rng)
+    plants = scatter(q, inside(forest, q) & (rng.random(len(q)) < 0.8), pal["forest"], 0.7, 1.2, 3.5, 2.5, 3.0)
+    q = _jitter(w, 9.0, rng)
+    plants += scatter(q, inside(forest, q) & (rng.random(len(q)) < 0.7), pal["under"], 0.8, 1.3, 1.5, 1.2, 1.0)
+    q = _jitter(w, 13.0, rng)
+    plants += scatter(q, inside(park, q) & (rng.random(len(q)) < 0.45), pal["park"], 0.8, 1.1, 5.0, 2.5, 5.0)
+    q = _jitter(w, 11.0, rng)
+    yard = inside(grass, q) & ~inside(forest, q) & ~inside(park, q) & ~inside(open_, q)
+    near = np.zeros(len(q), bool)
+    if p.walls is not None:
+        near[p.walls.query(shapely.points(q), predicate="dwithin", distance=22.0)[0]] = True
+    plants += scatter(q, yard & (rng.random(len(q)) < np.where(near, 0.4, 0.15)), pal["yard"], 0.55, 0.95, 3.2, 1.8, 4.0)
+    q = _jitter(w, 6.0, rng)
+    close = np.zeros(len(q), bool)
+    if p.walls is not None:
+        close[p.walls.query(shapely.points(q), predicate="dwithin", distance=4.0)[0]] = True
+    plants += scatter(q, inside(grass, q) & close & (rng.random(len(q)) < 0.3), pal["bush"], 0.7, 1.0, 1.1, 1.0, 1.0)
+    if len(plants) > budget:                     # thin out evenly instead of leaving a bare corner
+        plants = [plants[i] for i in np.sort(rng.permutation(len(plants))[:max(budget, 0)])]
+    walks = cover(w, "sidewalk")
+    shapely.prepare(walks)
+    for name, x, y, turn, scale, room in plants:
+        if not shapely.contains_xy(walks, x, y):
+            p.add(name, x, y, turn, scale, room=room)
+
+
+def _parking(w, rng):
+    """Parked cars (x, y, direction) in the bays the ground paints: 6 per 16.6 m on both sides of an aisle."""
+    bays = [q for q in getattr(getattr(w, "strata", None), "patches", ()) if q.material == "parking"] 
+    if not bays:
+        bays = [Bays(a.poly, *_aisle(a.poly)) for a in w.areas if a.cls == "parking" and a.poly.area > 150]
+    streets, walls = w.layers["road"], shapely.union_all([b.poly for b in w.buildings])
+    out = []
+    for q in bays:
+        inner = q.geom.difference(walls).difference(streets)
+        shapely.prepare(inner)
+        u = np.array((math.cos(q.angle), math.sin(q.angle)))
+        v = np.array((-u[1], u[0]))
+        c = shapely.get_coordinates(q.geom) - q.origin
+        s = (np.arange(math.floor((c @ u).min() / BAY), math.ceil((c @ u).max() / BAY)) + 0.5) * BAY
+        for row in range(math.floor((c @ v).min() / MODULE), math.ceil((c @ v).max() / MODULE) + 1):
+            for side in (-1, 1):
+                at = q.origin + u * s[:, None] + v * (row * MODULE + side * 5.6)
+                car = shapely.linestrings(np.stack((at - 2.1 * v, at + 2.1 * v), 1)).tolist()
+                ok = shapely.covers(inner, shapely.buffer(car, 0.8, cap_style="flat")) if car else []
+                for k in np.flatnonzero(ok & (rng.random(len(s)) < 0.45)):
+                    out.append((*at[k], math.atan2(*(v * side)[::-1]) + (math.pi if rng.random() < 0.3 else 0.0)))
+    return [out[i] for i in np.sort(rng.permutation(len(out))[:MAX_CARS])]
+
+
+def _aisle(poly):
+    """Middle and direction of the aisle of a plain car park."""
+    c = shapely.get_coordinates(shapely.oriented_envelope(poly))[:4]
+    if np.hypot(*(c[1] - c[0])) < np.hypot(*(c[2] - c[1])):
+        c = np.roll(c, -1, 0)
+    along, across = c[1] - c[0], c[2] - c[1]
+    return c[0] + across / np.hypot(*across) * MODULE / 2, math.atan2(*along[::-1])
+
+
+def _finish(m: Ymap, lo, hi, reach) -> bytes:
+    m.entities_extents_min, m.entities_extents_max = Vector3(*map(float, lo)), Vector3(*map(float, hi))
+    m.streaming_extents_min, m.streaming_extents_max = Vector3(*map(float, lo - reach)), Vector3(*map(float, hi + reach))
+    m.build(auto_flags=True)
+    return m.to_bytes()
+
+
+def place(w, graph) -> Placer:
+    rng = np.random.default_rng(jenk_hash(f"{w.lat0:.5f},{w.lon0:.5f},{w.half_w:.0f}") & 0xFFFFFFFF)
+    pal, p = palettes(w.lat0, w.lon0), Placer(w)
+    shops = shapely.STRtree([b.poly for b in w.buildings if b.kind in ("commercial", "office", "civic")])
+
+    def busy(xy):
+        out = np.zeros(len(xy), bool)
+        if len(xy) and len(shops.geometries):
+            out[shops.query(shapely.points(xy), predicate="dwithin", distance=12.0)[0]] = True
+        return out
+
+    _junctions(p, graph)
+    _mapped(w, p, rng, pal)
+    _streets(w, p, rng, pal, busy)
+    _green(w, p, rng, pal)
+    p.cars = _parking(w, rng)
+    return p
+
+
+def build(w, graph, surface, origin, name: str, props: bool = True, cars: bool = True) -> dict[str, bytes]:
+    """Placement files `<name>_props_XX.ymap`, one per 300 m cell, and `<name>_cars.ymap`."""
+    p = place(w, graph)
+    origin = np.asarray(origin, float)
+    files: dict[str, bytes] = {}
+    if props and p.items:
+        xy = np.array([(i[1], i[2]) for i in p.items])
+        z = surface(xy[:, 0], xy[:, 1])
+        # a trunk on a slope must not show a gap on the downhill side
+        ring = np.array([surface(xy[:, 0] + dx, xy[:, 1] + dy) for dx, dy in ((0.4, 0), (-0.4, 0), (0, 0.4), (0, -0.4))])
+        drop = z - ring.min(0)
+        cells: dict[tuple[int, int], list[int]] = {}
+        for i, (x, y) in enumerate(xy):
+            if drop[i] > 0.7 and MODELS[p.items[i][0]].kind in ("tree", "bush"):
+                continue                    # on the edge of a wall
+            cells.setdefault((int((x + w.half_w) // CELL), int((y + w.half_h) // CELL)), []).append(i)
+        guid = jenk_hash(name) & 0x7FFF0000
+        for k, (_, members) in enumerate(sorted(cells.items())):
+            m, box, reach = Ymap(name=f"{name}_props_{k:02d}"), [], 0.0
+            for i in members:
+                model, x, y, yaw, scale = p.items[i]
+                info = MODELS[model]
+                plant = info.kind in ("tree", "bush")
+                pos = origin + (x, y, z[i] - max(drop[i], 0.0) - 0.05 if plant else z[i])
+                # the file stores the inverse of the world rotation
+                m.entity(model, position=Vector3(*map(float, pos)),
+                         rotation=Quaternion(0.0, 0.0, -math.sin(yaw / 2), math.cos(yaw / 2)),
+                         scale_xy=float(scale), scale_z=float(scale), lod_dist=info.lod, guid=guid + i + 1,
+                         flags=YmapEntityFlags(VANILLA_FLAGS | (0 if info.kind in ("tree", "light", "signal") else LOW_PRIORITY)),
+                         lod_level=YmapLodLevel.DEPTH_ORPHANHD, priority_level=0 if info.lod > 0 or info.kind in ("light", "signal", "stop") else 1)
+                box += [pos - (6, 6, 1), pos + (6, 6, info.height * scale + 1)]
+                reach = max(reach, info.lod if info.lod > 0 else REACH)
+            files[f"{m.name}.ymap"] = _finish(m, np.min(box, 0), np.max(box, 0), reach)
+    if cars and p.cars:
+        m, box = Ymap(name=f"{name}_cars"), []
+        q = np.array(p.cars)
+        for (x, y, a), h in zip(q, surface(q[:, 0], q[:, 1])):
+            pos = origin + (x, y, h)
+            m.car_generators.append(CarGen(position=Vector3(*map(float, pos)), orient_x=5.0 * math.cos(a),
+                                           orient_y=5.0 * math.sin(a), perpendicular_length=2.6, car_model=0,
+                                           flags=CAR_FLAGS))
+            box += [pos - 4, pos + 4]
+        files[f"{m.name}.ymap"] = _finish(m, np.min(box, 0), np.max(box, 0), 100.0)
+    return files
