@@ -64,8 +64,9 @@ To check in the game, with places that show it:
 
 Assumed, not compared with the game's files: the width code of a path link is the width of the shared turn lane in metres.
 Look at it first if cars drive on the wrong side of a turn lane (`devtools/vanilla/path_lanes`).
-Not included: signs that are mapped one by one as `traffic_sign` points. Overture does not carry them. Speed signs are
-placed by us where the mapped limit changes.
+Signs that people mapped one by one (`traffic_sign` points: speed, no entry, parking and so on) come from the public Overpass
+servers through `osm.signs`, 40 seconds at most; if none answers, the map is made without them. They were mostly overloaded
+or cut off on 24 December, so look for files in the cache folder `osm_signs` to see whether it worked on the PC.
 
 ## State
 

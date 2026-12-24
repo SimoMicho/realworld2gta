@@ -1,4 +1,4 @@
-"""Road signs the game has no fitting model of: speed limits, give way, no entry, one way, crossings and street names.
+"""Road signs the game has no fitting model of: speed limits, give way, no entry, one way, parking, crossings and street names.
 
 They are small meshes of our own with one or more shared sheets of pictures, drawn here in the style of the country. Nothing
 collides with them, so nobody gets stuck on a pole. Stop signs and lights are the game's own models, see `props`.
@@ -12,11 +12,11 @@ import shapely
 from PIL import Image, ImageDraw, ImageFont
 from shapely.geometry import LineString
 
-from . import junctions
+from . import junctions, osm
 from .lanes import MAIN
 
 SHEET, CELL, ROW, COLS = 1024, 128, 40, 4
-SYMBOLS = 2                  # rows of symbols at the top of the first sheet
+SYMBOLS = 3                  # rows of symbols at the top of the first sheet
 POLE = 0.035
 BLADE = (1.25, 0.195)        # size of a street name plate
 WHITE, RED, BLACK, BLUE, GREEN, YELLOW = (240, 240, 236), (176, 24, 30), (22, 22, 22), (20, 66, 150), (0, 96, 60), (240, 184, 20)
@@ -27,6 +27,14 @@ def country(w) -> str:
     if 14 < lat < 72 and -170 < lon < -52:
         return "ca" if lat > 49 or lat > 43.6 and -83 < lon < -76 or lat > 45.1 and -76 < lon < -71 else "mx" if lat < 25.8 or lat < 31 and lon < -106.5 else "us"
     return ""
+
+
+def keeps_left(w) -> bool:
+    """Whether traffic keeps left there in real life. Only used to read which way a mapped sign looks; in the game all keep right."""
+    lat, lon = w.lat0, w.lon0
+    return any(a < lat < b and c < lon < d for a, b, c, d in (
+        (49.8, 61, -11, 1.8), (30.5, 46, 129.7, 146), (24, 30.5, 122.9, 132), (5, 30, 68, 92), (5.6, 20, 97.4, 102), (-11, 7, 95, 119.5),
+        (-48, -8, 105, 180), (-35, -8, 25, 41), (-35, -17.5, 11.7, 41), (-12, 4, 29.6, 42), (22.1, 22.6, 113.8, 114.5)))
 
 
 # ---------------------------------------------------------------- pictures
@@ -75,6 +83,20 @@ def _symbol(kind: str) -> Image.Image:
     elif name == "one_way":
         d.rectangle((0, 0, n, n), BLUE)
         d.polygon([(n * x, n * y) for x, y in ((0.5, 0.1), (0.78, 0.42), (0.58, 0.42), (0.58, 0.9), (0.42, 0.9), (0.42, 0.42), (0.22, 0.42))], WHITE)
+    elif name == "priority":
+        d.rectangle((0, 0, n, n), WHITE)
+        d.polygon([(n * x, n * y) for x, y in ((0.5, 0.14), (0.86, 0.5), (0.5, 0.86), (0.14, 0.5))], YELLOW)
+    elif name == "closed":
+        d.ellipse((0, 0, n, n), RED)
+        d.ellipse((n * 0.13, n * 0.13, n * 0.87, n * 0.87), WHITE)
+    elif name in ("no_parking", "no_stopping"):
+        d.ellipse((0, 0, n, n), RED)
+        d.ellipse((n * 0.1, n * 0.1, n * 0.9, n * 0.9), BLUE)
+        for a, b in (((0.2, 0.2), (0.8, 0.8)), ((0.8, 0.2), (0.2, 0.8)))[:1 if name == "no_parking" else 2]:
+            d.line((n * a[0], n * a[1], n * b[0], n * b[1]), RED, int(n * 0.1))
+    elif name == "parking":
+        d.rectangle((0, 0, n, n), BLUE)
+        _text(d, (n * 0.15, n * 0.1, n * 0.85, n * 0.9), "P", WHITE, 400)
     elif name in ("walk", "walk_us"):
         ink = BLACK
         if name == "walk":
@@ -195,13 +217,19 @@ def plan(w) -> list[tuple]:
     found = junctions.find(w)
     limits = [r.speed for r in w.roads if r.speed and r.cls in MAIN]
     usual = max(set(limits), key=limits.count) if limits else None
+    mapped: list[tuple] = []                                 # signs that are in the map data one by one
     posts: list[tuple] = []                                  # speed signs so far: (name, limit, x, y, direction)
 
     def put(q, what, face, high=2.1):
+        if any(what == s[3] and math.hypot(q[0] - s[0], q[1] - s[1]) < 25 and face @ s[4] > 0.5 for s in mapped):
+            return                                           # the real one stands close by
         out.append((float(q[0]), float(q[1]), high, what, face))
 
+    def picture(speed):
+        unit = speed[1]
+        return f"{'speed_us' if land == 'us' or unit == 'mph' and land else 'speed_ca' if land == 'ca' else 'speed'}:{speed[0]}"
+
     def limit(r, at, travel):
-        unit = r.speed[1]
         if not (MAIN[r.cls] >= 2 or r.speed != usual):
             return
         got = spot(r, at, travel, ground)
@@ -212,7 +240,20 @@ def plan(w) -> list[tuple]:
             if v == r.speed and (name == r.name) and u[0] * ux + u[1] * uy > 0 and math.hypot(x - q[0], y - q[1]) < 320:
                 return
         posts.append((r.name, r.speed, *q, *u))
-        put(q, f"{'speed_us' if land == 'us' or unit == 'mph' and land else 'speed_ca' if land == 'ca' else 'speed'}:{r.speed[0]}", -u)
+        put(q, picture(r.speed), -u)
+
+    for r, at, travel, what in _single(w):
+        got = spot(r, at, travel, ground)
+        if got is None:
+            continue
+        if what.startswith("speed:"):
+            v, unit = what[6:].split()
+            what = picture((int(v), unit))
+            posts.append((r.name, (int(v), unit), *got[0], *got[1]))
+        elif what == "walk" and land:
+            what = "walk_us"
+        put(got[0], what, -got[1])
+    mapped = list(out)
 
     paired = _paired(w)
     for j in found:
@@ -260,6 +301,41 @@ def plan(w) -> list[tuple]:
                 if got:
                     put(got[0], "walk_us" if land else "walk", -got[1])
     return _apart(out)
+
+
+def _single(w) -> list[tuple]:
+    """Signs mapped one by one as (road, station, direction of the traffic that reads them, what they show)."""
+    streets = [r for r in w.roads if r.cls in MAIN and not r.tunnel and not r.bridge and len(r.line) > 1]
+    marks = [f for f in w.features if f.cls == "sign"]
+    if not streets or not marks:
+        return []
+    tree, out, left = shapely.STRtree([LineString(r.line) for r in streets]), [], keeps_left(w)
+    for f in marks:
+        p = shapely.Point(f.x, f.y)
+        k = tree.nearest(p)
+        r, line = streets[k], tree.geometries[k]
+        if line.distance(p) > r.width / 2 + 8:
+            continue
+        at = line.project(p)
+        a, b = (np.array(line.interpolate(float(np.clip(at + d, 0, line.length))).coords[0]) for d in (-1, 1))
+        u = (b - a) / max(np.hypot(*(b - a)), 1e-6)
+        side = float(u[0] * (f.y - a[1]) - u[1] * (f.x - a[0]))              # positive on the left of the line
+        way, look = f.tags.get("direction"), osm.facing(f.tags)
+        if r.oneway and f.tags["shows"] != "no_entry":
+            travel = 1
+        elif way in ("forward", "backward"):
+            travel = 1 if way == "forward" else -1
+        elif look is not None:                               # the picture looks at those who come
+            c = u @ (math.sin(math.radians(look)), math.cos(math.radians(look)))
+            if abs(c) < 0.35:
+                continue                                     # meant for another street
+            travel = 1 if c < 0 else -1
+        elif abs(side) > 1.0:
+            travel = 1 if (side > 0) == left else -1
+        else:
+            continue
+        out.append((r, at, travel, f.tags["shows"]))
+    return out
 
 
 def _point(r, at):
@@ -328,13 +404,13 @@ def _outline(what):
     ring = np.linspace(0, 2 * np.pi, 21)[:-1]
     if kind == "give_way":
         return np.array(((0.02, 0.02), (0.98, 0.02), (0.5, 0.93))), 0.9
-    if kind in ("speed", "no_entry"):
+    if kind in ("speed", "no_entry", "closed", "no_parking", "no_stopping"):
         return np.column_stack((0.5 + 0.5 * np.cos(ring), 0.5 + 0.5 * np.sin(ring))), 0.75
     if kind in ("speed_us", "speed_ca"):
         return np.array(((0.12, 0.02), (0.88, 0.02), (0.88, 0.98), (0.12, 0.98))), 0.95
     if kind in ("one_way_l", "one_way_r"):
         return np.array(((0.0, 0.33), (1.0, 0.33), (1.0, 0.67), (0.0, 0.67))), 1.0
-    if kind == "walk_us":
+    if kind in ("walk_us", "priority"):
         return np.array(((0.5, 0.0), (1.0, 0.5), (0.5, 1.0), (0.0, 0.5))), 1.0
     return np.array(((0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0))), 0.7
 

@@ -44,6 +44,6 @@ How the formats work and what was verified inside the game is written down in [r
 ## Data and licences
 
 Map data © OpenStreetMap contributors and Overture Maps Foundation (ODbL). Lane data: OpenStreetMap
-planet file on the AWS Open Data registry. Elevation: Terrain Tiles (Mapzen/Tilezen).
+planet file on the AWS Open Data registry; single road signs: Overpass API. Elevation: Terrain Tiles (Mapzen/Tilezen).
 Place search: Nominatim. If you share a map, keep this attribution. Bundled software is listed in [LICENSES.md](LICENSES.md).
 No Rockstar files are included or copied; trees and street furniture are placed by name and come from your own game.

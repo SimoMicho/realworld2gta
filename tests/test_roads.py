@@ -1,4 +1,5 @@
 """Lanes, junction control, signs and sidewalks. No network: python tests/test_roads.py"""
+import math
 import struct
 import sys
 import time
@@ -11,7 +12,7 @@ from shapely.geometry import LineString, Point, box
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from rw2gta import ground, junctions, lanes, mesh, osm, pipeline, props, roads, signs, terrain, traffic  # noqa: E402
-from rw2gta.world import Building, Feature, Road, World  # noqa: E402
+from rw2gta.world import Building, Feature, Road, World, add_signs  # noqa: E402
 
 
 def crossing(lat=42.0, lon=-88.0, features=(), main=None, side=None, water=None) -> World:
@@ -123,6 +124,32 @@ def test_one_way_signs():
         planned(w)
         got = [(x, y, k) for x, y, _, k, _ in signs.plan(w) if isinstance(k, str)]
         assert any(k == there and y > 0 for _, y, k in got) and any(k == out and y < 0 for _, y, k in got), got
+
+
+def test_single_signs():
+    kinds = {"DE:274-30": "speed:30 km/h", "DE:274[50]": "speed:50 km/h", "GB:670[20]": "speed:20 mph", "US:R2-1[45]": "speed:45 mph", "FR:B14[30]": "speed:30 km/h",
+             "DE:283-10": "no_stopping", "US:R1-1": "stop", "DE:1010-51,DE:250": "closed", "stop": "stop", "city_limit": None, "DE:274.1-30": None, "hazard": None}
+    for code, kind in kinds.items():
+        assert osm.sign_kind({"traffic_sign": code}) == kind, (code, osm.sign_kind({"traffic_sign": code}))
+    assert osm.sign_kind({"traffic_sign": "maxspeed", "maxspeed": "30 mph"}) == "speed:30 mph"
+    assert osm.facing({"direction": "W"}) == 270 and osm.facing({"direction": "95"}) == 95 and osm.facing({"direction": "forward"}) is None
+
+    # a sign south of Main Street that looks west is read by traffic going east, whose kerb is the southern one
+    w = crossing(48.0, 2.0)
+    lon, lat = w.lon0 - 100 / (111320 * math.cos(math.radians(w.lat0))), w.lat0 - 7 / 111320
+    add_signs(w, [(lon, lat, {"traffic_sign": "FR:B14[30]", "direction": "270"}), (lon, lat, {"traffic_sign": "city_limit"})])
+    got = [s for s in signs.plan(planned(w)) if s[3] == "speed:30"]
+    assert len(got) == 1 and got[0][1] < 0 and abs(got[0][0] + 100) < 5 and got[0][4][0] < -0.9, got
+    # without a direction the side of the road tells it: the left one in Britain, where the game still keeps right
+    w = crossing(51.9, -0.4)
+    lon, lat = w.lon0 - 100 / (111320 * math.cos(math.radians(w.lat0))), w.lat0 + 7 / 111320
+    add_signs(w, [(lon, lat, {"traffic_sign": "GB:670[20]"})])
+    got = [s for s in signs.plan(planned(w)) if s[3] == "speed:20"]
+    assert len(got) == 1 and got[0][1] < 0 and got[0][4][0] < -0.9, got
+    # Overture has this stop sign already
+    w = crossing(features=[Feature(0, -14, "stop")])
+    add_signs(w, [(w.lon0, w.lat0 - 16 / 111320, {"traffic_sign": "US:R1-1"})])
+    assert sum(f.cls == "stop" for f in w.features) == 1
 
 
 def test_pavement():

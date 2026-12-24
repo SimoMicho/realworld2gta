@@ -21,7 +21,7 @@ import numpy as np
 import shapely
 from PIL import Image
 from shapely import wkb
-from shapely.geometry import Polygon, box
+from shapely.geometry import Point, Polygon, box
 from shapely.ops import unary_union
 
 from . import lanes, osm, overture
@@ -358,6 +358,20 @@ def _in_parts(b: Building, parts) -> list[Building]:
     return out
 
 
+def add_signs(w: World, found) -> None:
+    """Features for signs mapped one by one. Stop and give-way signs join those of Overture unless they are there already."""
+    have = [(f.cls, f.x, f.y) for f in w.features if f.cls in ("stop", "give_way")]
+    for lon, lat, tags in found:
+        kind, p = osm.sign_kind(tags), w.project(Point(lon, lat))
+        if kind is None or not w.extent.contains(p):
+            continue
+        if kind in ("stop", "give_way"):
+            if not any(c == kind and math.hypot(x - p.x, y - p.y) < 15 for c, x, y in have):
+                w.features.append(Feature(p.x, p.y, kind, tags))
+        else:
+            w.features.append(Feature(p.x, p.y, "sign", {**tags, "shows": kind}))
+
+
 def load_vectors(w: World, cache: Path, release: str | None = None, progress=lambda *_: None) -> None:
     release = release or overture.pick_release(cache)
     ext = w.extent
@@ -403,6 +417,10 @@ def load_vectors(w: World, cache: Path, release: str | None = None, progress=lam
             w.features.append(Feature(g.x, g.y, r["class"] or "", dict(r.get("source_tags") or {})))
         elif g.geom_type.endswith("Polygon") and r["class"] in ("parking", "pier", "platform"):
             w.areas += [Area(p, r["class"]) for p in _polys(g.intersection(ext))]
+    try:
+        add_signs(w, osm.signs(w.bbox, cache))
+    except OSError:                                          # Overture's own stop signs and the rules have to do
+        progress("Single road signs could not be downloaded", 0.93)
 
     source = lambda r: [(*(x["between"] or (0.0, 1.0)), int(x["record_id"][1:].split("@")[0])) for x in r["sources"] or []
                         if x["dataset"] == "OpenStreetMap" and re.match(r"w\d+@", x["record_id"] or "")]

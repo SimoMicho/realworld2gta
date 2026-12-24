@@ -8,7 +8,11 @@ from __future__ import annotations
 
 import concurrent.futures as cf
 import json
+import math
 import re
+import time
+import urllib.parse
+import urllib.request
 import zlib
 from pathlib import Path
 
@@ -143,3 +147,95 @@ def way_tags(ids, cache: Path, progress=lambda *_: None) -> dict[int, dict[str, 
         part.write_text(json.dumps(known, ensure_ascii=False), encoding="utf-8")
         part.replace(store)
     return {int(i): known[str(int(i))] for i in ids if str(int(i)) in known}
+
+
+# ---------------------------------------------------------------- signs mapped one by one
+
+OVERPASS = ("https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter",
+            "https://overpass.private.coffee/api/interpreter")
+# number of a sign in its country's catalogue; a speed sign carries its limit in brackets or behind a dash
+CODES = {
+    "speed": "DE:274 FR:B14 GB:670 US:R2-1 ES:R301 NL:A1 PL:B-33 CZ:B20a BE:C43 IT:II.50",
+    "stop": "DE:206 FR:AB4 GB:601.1 US:R1-1 CA:R1-1 ES:R2 NL:B7 PL:B-20 CZ:P6 BE:B5",
+    "give_way": "DE:205 FR:AB3a GB:602 US:R1-2 ES:R1 NL:B6 PL:A-7 CZ:P4 BE:B1",
+    "no_entry": "DE:267 FR:B1 GB:616 US:R5-1 ES:R101 NL:C2 PL:B-2 CZ:B2 BE:C1",
+    "one_way": "DE:220 FR:C12 GB:652 ES:S11 NL:C3 PL:D-3 CZ:IP4b BE:F19",
+    "walk": "DE:350 FR:C20a US:W11-2 ES:S13 NL:L2 PL:D-6 CZ:IP6 BE:F49",
+    "priority": "DE:306 FR:AB6 ES:R3 NL:B1 PL:D-1 CZ:P2 BE:B9",
+    "closed": "DE:250 FR:B0 ES:R100 NL:C1 PL:B-1 CZ:B1 BE:C3",
+    "no_stopping": "DE:283 FR:B6d ES:R307 NL:E2 PL:B-36 CZ:B28 BE:E3",
+    "no_parking": "DE:286 FR:B6a1 ES:R308 NL:E1 PL:B-35 CZ:B29 BE:E1",
+    "parking": "DE:314 FR:C1a GB:801 ES:S17 NL:E4 PL:D-18 CZ:IP11a BE:E9a",
+}
+KNOWN = {code.lower(): kind for kind, codes in CODES.items() for code in codes.split()}
+WORDS = {"maxspeed": "speed", "stop": "stop", "give_way": "give_way", "yield": "give_way", "no_entry": "no_entry", "oneway": "one_way",
+         "pedestrian_crossing": "walk", "crosswalk": "walk", "priority_road": "priority", "no_parking": "no_parking", "no_stopping": "no_stopping"}
+POINTS = "N NNE NE ENE E ESE SE SSE S SSW SW WSW W WNW NW NNW".split()
+
+
+def sign_kind(tags: dict[str, str]) -> str | None:
+    """What a mapped sign shows, such as "stop" or "speed:30 mph"; None for signs we do not make."""
+    country = ""
+    for part in re.split(r"[;,|]", tags.get("traffic_sign", "")):
+        m = re.match(r"\s*(?:([A-Z]{2}):)?\s*([^\[\s]+)\s*(?:\[([^\]]*)\])?", part)
+        if not m:
+            continue
+        country = m[1] or country
+        code, value = m[2].lower(), m[3]
+        kind = WORDS.get(code) or KNOWN.get(f"{country}:{code}".lower())
+        if kind is None and "-" in code:                     # the limit or the variant follows the number: DE:274-30
+            stem, _, tail = code.rpartition("-")
+            kind, value = KNOWN.get(f"{country}:{stem}".lower()), value or tail
+            if kind != "speed" and stem not in ("205", "206", "220", "267", "283", "286", "314", "350"):
+                kind = None
+        if kind == "speed":
+            n = re.match(r"(\d{1,3})(?!\d)\s*(mph)?", tags.get("maxspeed") or value or "")
+            if not n or not 5 <= int(n[1]) <= 140:
+                continue
+            return f"speed:{int(n[1])} {'mph' if n[2] or country in ('US', 'GB') else 'km/h'}"
+        if kind:
+            return kind
+    return None
+
+
+def facing(tags: dict[str, str]) -> float | None:
+    """Compass bearing in degrees towards which the picture of a sign looks."""
+    v = (tags.get("traffic_sign:direction") or tags.get("direction") or "").strip()
+    if v.upper() in POINTS:
+        return POINTS.index(v.upper()) * 22.5
+    try:
+        v = float(v)
+    except ValueError:
+        return None
+    return v % 360 if math.isfinite(v) else None
+
+
+def signs(bbox, cache: Path) -> list[tuple[float, float, dict[str, str]]]:
+    """(longitude, latitude, tags) of the signs mapped one by one in (west, south, east, north). Kept in the cache.
+    Raises OSError if none of the query servers answers."""
+    west, south, east, north = (round(float(v), 5) for v in bbox)
+    store = cache / "osm_signs" / f"{west}_{south}_{east}_{north}.json"
+    try:
+        return [tuple(x) for x in json.loads(store.read_text(encoding="utf-8"))]
+    except (OSError, ValueError):
+        pass
+    query = f'[out:json][timeout:10];node["traffic_sign"]({south},{west},{north},{east});out body;'
+    got, end = None, time.monotonic() + 40
+    for url in OVERPASS * 2:                                 # they are often busy for a moment
+        try:
+            if time.monotonic() > end:
+                break
+            ask = urllib.request.Request(url, urllib.parse.urlencode({"data": query}).encode(), {"User-Agent": "map-generator/1.0"})
+            with urllib.request.urlopen(ask, timeout=12) as r:
+                answer = json.loads(r.read())
+            if "error" in str(answer.get("remark", "")):     # it gave up half way
+                continue
+            got = [(x["lon"], x["lat"], x.get("tags", {})) for x in answer["elements"]]
+            break
+        except (OSError, ValueError, KeyError):
+            continue
+    if got is None:
+        raise OSError("no server for mapped signs answers")
+    store.parent.mkdir(parents=True, exist_ok=True)
+    store.write_text(json.dumps(got, ensure_ascii=False), encoding="utf-8")
+    return got
