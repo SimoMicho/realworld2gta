@@ -185,6 +185,9 @@ class App:
                 self.settings["installed"] = id
                 self.settings_file.write_text(json.dumps(self.settings), "utf-8")
                 job.update(state="done", map=id)
+            except PermissionError as e:
+                job.update(state="failed", error=f"Windows does not let the app write to the game folder ({e.filename}). Copy the whole app folder "
+                                                 "to another place, for example the desktop, and start RealWorld2GTA.exe from there.")
             except Exception as e:
                 job.update(state="failed", error=str(e))
         threading.Thread(target=run, daemon=True).start()

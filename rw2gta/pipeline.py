@@ -6,9 +6,11 @@ import json
 from pathlib import Path
 
 import numpy as np
+import shapely
+import shapely.ops
 from shapely.geometry import box
 
-from . import buildings, chart, decals, facades, ground, life, look, preview, rooms, routes, signs, textures, world
+from . import buildings, chart, climate, decals, facades, ground, life, look, preview, rooms, routes, signs, textures, world
 from .export import ORIGIN, Asset, export
 
 TILE = 150.0
@@ -28,7 +30,10 @@ def split(tile, n: int = SPLIT):
     return [box(xs[i], ys[j], xs[i + 1], ys[j + 1]) for j in range(n) for i in range(n)]
 
 
-def make_texture(name: str) -> np.ndarray:
+def make_texture(name: str, weather=None) -> np.ndarray:
+    """A picture by its name, in the colours of a `climate.Climate`."""
+    if weather is not None:
+        return climate.dress(name, make_texture(name), weather)
     if name == "d_glass":
         return rooms.glass()
     if name.startswith("i_"):
@@ -41,10 +46,15 @@ def make_texture(name: str) -> np.ndarray:
 
 
 def spawn_point(w) -> tuple[float, float, float]:
-    """A point in the middle of a street near the map centre, in GTA coordinates."""
-    best = min((r for r in w.roads if r.cls in world.STREETS and not r.bridge and not r.tunnel),
-               key=lambda r: np.hypot(*r.line[len(r.line) // 2]))
-    x, y = best.line[len(best.line) // 2]
+    """A point in the middle of a street near the map centre, in GTA coordinates. Without streets on any way, else in the open."""
+    own = [r for r in w.roads if not r.bridge and not r.tunnel and w.extent.contains(shapely.Point(r.line[len(r.line) // 2]))]
+    for some in ([r for r in own if r.cls in world.STREETS], [r for r in own if r.drivable], own):
+        if some:
+            x, y = min((r.line[len(r.line) // 2] for r in some), key=lambda p: np.hypot(*p))
+            break
+    else:
+        free = w.extent.buffer(-20).difference(shapely.union_all([b.poly.buffer(2) for b in w.buildings] + [w.water]))
+        x, y = shapely.ops.nearest_points(free, shapely.Point(0, 0))[0].coords[0] if not free.is_empty else (0.0, 0.0)
     return ORIGIN[0] + float(x), ORIGIN[1] + float(y), float(w.height(x, y)) + 1.0
 
 
@@ -86,7 +96,7 @@ def _generate(w, out: Path, name: str, progress) -> dict:
     extra |= chart.files(w)
     x0, y0, x1, y1 = chart.extent(w)
     mats = sorted({m for a in assets for mesh in (a.mesh, a.far) if mesh for m, _ in mesh.parts if m != rooms.SOLID})
-    images = {m: w.sheets[m] if m in w.sheets else make_texture(m) for m in mats}
+    images = {m: w.sheets[m] if m in w.sheets else make_texture(m, climate.of(w)) for m in mats}
     progress("Writing the preview", 0.0)
     preview.write(w, assets, images, out / "preview")
     path = export(name, assets, coll, images, out, extra_files=extra, progress=progress)
@@ -97,10 +107,16 @@ def _generate(w, out: Path, name: str, progress) -> dict:
             "triangles": sum(a.mesh.triangle_count for a in assets),
             "far_triangles": sum((a.far or a.mesh).triangle_count for a in assets), "pack": str(path.relative_to(out)),
             "attribution": "Map data (c) OpenStreetMap contributors, Overture Maps Foundation (ODbL). "
-                           "Elevation: Terrain Tiles (Mapzen/Tilezen; SRTM, 3DEP, GMTED2010 courtesy of USGS and others)."
+                           "Elevation: Terrain Tiles (Mapzen/Tilezen; SRTM, 3DEP, GMTED2010 courtesy of USGS and others). "
+                           + ("Tree heights: Meta and World Resources Institute (CC BY 4.0). " if w.canopy else "")
+                           + ("Land cover: ESA WorldCover 2021, contains modified Copernicus Sentinel data (CC BY 4.0). " if w.landcover else "")
+                           + "Climate zones: Rubel et al. 2017."
                            + (" Colours measured in: " + "; ".join(dict.fromkeys(w.credits)) + "." if w.credits else "")}
     if -125 < w.lon0 < -66 and 24 < w.lat0 < 50 or -8 < w.lon0 < 2 and 50 < w.lat0 < 61:           # USA, Great Britain
         info["plugin"] = ["miles"]
+    c = climate.of(w)
+    info["climate"] = {"zone": c.zone, "kind": c.group, "weather": c.weather, "snow": c.winter}
+    info["plugin"] = info.get("plugin", []) + ["weather " + c.weather]
     (out / "streets.txt").write_text(routes.text(w, ORIGIN), "ascii")
     (out / "map.json").write_text(json.dumps(info, indent=2))
     progress("Done", 1.0)

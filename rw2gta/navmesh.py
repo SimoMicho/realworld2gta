@@ -16,7 +16,7 @@ import numpy as np
 import shapely
 from shapely.geometry import LineString
 
-from . import rsc, special, supports
+from . import climate, rsc, special, supports
 from .traffic import cover
 
 CELL, GRID_MIN, GRID_N = 150.0, -6000.0, 100
@@ -45,7 +45,7 @@ def _faces(w, origin):
     walks, drive = cover(w, "sidewalk"), cover(w, "drive")
     closed = walks.buffer(3.0, join_style="mitre").buffer(-3.0, join_style="mitre")
     ground = {"sidewalk": walks.union(drive.intersection(closed)),       # pavements run on across driveways
-              "road": cover(w, "road"), "grass": cover(w, "grass", "forest", "dirt", "sand", "gravel"),
+              "road": cover(w, "road"), "grass": cover(w, *climate.WILD),
               "concrete": cover(w, "concrete", "paving", "parking", "lot", "drive")}
     names = [n for n, g in ground.items() if not g.is_empty]
     walls = shapely.union_all([b.poly.buffer(BODY, join_style="mitre", mitre_limit=2.0) for b in w.buildings

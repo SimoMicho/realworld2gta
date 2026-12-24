@@ -12,6 +12,7 @@ import shapely
 from PIL import Image, ImageDraw
 
 from .textures import band, rng_for
+from . import climate
 from .traffic import cover
 
 LIFT = 0.012
@@ -20,7 +21,7 @@ FRINGE_LONG, GUTTER_LONG = 2.4, 4.0  # metres per repeat
 COURSE, SEAM, DUST, FOOT = 0.26, 0.34, 1.1, 0.5     # whole width of what lies on the border of two materials; reach of dirt at a wall
 HARD = ("road", "lot", "parking", "sidewalk", "paving", "cobble", "concrete", "drive", "court_blue", "court_green", "court_red")
 STONES = ("cobble", "paving")
-LOOSE = ("gravel", "dirt", "sand", "bark")
+LOOSE = ("gravel", "dirt", "sand", "bark", "desert")
 
 
 # ---------------------------------------------------------------- pictures (RGBA)
@@ -300,7 +301,7 @@ def build(w, tiles, meshes) -> None:
             meshes[k].add(mat, pos[m].reshape(-1, 3), uv[m].reshape(-1, 2), np.concatenate((base + (0, 1, 2), base + (0, 2, 3))), normals=up, collide=None)
 
     hard, road = cover(w, "sidewalk", "drive", "concrete", "paving", "gravel", "lot", "bark"), cover(w, "road")
-    lawn = cover(w, "grass", "forest")
+    lawn = cover(w, "grass", "forest", "meadow") if not climate.of(w).winter else shapely.Polygon()       # no green fringe on snow
     for g in (hard, road):
         shapely.prepare(g)
 

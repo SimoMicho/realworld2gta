@@ -72,17 +72,15 @@ or in the Chicago suburb, where all signs come from Overture or from the rules.
 
 ## State
 
-Version 0.5.0 (24 December 2026), all on `main`.
+Version 0.6.0 (24 December 2026) on `claude/project-thread-pnsap4`: roads, buildings, land and the big map combined.
 
-**Seen working in the game:** loading the map and its collision, buildings, roads, trees, street furniture and F9; driving off the
-edge of the map; and, from VLAD's 0.5 screenshot of Paris, relief on stone and cobbles, baked shade, gutters and cracks.
+**Seen in the game with 0.6** (Kirchoff/Wilke 450 m, Chicago suburb 600 m, Paris `48.8500 2.3535` 800 m), pictures in
+`/mnt/project-files/shots/0.6`: lanes, turn arrows, stop signs, mast lights with queues at red, traffic that turns and never hangs, people
+on sidewalks, 3D grass, Jussieu on its pillars, the Tournelle bridge, Notre-Dame, cobbles with clean borders, the barber shop one
+can walk into, the F10 map with waypoint, route and directions. 60 frames per second in Paris, 100 s of driving at up to 125 km/h without a crash.
 
-**Built, tested outside the game, not confirmed inside it:**
-- people staying off the roads, after the navmesh fix in 0.4
-- pond and pool water, calmer sea and river
-- 3D grass batches on lawns, and their cost in frames per second
-- sports fields, playgrounds, two lanes each way on main streets, the F10 town map
-- no crash when driving fast across the map: 0.2 crashed, 0.3 fixed the cause that was found, no crash reported since
+**Not seen in the game yet:** rooms by night, arrival at a waypoint and rerouting, sports fields and pools close up, single road signs
+(now shipped with the app), driving through mountains, cold and dry places.
 
 **Buildings from data (branch `claude/project-thread-2h7y9q`, looked at in the preview only, never in the game):**
 - `supports.py`: buildings that begin above the ground (`min_height`) get pillars and stair cores. This was the cause of the
@@ -119,27 +117,16 @@ edge of the map; and, from VLAD's 0.5 screenshot of Paris, relief on stone and c
 - fivefury reads grass instances wrongly (they sit in the graphics segment) but writes them correctly.
 - The sandbox cannot run GTA. Only VLAD can confirm things in the game, unless they allow using their screen.
 
-## First task next time: surfaces that meet badly
+## Big map and directions
 
-**Not started, no code written.** VLAD, 24 December, with a screenshot of Paris made with 0.5: "id like to see
-improvements about how certain textures blend, since in certain areas it looks ugly (like here)". The screenshot is in
-the project files: `/mnt/project-files/shots/blending-problem-paris-0.5.jpg`. Causes below come from the picture and
-the code; the ideas are untested.
+`routes.py` writes the street network into `streets.txt`, `game.plugin_text` appends it to `rw2gta.txt`, `plugin/route.h` finds the way and
+`plugin/rw2gta.cpp` draws it. `tests/test_route.py` runs route.h outside the game. Optional lines before the network: `miles`, `weather NAME`.
+A text of the game holds 99 letters at most.
 
-1. **Asphalt meets cobbles in a jagged line without a border.** `ground.plan` claims the stone corridor of
-   `roads.by_surface` straight from the roadway. Idea: smooth that outline, lay a flush course of setts along it and
-   fade some dust over both sides (`decals.py`).
-2. **Seams across cobbles.** Surfaces with `angle=None` take their texture direction per triangle from the nearest
-   street (`ground._Heading`, used in `_tile`), so it jumps along triangle edges. Idea: one direction per region,
-   decided in `plan`, with straight borders and a stone course on the seams that remain.
-3. **Corner stones beside relief walls.** The quoins in `elevations.py` use flat `b_t_*` trim, and the ashlar relief is
-   too strong and wormy. Idea: dressed stone in the wall's own tone; in `look.normal_map` ignore small gradients so
-   that only the joints stand out.
-4. **Walls that stand straight in the street.** Idea: about 0.45 m of paving along them and a strip of dirt at the foot.
+## Where materials meet
 
-The same treatment should then cover every pair of flat materials (pavement and paving, concrete and gravel, and so
-on), in the generator, with a test in `tests/test_ground.py`. Compare before and after with `devtools/checks/shots.sh`,
-in Paris and Chicago.
+`ground.plan` smooths stone outlines and gives walls in the street 0.45 m of paving, `_Heading` turns the texture with the street,
+`decals._borders_between` lays setts, dust or a thin joint on the border. A joint has to be straight: a wavy one looks like a crack.
 
 ## Reaching VLAD's PC, Blender and GTA
 
@@ -154,6 +141,14 @@ The container has no Windows and no game. What was used, all through the Claude 
 - **The running game:** computer use can start GTA, load story mode and take screenshots. `rw2gta_dev.asi`
   (`devtools/console`) takes commands from a file: move, look, read positions. Quit without saving.
 - CodeWalker opens only as administrator, and Windows security prompts cannot be clicked: both need VLAD.
+
+- **A quick test without the app:** `TEST BUILD` in the project folder has `run.py NAME LAT LON SIZE` (start it through Blender's Python) and
+  `install.sh NAME` (device shell, game closed). `devtools/cam.sh x y z pitch heading` points a camera, `go.sh x y z heading` moves the
+  player, `drive.sh x y z heading seconds` drives around and prints frame times. Game coordinates are local metres + (6300, -1500).
+- **The shared folder runs programs with low rights:** an app started from the project folder cannot write to `%LOCALAPPDATA%` or the game. VLAD
+  has to copy the app folder elsewhere (the desktop) before starting it. Do not remove that protection.
+- GTA starts with `os.startfile("steam://rungameid/271590")` through Blender, then Play with the Legacy entry, then STORY MODE; keys need
+  to be held for 0.2 s.
 
 **A new thread has to ask VLAD again for:** the connection to the PC and its project folder, the Blender tools, screen
 access for GTA, deleting files there if needed, and the GitHub repository if it is not attached. VLAD has said that Claude
