@@ -82,6 +82,12 @@ def test_climates():
     assert set(sum(climate.GENUS.values(), [])) <= models
 
 
+def test_palms_are_rare_in_delhi():
+    p = climate.palette(climate.at(28.656, 77.23))
+    for use in ("street", "yard", "park", "forest"):
+        assert sum("palm" in m for m in p[use]) / len(p[use]) < 0.1, use
+
+
 def test_snow_whitens_the_ground():
     c = climate.at(42.06, -87.98, 0, "winter")
     for name in ("grass", "forest", "gravel"):

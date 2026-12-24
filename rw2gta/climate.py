@@ -161,6 +161,11 @@ def palette(c: Climate, height: float = 0.0) -> dict[str, list[str]]:
         p.update(forest=dry + (JOSHUA if 33 < c.lat < 38.5 and -119 < c.lon < -112 else []), yard=p["yard"] + dry, under=CACTUS + ["prop_bush_dead_02", "prop_agave_01"])
     elif g in ("desert", "colddesert"):
         p.update(under=["prop_bush_dead_02", "prop_bush_med_05"])
+    if g in ("steppe", "savanna") and 61 < c.lon < 110:      # India and its neighbours: neem, fig and mango, palms are rare
+        shade = FICUS * 4 + ["prop_tree_eng_oak_01", "prop_tree_eucalip_01", "prop_tree_mquite_01"]
+        p.update(street=shade, yard=shade + ["prop_palm_med_01b"], park=shade * 2 + PALM[3:5], forest=shade)
+    elif g == "steppe" and not america:                      # Africa, the Near East, inland Spain: acacias, olives, some palms
+        p.update(street=FICUS + ["prop_tree_mquite_01", "prop_tree_olive_01"] * 2 + PALM[3:5], yard=["prop_tree_mquite_01", "prop_tree_olive_01"] * 3 + PALM[3:5])
     if height > 0.55 * c.tree_line and abs(c.lat) > 25:      # mountain forest
         p.update(forest=FIR * 3 + PINE + (BIRCH[1:3] if height < 0.8 * c.tree_line else []), yard=FIR[4:] + BIRCH[1:3], park=FIR + BIRCH)
     if c.winter:                                             # leaves have fallen: snowy firs and bare trunks

@@ -42,7 +42,7 @@ The preview shows neither 3D grass, relief nor shine, and trees are stand-ins.
 
 ## Roads, signs and sidewalks (branch `claude/project-thread-1rxuye`)
 
-Built and tested outside the game, **not in the game**. How it fits together:
+How it fits together:
 
 - `osm.py` reads the OpenStreetMap way tags that Overture leaves out (lanes, turn lanes, parking, sidewalks) straight from
   the planet file on Amazon's open data. `assets/index/planet.npz` says which bytes to fetch. It belongs to one planet
@@ -72,15 +72,18 @@ or in the Chicago suburb, where all signs come from Overture or from the rules.
 
 ## State
 
-Version 0.6.0 (24 December 2026) on `claude/project-thread-pnsap4`: roads, buildings, land and the big map combined.
+Version 0.6.4 (24 December 2026) on `claude/project-thread-pnsap4`: all branches combined, not on `main` yet (VLAD has to agree).
 
-**Seen in the game with 0.6** (Kirchoff/Wilke 450 m, Chicago suburb 600 m, Paris `48.8500 2.3535` 800 m), pictures in
-`/mnt/project-files/shots/0.6`: lanes, turn arrows, stop signs, mast lights with queues at red, traffic that turns and never hangs, people
-on sidewalks, 3D grass, Jussieu on its pillars, the Tournelle bridge, Notre-Dame, cobbles with clean borders, the barber shop one
-can walk into, the F10 map with waypoint, route and directions. 60 frames per second in Paris, 100 s of driving at up to 125 km/h without a crash.
+**Seen in the game with 0.6** (pictures in `/mnt/project-files/shots/0.6`): Kirchoff/Wilke 450 m, Chicago suburb 600 m (also in winter), Paris
+`48.8500 2.3535` 800 m, the Marais with 106 rooms, Zermatt, the Los Angeles freeway, Old Delhi `28.6560 77.2300` 400 m. That covers lanes, turn arrows, stop
+signs, mast lights with queues, traffic without hangs, people, grass, Jussieu on its pillars, clean borders of cobbles, a barber shop one can walk
+into, fenced yards, and the F10 map with waypoint, route and directions. 60 frames per second everywhere, no crash.
 
-**Not seen in the game yet:** rooms by night, arrival at a waypoint and rerouting, sports fields and pools close up, single road signs
-(now shipped with the app), driving through mountains, cold and dry places.
+**Not seen in the game yet:** rooms by night, arrival at a waypoint and rerouting, mapped signs in Helsinki, deserts, arctic, jungle, deep
+forests (Hallstatt `47.562 13.649`), mosques and temples, sports fields and pools close up.
+
+Known weak spots: in Old Delhi most houses have one or two storeys, because the measured heights are too low there; bridges are nearly black from
+below; a short yellow stub is left where a turn lane begins; the game's own phone calls (Simeon) come in during a visit.
 
 **Buildings from data (branch `claude/project-thread-2h7y9q`, looked at in the preview only, never in the game):**
 - `supports.py`: buildings that begin above the ground (`min_height`) get pillars and stair cores. This was the cause of the
@@ -132,7 +135,7 @@ Rules for every place, nothing drawn by hand:
 - `props.TRUNK` lists thick trunks, estimated from pictures; they keep 0.5 m off pavements, drives and walls. Slim trees may stand in pavements.
 - Places without streets, houses or trees work. Business areas out of reach of cars get no car park (Namche Bazaar once was one).
 
-Seen in the game: the Chicago suburb and Zermatt. Not yet: desert, arctic, jungle and winter maps, cacti, rocks, fences close up.
+Seen in the game: the Chicago suburb (summer and winter), Zermatt, Delhi. Not yet: desert, arctic, jungle, cacti, rocks.
 Compared with laser ground in US downtowns, `_without_towers` ends 0 to 1 m off on average in San Francisco and Los Angeles (scatter 5 to 8 m), but
 still 31 m too high in the Loop of Chicago, if only the coarse survey is used. So a core as dense as that outside the USA (Shanghai, Hong Kong) may
 still get a false hill. Licence wording of Copernicus and WorldCover comes from memory: compare it with their pages before publishing the app.
@@ -176,7 +179,7 @@ access for GTA, deleting files there if needed, and the GitHub repository if it 
 may test the game itself. Still ask before taking the mouse or screen, since VLAD may be using the PC.
 
 On the PC: the game folder holds the `mods` folder with the last installed map, `rw2gta.asi`, `rw2gta.txt`,
-`rw2gta_dev.asi` and `rw2gta_dev`. The project folder holds `APP 0.2` to `APP 0.5` (0.5 is current); `NEW APP`, `app`,
+`rw2gta_dev.asi` and `rw2gta_dev`. The project folder holds `APP 0.2` to `APP 0.5` and `APP 0.6.4` (current); `NEW APP`, `app`,
 `RealWorld2GTA.zip` and `preview` are old leftovers. Maps and caches are in `%LOCALAPPDATA%\RealWorld2GTA`.
 
 ## Other open feedback and next steps
