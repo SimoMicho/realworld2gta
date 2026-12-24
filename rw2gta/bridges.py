@@ -75,7 +75,7 @@ def build(w: World, found: list[Deck], tiles, out: list[MeshBuilder], blocked) -
     tree, yellow = shapely.STRtree(tiles), yellow_centre(w)
     for d in found:
         length = d.line.length
-        s = np.linspace(0, length, max(1, round(length / (3.0 if d.road.drivable else 6.0))) + 1)
+        s = np.linspace(0, length, max(1, round(length / (4.5 if d.road.drivable else 6.0))) + 1)
         line = np.column_stack([np.interp(s, stations(d.road.line), d.road.line[:, i]) for i in (0, 1)])
         z = np.interp(s, stations(d.road.line), d.road.z)
         mid = shapely.points((line[:-1] + line[1:]) / 2)
@@ -89,7 +89,7 @@ def build(w: World, found: list[Deck], tiles, out: list[MeshBuilder], blocked) -
             k = np.nonzero(home == tile)[0]
             for n, (_, _, mat, col, dashed) in enumerate(prof):
                 p, q = rail[n], rail[(n + 1) % len(prof)]
-                for m, use in ((mat, k[k % 3 == 0]), ("road", k[k % 3 != 0])) if dashed else ((mat, k),):
+                for m, use in ((mat, k[k % 2 == 0]), ("road", k[k % 2 != 0])) if dashed else ((mat, k),):
                     _loft(out[tile], m, col, p, q, s, across[n], across[n + 1], use)
             if not d.solid:
                 for side in (d.edge - 0.05, 0.05 - d.edge):

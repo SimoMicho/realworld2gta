@@ -11,6 +11,7 @@ import shapely
 from shapely.geometry import LineString, Polygon
 from shapely.ops import unary_union
 
+from .roads import stations
 from .world import STREETS, World, _polys, split_road
 
 STEP = 2.5                   # grid spacing
@@ -155,7 +156,7 @@ def _profiles(w: World) -> None:
     last[start + count - 1] = True
     i, j = node[:-1][~last[:-1]], node[1:][~last[:-1]]
     ln = np.hypot(*(xy[1:] - xy[:-1])[~last[:-1]].T)
-    keep = (i != j) & (ln > 0.01)
+    keep, ln = i != j, np.maximum(ln, 0.1)
     of = np.repeat(np.arange(len(roads)), count)[:-1][~last[:-1]][keep]
     i, j, ln = i[keep], j[keep], ln[keep]
     bridge = np.array([r.bridge for r in roads])[of]
@@ -170,6 +171,10 @@ def _profiles(w: World) -> None:
     stiff = SMOOTH ** 2 / ln
     z = _solve(lambda v: mass * v + total_diff(v, stiff, i, j, n), mass * target, mass + total(stiff), target)
     z = z + _spread(_lift(w, roads, start, node, z), i, j, ln)
+    for r, s, c in zip(roads, start, count):
+        if r.bridge:                                          # straight spans between the high points, not waves
+            ids = node[s:s + c]
+            z[ids] = np.maximum(z[ids], _hull(stations(r.line), z[ids]))
     inv = 1 / np.maximum(total(np.ones(len(i))), 1)
     for _ in range(300):                                      # pull edges that are too steep together
         dz = z[j] - z[i]
@@ -214,7 +219,7 @@ def _lift(w, roads, start, node, z):
     for k, r in enumerate(roads):
         if not r.bridge or r.level < 0:
             continue
-        at, need = _stations(r.line), np.zeros(len(r.line))
+        at, need = stations(r.line), np.zeros(len(r.line))
         for q in tree.query(lines[k], predicate="intersects"):
             other = roads[low[q]]
             for p in shapely.get_parts(lines[k].intersection(lines[low[q]])):
@@ -223,7 +228,7 @@ def _lift(w, roads, start, node, z):
                     continue
                 if joints(r) & joints(other):                  # they meet on the deck
                     continue
-                gap = np.interp(here, at, z[ids(k)]) - np.interp(there, _stations(other.line), z[ids(low[q])])
+                gap = np.interp(here, at, z[ids(k)]) - np.interp(there, stations(other.line), z[ids(low[q])])
                 over = np.abs(at - here) < max(other.width / 2 + 2, 6)
                 need[over] = np.maximum(need[over], CLEARANCE - gap)
         pts = shapely.points(r.line)
@@ -236,8 +241,14 @@ def _lift(w, roads, start, node, z):
     return lift
 
 
-def _stations(line):
-    return np.concatenate(([0], np.cumsum(np.hypot(*np.diff(line, axis=0).T))))
+def _hull(s, z):
+    """Upper concave envelope of a profile."""
+    top = []
+    for k in range(len(s)):
+        while len(top) > 1 and (z[top[-1]] - z[top[-2]]) * (s[k] - s[top[-2]]) <= (z[k] - z[top[-2]]) * (s[top[-1]] - s[top[-2]]):
+            top.pop()
+        top.append(k)
+    return np.interp(s, s[top], z[top])
 
 
 def _spread(lift, i, j, ln, slope=0.05):
