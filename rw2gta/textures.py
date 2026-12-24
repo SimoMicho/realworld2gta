@@ -4,6 +4,7 @@ from __future__ import annotations
 import zlib
 
 import numpy as np
+from PIL import Image, ImageDraw
 
 SIZE = 256
 
@@ -129,10 +130,25 @@ def _zebra(r):
     return _mix(img, (218, 217, 210), (np.abs(y - 128) < 64) * np.clip(0.92 - 0.12 * band(r, 256, 12, 100), 0, 1))
 
 
-def _grass(r, base=(88, 104, 52), size=512):
-    img = _paint(base, (band(r, size, 60, 250), 0.17), (band(r, size, 22, 70), 0.07))
-    img = _mix(img, (126, 126, 70), np.clip(band(r, size, 50, 220) - 1.0, 0, 1) * 0.45)     # dry blades
-    return _mix(img, (44, 58, 28), np.clip(band(r, size, 40, 160) - 1.1, 0, 1) * 0.5)
+def _grass(r, base=(80, 92, 50), size=1024):
+    """A mown lawn: thousands of short blades over a darker ground, with paler and dry patches."""
+    img = Image.new("RGB", (size, size), tuple(int(c * 0.72) for c in base))
+    d = ImageDraw.Draw(img)
+    n = 60000
+    x, y = r.uniform(0, size, n), r.uniform(0, size, n)
+    a, ln = r.normal(np.pi / 2, 0.9, n), r.uniform(4, 11, n)
+    light, dry = r.normal(1.0, 0.16, n), r.random(n) < 0.07
+    dx, dy = np.cos(a) * ln, np.sin(a) * ln
+    tone = np.array(base)[None] * light[:, None]
+    tone[dry] = np.array((122, 116, 72)) * light[dry, None]
+    tone = np.clip(tone, 0, 255).astype(int)
+    for k in range(n):
+        d.line((x[k], y[k], x[k] + dx[k], y[k] + dy[k]), fill=tuple(tone[k]))
+        if x[k] + dx[k] > size or x[k] + dx[k] < 0 or y[k] + dy[k] > size:      # keep the tile seamless
+            ox, oy = -size * np.sign(dx[k]) * (not 0 <= x[k] + dx[k] <= size), -size * (y[k] + dy[k] > size)
+            d.line((x[k] + ox, y[k] + oy, x[k] + dx[k] + ox, y[k] + dy[k] + oy), fill=tuple(tone[k]))
+    img = np.asarray(img, float) * (1 + 0.05 * band(r, size, 60, 400) + 0.05 * band(r, size, 160, 700))[..., None]
+    return np.clip(img, 0, 255)
 
 
 def _forest(r):

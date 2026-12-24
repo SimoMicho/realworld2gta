@@ -76,6 +76,8 @@ class Building:
     name: str = ""
     roof_height: float = 0.0
     parent: str = ""            # id of the building this is a part of
+    front: tuple = ()           # point on the front wall, if something already decided which one it is
+    garage: bool = False        # a garage of its own, with a drive to its door
 
 
 @dataclasses.dataclass

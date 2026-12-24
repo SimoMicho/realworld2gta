@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 from shapely.geometry import box
 
-from . import buildings, facades, ground, life, preview, textures, world
+from . import buildings, chart, facades, ground, life, preview, textures, world
 from .export import ORIGIN, Asset, export
 
 TILE = 150.0
@@ -72,6 +72,9 @@ def _generate(w, out: Path, name: str, progress) -> dict:
         # the far version is the collision shape; near ones add what one can stand on
         coll[f"{name}_c{i:03d}"] = [g[i], *(m for k in mine for m in (near[k], far[k]))]
     extra = life.build(w, tiles, name, progress)
+    progress("Drawing the town map", 0.0)
+    extra |= chart.files(w)
+    x0, y0, x1, y1 = chart.extent(w)
     mats = sorted({m for a in assets for mesh in (a.mesh, a.far) if mesh for m, _ in mesh.parts})
     images = {m: make_texture(m) for m in mats}
     progress("Writing the preview", 0.0)
@@ -79,7 +82,7 @@ def _generate(w, out: Path, name: str, progress) -> dict:
     path = export(name, assets, coll, images, out, extra_files=extra, progress=progress)
     info = {"place": w.place, "lat": w.lat0, "lon": w.lon0, "size_m": [2 * w.half_w, 2 * w.half_h],
             "quality": w.options.name,
-            "spawn": spawn_point(w), "buildings": len(w.buildings), "roads": len(w.roads),
+            "spawn": spawn_point(w), "chart": [ORIGIN[0] + x0, ORIGIN[1] + y1, x1 - x0], "buildings": len(w.buildings), "roads": len(w.roads),
             "triangles": sum(a.mesh.triangle_count for a in assets),
             "far_triangles": sum((a.far or a.mesh).triangle_count for a in assets), "pack": str(path.relative_to(out)),
             "attribution": "Map data (c) OpenStreetMap contributors, Overture Maps Foundation (ODbL). "

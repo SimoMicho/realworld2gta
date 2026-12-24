@@ -388,21 +388,8 @@ def _simple(sink: Sink, plan: Plan):
     _underside(sink, plan, "CONCRETE")
 
 
-def _plans(w: World, progress):
-    """All plans of a world, made once and shared by both versions."""
-    if getattr(w, "building_plans", None) is None:
-        site, out = Site(w), []
-        for i, b in enumerate(w.buildings):
-            if i % 100 == 0:
-                progress("Designing buildings", i / len(w.buildings))
-            if (p := plans.make(site, b)) is not None:
-                out.append(p)
-        w.building_plans = site, out
-    return w.building_plans
-
-
 def _per_tile(w, tiles, progress, message, draw) -> list[MeshBuilder]:
-    site, made = _plans(w, progress)
+    site, made = plans.all_plans(w, progress)
     sinks = [Sink() for _ in tiles]
     tree = shapely.STRtree(tiles)
     for i, plan in enumerate(made):

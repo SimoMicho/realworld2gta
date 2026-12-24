@@ -31,7 +31,8 @@ DENSITY = {"motorway": 12, "trunk": 12, "primary": 11, "secondary": 9, "tertiary
 
 GROUP = 2                                   # value of nearly every vanilla node
 NO_BIG_VEHICLES = 32
-JUNCTION, HIGHWAY, ALLEY = 4, 64, 128 | 16 | 1   # alley: switched off (now and by default), not for GPS
+CLOSED = 128 | 16                           # switched off, now and by default: no car spawns there
+JUNCTION, HIGHWAY, ALLEY = 4, 64, CLOSED | 1    # alley: also not for GPS
 NARROW, INTO_DEAD_END, FROM_DEAD_END = 2, 4, 8
 
 
@@ -169,12 +170,18 @@ class Graph:
         parts = components(n, [(l.a, l.b) for l in links] + [(l.b, l.a) for l in links])
         size = np.bincount(parts, minlength=n)
         links = [l for l in links if size[parts[l.a]] >= 6]
+        self._turn_back(links)
         way = [(l.a, l.b) if l.forward else (l.b, l.a) for l in links]
         way += [(l.b, l.a) for l in links if l.forward and l.backward]
         strong = components(n, way)
         for l in links:
             if strong[l.a] != strong[l.b]:
                 l.forward, l.backward = max(1, l.forward), max(1, l.backward)
+        # Dead ends get one lane each way, as in all of the game's own files: uneven lanes there hang the game.
+        degree = np.bincount([i for l in links for i in (l.a, l.b)], minlength=n)
+        for l in links:
+            if 1 in (degree[l.a], degree[l.b]):
+                l.forward = l.backward = 1
         keep = sorted({i for l in links for i in (l.a, l.b)})
         new = {old: i for i, old in enumerate(keep)}
         self.xy = np.array([self.xy[i] for i in keep]).reshape(-1, 2)
@@ -182,6 +189,23 @@ class Graph:
             l.a, l.b = new[l.a], new[l.b]
         self.links = links
         self.deck = {new[i]: d for i, d in self.deck.items() if i in new}
+
+    def _turn_back(self, links, reach=45.0):
+        """Where the map edge cuts a divided road, lead its outgoing carriageway into the incoming one."""
+        ends: dict[int, list[Link]] = {}
+        for l in links:
+            ends.setdefault(l.a, []).append(l)
+            ends.setdefault(l.b, []).append(l)
+        out, into = [], []
+        for i, (l, *more) in ends.items():
+            if not more and l.road.cls != "service" and not (l.forward and l.backward):
+                (out if (l.b == i) == bool(l.forward) else into).append(i)
+        gaps = sorted((float(np.hypot(*np.subtract(self.xy[a], self.xy[b]))), a, b) for a in out for b in into)
+        used = set()
+        for gap, a, b in gaps:
+            if gap < reach and not used & {a, b}:
+                used |= {a, b}
+                links.append(Link(a, b, ends[a][0].road, 1, 0, True, 0))
 
     def _describe(self, w):
         n = len(self.xy)
@@ -191,6 +215,9 @@ class Graph:
             self.near[l.b].append((l, l.a))
         self.road = [max((l.road for l, _ in x), key=lambda r: RANK[r.cls]) for x in self.near]
         self.dead = self._dead_ends()
+        for l in self.links:                                 # nor are there several lanes on the way into a dead end
+            if self.dead[l.a] and self.dead[l.b] and l.forward and l.backward:
+                l.forward = l.backward = 1
         streets = [sum(l.road.cls != "service" for l, _ in x) for x in self.near]
         self.junction = {i: self._arms(i) for i in range(n) if streets[i] >= 3}
         # a signalled junction is mapped as one or several points on its approaches
@@ -334,7 +361,7 @@ def build(w, g: Graph, surface, origin) -> dict[str, bytes]:
     for i, near in enumerate(g.near):
         road = g.road[i]
         alley = road.cls == "service"
-        state = ALLEY if alley else 0
+        state = ALLEY if alley else CLOSED if len(near) == 1 else 0
         if len(near) > 2:
             state |= JUNCTION
         if road.cls == "motorway" or (road.cls == "trunk" and road.oneway):

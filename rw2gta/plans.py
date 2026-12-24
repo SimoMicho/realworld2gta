@@ -64,6 +64,8 @@ class Plan:
     raised: bool                                             # stands clear of the ground (min_height)
     crown: tuple[str, float] | None = None                   # dome, onion or pyramidal roof and its height
     attic: list[np.ndarray] | None = None                    # upper outline of a steep zinc storey on top
+    door: float | None = None                                # entrance, metres along the front wall (set by `yards`)
+    garage: tuple[float, float] | None = None                # middle and width of a garage door in the front wall
 
     def basements(self, edge: Edge) -> int:
         """Storeys a slope exposes below the floor level on one side."""
@@ -177,7 +179,11 @@ def _kind(b: Building) -> str:
     return b.kind
 
 
-def _front(edges: list[Edge], kind: str) -> Edge:
+def _front(edges: list[Edge], b: Building, kind: str) -> Edge:
+    if b.front:                                              # settled before, by where the drive arrives
+        at = Point(b.front)
+        return min(edges, key=lambda e: LineString((e.a, e.b)).distance(at) - 0.01 * e.length)
+
     def score(e: Edge):
         if e.blank > 1 or e.length < 1.6:
             return -1e6 + e.length
@@ -205,6 +211,19 @@ def _massing(poly, look: Look, height: float, levels: list[float], rnd: random.R
     return [*out, (body, start, n)]
 
 
+def all_plans(w: World, progress=lambda *_: None) -> tuple[Site, list[Plan]]:
+    """All plans of a world, made once and shared by the ground and both versions of the buildings."""
+    if getattr(w, "building_plans", None) is None:
+        site, out = Site(w), []
+        for i, b in enumerate(w.buildings):
+            if i % 100 == 0:
+                progress("Designing buildings", i / len(w.buildings))
+            if (p := make(site, b)) is not None:
+                out.append(p)
+        w.building_plans = site, out
+    return w.building_plans
+
+
 def make(site: Site, b: Building) -> Plan | None:
     poly = orient(b.poly.simplify(0.3), 1.0)
     if poly.is_empty or poly.geom_type != "Polygon" or poly.area < 5:
@@ -218,7 +237,7 @@ def make(site: Site, b: Building) -> Plan | None:
     edges = site.edges(b, rings[0], 0.0)
     party = [e for e in edges if e.blank > -math.inf and e.length > 3]
     look = style(w, b, gen, terraced=bool(party)) if kind == b.kind else style(w, dataclasses.replace(b, kind=kind), gen, bool(party))
-    front = _front(edges, kind)
+    front = _front(edges, b, kind)
 
     # roof: squared wings, a sheet over odd outlines, or flat
     span = poly.area / max(poly.minimum_rotated_rectangle.length / 4, 1)
@@ -293,7 +312,7 @@ def make(site: Site, b: Building) -> Plan | None:
             for e in ee[0]:
                 e.blank = -math.inf if e.blank < levels[i0] else e.blank
         tiers.append(Tier(rr, ee, levels[i0:i1 + 1]))
-    _front(tiers[0].edges[0], kind).front = True
+    _front(tiers[0].edges[0], b, kind).front = True
     for wg in wings:                                          # no overhang into a neighbour
         ends = [(wg.b0 + wg.a0) / 2, (wg.b1 + wg.a1) / 2]
         d = (ends[1] - ends[0]) / max(np.linalg.norm(ends[1] - ends[0]), 0.1)

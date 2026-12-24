@@ -373,6 +373,8 @@ def place(w, graph) -> Placer:
     _junctions(p, graph)
     _mapped(w, p, rng, pal)
     _streets(w, p, rng, pal, busy)
+    for x, y in getattr(w, "planters", ()):                  # islands between parking bays
+        p.add(pal["street"][int(rng.integers(len(pal["street"])))], x, y, float(rng.random()) * 6.283, 0.8, room=2.0)
     _green(w, p, rng, pal)
     p.cars = _parking(w, rng)
     return p

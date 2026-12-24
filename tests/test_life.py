@@ -102,6 +102,9 @@ def check_ynd(files) -> str:
     pairs = {}
     for k, n in nodes.items():
         assert n.links
+        if len(n.links) == 1 and int(n.special) != 10:       # anything else at a dead end made the game hang
+            l = n.links[0]
+            assert (l.lanes_to_other_node, l.lanes_from_other_node) == (1, 1) and int(n.state_flags) & 144 == 144
         for l in n.links:
             other = nodes[l.area_id, l.node_id]     # raises if the target does not exist
             pairs[k, (l.area_id, l.node_id)] = l

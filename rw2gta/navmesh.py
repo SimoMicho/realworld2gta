@@ -27,7 +27,7 @@ MAX_VERTS = 8
 NOTHING = 0x3FFF, 0x7FFF  # area and polygon id of "no neighbour"
 PAVEMENT, STEEP = 4, 64                             # PolyFlags0, with 1 = small, 2 = large
 SPAWN, ROAD, BORDER = 1 << 9, 1 << 10, 1 << 11      # PolyFlags1, density in bits 14-16
-DENSITY = {"sidewalk": 3, "park": 1}
+DENSITY = {"sidewalk": 2, "busy": 5, "park": 1}   # how many people appear; nobody does on lawns, drives and roads
 VFT = {"root": 0x4061E7E8, "vertices": 0x4061E8F8, "indices": 0x4061E8D8, "edges": 0x4061E8E8, "polys": 0x4061E8C8}
 
 
@@ -36,7 +36,7 @@ VFT = {"root": 0x4061E7E8, "vertices": 0x4061E8F8, "indices": 0x4061E8D8, "edges
 def _faces(w, origin):
     """Non-overlapping walkable faces in local coordinates with their ground class."""
     walks, drive = cover(w, "sidewalk"), cover(w, "drive")
-    closed = walks.buffer(2.0, join_style="mitre").buffer(-2.0, join_style="mitre")
+    closed = walks.buffer(3.0, join_style="mitre").buffer(-3.0, join_style="mitre")
     ground = {"sidewalk": walks.union(drive.intersection(closed)),       # pavements run on across driveways
               "road": cover(w, "road"), "grass": cover(w, "grass", "forest", "dirt", "sand", "gravel"),
               "concrete": cover(w, "concrete", "paving", "parking", "lot", "drive")}
@@ -70,6 +70,11 @@ def _faces(w, origin):
     if not parks.is_empty:
         shapely.prepare(parks)
         kind[(kind == "grass") & shapely.contains(parks, probe)] = "park"
+    shops = [b.poly for b in w.buildings if b.kind in ("commercial", "office", "civic", "apartments")]
+    if shops:
+        near = np.unique(shapely.STRtree(shops).query(probe, predicate="dwithin", distance=30.0)[0])
+        near = near[kind[near] == "sidewalk"]
+        kind[near] = "busy"
     keep = kind != ""
     return faces[keep], kind[keep]
 
@@ -286,8 +291,8 @@ def _cell_file(cx, cy, members, polys, xyz, edges, place) -> bytes:
         u, v = q[1:-1] - q[0], q[2:] - q[0]
         normal = np.cross(u, v).sum(0)
         slope = normal[2] / max(np.linalg.norm(normal), 1e-9)
-        flags0 = (1 if size < 2 else 2 if size > 40 else 0) | (PAVEMENT if kind == "sidewalk" else 0) | (STEEP if slope < 0.7 else 0)
-        flags1 = (ROAD if kind == "road" else SPAWN if slope > 0.95 else 0) | border * BORDER | DENSITY.get(kind, 0) << 14
+        flags0 = (1 if size < 2 else 2 if size > 40 else 0) | (PAVEMENT if kind in ("sidewalk", "busy") else 0) | (STEEP if slope < 0.7 else 0)
+        flags1 = (ROAD if kind == "road" else SPAWN if slope > 0.95 and kind in DENSITY else 0) | border * BORDER | DENSITY.get(kind, 0) << 14
         body += struct.pack("<4H4I6hIII", flags0, n << 5, len(indices), area, 0, 0, 0, 0, *box, flags1,
                             centre[0] | centre[1] << 8, (len(boxes) - 1) // (0x4000 // 48) << 4)
         indices += [local[v] for v in ring]

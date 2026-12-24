@@ -165,7 +165,7 @@ def test_empty_places():
 def test_textures_tile():
     for name in textures.GROUND:
         t = textures.ground_texture(name).astype(float)
-        assert t.shape[0] in (256, 512) and t.shape[2] == 3
+        assert t.shape[0] in (256, 512, 1024) and t.shape[2] == 3
         seam = np.abs(t[0] - t[-1]).mean()
         assert seam <= 1.3 * np.abs(np.diff(t, axis=0)).mean((1, 2)).max(), (name, seam)
 

@@ -58,6 +58,10 @@ def make_drawable(asset: Asset):
     return ydr, lo, hi
 
 
+# rows of the game's procTagTable (procedural.meta): the 3D plants that grow around the player on this ground
+PLANTS = {"GRASS": 148, "SOIL": 159}                         # MED_AM_Grass_Lush_SHORT, Forest_Grass
+
+
 def make_collision(meshes: list[MeshBuilder]):
     tris, idx, mats, lookup = [], [], [], {}
     off = np.array(ORIGIN)
@@ -67,7 +71,7 @@ def make_collision(meshes: list[MeshBuilder]):
                 continue
             k = lookup.setdefault(collide, len(lookup))
             if k == len(mats):
-                mats.append(BoundMaterial(type=BoundMaterialType[collide]))
+                mats.append(BoundMaterial(type=BoundMaterialType[collide], procedural_id=PLANTS.get(collide, 0)))
             v = _v3(pos + off)
             tris += [(v[a], v[b], v[c]) for a, b, c in t]
             idx += [k] * len(t)

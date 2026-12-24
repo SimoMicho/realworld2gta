@@ -1,6 +1,7 @@
 // RealWorld2GTA in-game helper, a ScriptHookV plugin for single player.
 // F9 takes the player (and the car they sit in) to the generated map, F9 again brings them back.
-// Reads <GTA>\rw2gta.txt: "x y z heading" on the first line, the name of the place on the second.
+// While the player is there, a minimap of the town covers the game's empty radar, and F10 opens the whole map.
+// Reads <GTA>\rw2gta.txt: "x y z heading", the name of the place, and "west north size" of the map picture.
 // Built without a Windows SDK: see plugin/build.sh.
 typedef unsigned long long u64;
 typedef unsigned long DWORD;
@@ -28,7 +29,7 @@ void* memset(void* p, int v, unsigned long long n) { volatile char* c = (volatil
 static HMODULE self;
 static char dir[600], text[1024];
 static const char* place = "the generated map";
-static float target[4], home[4];
+static float target[4], home[4], chart[3];      // chart: west and north edge of the picture, its size in metres
 
 static u64 arg(float v) { return *(unsigned*)&v; }
 static u64 arg(int v) { return (u64)(long long)v; }
@@ -47,6 +48,18 @@ static void tell(const char* message) {
     call(0x2ED7843F8F801023, 0, 0);                 // END_TEXT_COMMAND_THEFEED_POST_TICKER
 }
 
+static char* numbers(char* p, float* out, int count) {
+    for (int i = 0; i < count; i++) {
+        while (*p == ' ') p++;
+        double sign = 1, v = 0, scale = 1;
+        if (*p == '-') { sign = -1; p++; }
+        for (; *p >= '0' && *p <= '9'; p++) v = v * 10 + (*p - '0');
+        if (*p == '.') for (p++; *p >= '0' && *p <= '9'; p++) { scale /= 10; v += (*p - '0') * scale; }
+        out[i] = (float)(sign * v);
+    }
+    return p;
+}
+
 static bool load() {
     char path[640]; int n = 0;
     for (const char* p = dir; *p; p++) path[n++] = *p;
@@ -58,18 +71,12 @@ static bool load() {
     ReadFile(h, text, sizeof(text) - 1, &size, 0);
     CloseHandle(h);
     text[size] = 0;
-    char* p = text;
-    for (int i = 0; i < 4; i++) {
-        while (*p == ' ') p++;
-        double sign = 1, v = 0, scale = 1;
-        if (*p == '-') { sign = -1; p++; }
-        for (; *p >= '0' && *p <= '9'; p++) v = v * 10 + (*p - '0');
-        if (*p == '.') for (p++; *p >= '0' && *p <= '9'; p++) { scale /= 10; v += (*p - '0') * scale; }
-        target[i] = (float)(sign * v);
-    }
+    char* p = numbers(text, target, 4);
     while (*p && *p != '\n') p++;
     if (*p && p[1]) place = p + 1;
-    for (char* q = p + (*p != 0); *q; q++) if (*q == '\r' || *q == '\n') { *q = 0; break; }
+    char* q = p + (*p != 0);
+    while (*q && *q != '\n') { if (*q == '\r') *q = 0; q++; }
+    if (*q) { *q = 0; numbers(q + 1, chart, 3); }
     return true;
 }
 
@@ -103,6 +110,63 @@ static void go(const float* to) {
     call(0xD4E8E24955024033, 600);                                  // DO_SCREEN_FADE_IN
 }
 
+static const char* PICTURE = "rw2gta_chart";
+static const char* ARROW = "rw2gta_chart_arrow";
+
+static void rect(float x, float y, float w, float h, int c, int a) {
+    call(0x3A618A217E5154F0, x, y, w, h, c, c, c, a, 0);            // DRAW_RECT
+}
+
+static void arrow(float x, float y, float size, float aspect, float heading) {
+    call(0xE7FFAE5EBF23D890, ARROW, "arrow", x, y, size / aspect, size, -heading, 255, 255, 255, 255, 0, 0);   // DRAW_SPRITE
+}
+
+// Called every frame. `whole` shows the full map, otherwise the minimap in the place of the radar.
+static void draw_chart(bool whole) {
+    if (chart[2] < 1) return;
+    u64 ped = *call(0xD80958FC74E988A6);
+    u64* q = call(0x3FEF770D40960D5A, ped, 1);                      // GET_ENTITY_COORDS
+    float u = (real(q[0]) - chart[0]) / chart[2], v = (chart[1] - real(q[1])) / chart[2];
+    if (u < -0.1f || u > 1.1f || v < -0.1f || v > 1.1f) return;
+    if (*call(0xB0034A223497FFCB) & 1 || *call(0xB16FCE9DDC7BA182) & 1) return;      // pause menu, faded out
+    bool ready = true;
+    const char* needed[] = {PICTURE, ARROW};
+    for (const char* d : needed)
+        if (!(*call(0x0145F696AAAAD2E4, d) & 1)) { call(0xDFA2EF8E04127DD5, d, 0); ready = false; }
+    if (!ready) return;
+    float aspect = real(*call(0xF1307EF624A80D87, 0)), heading = real(*call(0xE83D4F9BA2A38914, ped));
+    call(0x61BB1D9B3A95D802, 7);                                    // SET_SCRIPT_GFX_DRAW_ORDER: above the radar
+    if (whole) {
+        float h = 0.86f, w = h / aspect;
+        rect(0.5f, 0.5f, w + 0.012f / aspect, h + 0.012f, 15, 235);
+        call(0xE7FFAE5EBF23D890, PICTURE, "chart", 0.5f, 0.5f, w, h, 0.0f, 255, 255, 255, 255, 0, 0);
+        arrow(0.5f + (u - 0.5f) * w, 0.5f + (v - 0.5f) * h, 0.035f, aspect, heading);
+        call(0x66E0276CC5F6B9DA, 4);
+        call(0x07C837F9A01C34C9, 1.0f, 0.5f);
+        call(0xC02F4DBFB51D988B, 1);
+        call(0x2513DFB0FB8400FE);
+        call(0x25FBB336DF1804CB, "STRING");
+        call(0x6C188BE134E074AA, place);
+        call(0xCD015E5BB0D96A57, 0.5f, 0.025f, 0);
+    } else if (!(*call(0x157F93B036700462) & 1)) {                  // IS_RADAR_HIDDEN
+        float edge = (1 - real(*call(0xBAF107B6BB2C97F0))) / 2;     // the radar keeps to the safe zone
+        float w = 0.25f / aspect, h = 0.1585f, x = edge + w / 2, y = 1 - edge - 0.1762f + h / 2;
+        bool driving = *call(0x997ABD671D25CA0B, ped, 0) & 1;
+        float dv = (driving ? 130.0f : 75.0f) / chart[2], du = dv * w * aspect / h;
+        rect(x, y, w, h, 40, 255);
+        // the part of the view that lies on the picture, so that nothing repeats beyond its edge
+        float u0 = u - du, u1 = u + du, v0 = v - dv, v1 = v + dv;
+        float a0 = u0 < 0 ? 0 : u0, a1 = u1 > 1 ? 1 : u1, b0 = v0 < 0 ? 0 : v0, b1 = v1 > 1 ? 1 : v1;
+        if (a1 > a0 && b1 > b0) {
+            float left = x - w / 2, top = y - h / 2, sx = w / (2 * du), sy = h / (2 * dv);
+            call(0x95812F9B26074726, PICTURE, "chart", left + ((a0 + a1) / 2 - u0) * sx, top + ((b0 + b1) / 2 - v0) * sy,
+                 (a1 - a0) * sx, (b1 - b0) * sy, a0, b0, a1, b1, 0.0f, 255, 255, 255, 255, 0);        // DRAW_SPRITE_ARX_WITH_UV
+        }
+        arrow(x, y, 0.022f, aspect, heading);
+    }
+    call(0x61BB1D9B3A95D802, 4);
+}
+
 static void main_loop() {
     if (!load()) return;
     scriptWait(8000);
@@ -111,9 +175,11 @@ static void main_loop() {
     for (const char* p = place; *p && n < 280; p++) hello[n++] = *p;
     hello[n] = 0;
     tell(hello);
-    bool away = false;
+    bool away = false, whole = false;
     for (;;) {
         scriptWait(0);
+        if (GetAsyncKeyState(0x79) & 1) whole = !whole;
+        draw_chart(whole);
         if (!(GetAsyncKeyState(0x78) & 1)) continue;
         if (!away) {
             u64* p = call(0x3FEF770D40960D5A, *call(0xD80958FC74E988A6), 1);         // GET_ENTITY_COORDS
@@ -121,7 +187,7 @@ static void main_loop() {
         }
         go(away ? home : target);
         away = !away;
-        tell(away ? "Press F9 to go back." : "Press F9 to visit the generated map.");
+        tell(away ? "Press F9 to go back, F10 for the town map." : "Press F9 to visit the generated map.");
     }
 }
 

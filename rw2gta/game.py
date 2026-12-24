@@ -105,7 +105,8 @@ def install(game: Path, pack: Path, info: dict, progress=lambda *_: None) -> Non
     shutil.copyfile(Path(__file__).parent / "assets/rw2gta.asi", game / "rw2gta.asi")
     x, y, z = info["spawn"]
     place = (info.get("place") or "the generated map").encode("ascii", "ignore").decode()
-    (game / "rw2gta.txt").write_text(f"{x:.3f} {y:.3f} {z:.3f} 0\n{place}\n", "ascii")
+    (game / "rw2gta.txt").write_text(f"{x:.3f} {y:.3f} {z:.3f} 0\n{place}\n"
+                                     + (" ".join(f"{v:.2f}" for v in info["chart"]) + "\n" if "chart" in info else ""), "ascii")
     progress("Installed", 1.0)
 
 

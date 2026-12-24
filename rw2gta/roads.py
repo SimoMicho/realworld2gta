@@ -13,6 +13,7 @@ import shapely
 from shapely.geometry import LineString, Polygon
 from shapely.ops import unary_union
 
+from . import yards
 from .world import STREETS, Road, World
 
 SIDEWALK = 2.2
@@ -25,6 +26,9 @@ STONE = {"paving_stones", "cobblestone", "sett"}
 LOOSE = {"gravel", "dirt", "unpaved"}
 ZEBRA = 3.0                  # length of a crossing along the road
 AISLE = 8.3                  # half a parking module: half an aisle and one bay
+BAY = 2 * AISLE / 6          # width of one bay
+KERB = 3.0                   # half an aisle: where the bays begin
+ISLAND = 13                  # every so many bays of a long row is a planted island
 EMPTY = Polygon()
 
 
@@ -107,7 +111,8 @@ def sidewalks(w: World):
         for p, (i, j) in ((r.line[0], (1, 0)), (r.line[-1], (-1, -2))):   # round the corners between strips
             if not len(tree.query(shapely.Point(p), predicate="dwithin", distance=r.width / 2 + 7)):
                 out.append(shapely.Point(p).buffer(r.width / 2 + SIDEWALK, quad_segs=4))
-    return unary_union(out)
+    out = unary_union(out)
+    return out.buffer(-0.4, join_style="mitre").buffer(0.4, join_style="mitre")      # without slivers
 
 
 def trails(w: World):
@@ -219,9 +224,50 @@ def markings(w: World, roadway) -> tuple[dict, list]:
         for colour, polys in got.items():
             if polys:
                 painted[colour].append(unary_union(polys).difference(shape))
+    for k, seam in _dividers(w, main):
+        lane = _lane_lines(w.roads[k], blocked[k], yellow, [(seam, False, "mark_yellow" if yellow else "mark_white")])
+        for colour, polys in lane.items():
+            painted[colour] += polys
     inside = roadway.buffer(-0.12)
     painted["mark_white"] += white
     return {c: unary_union(v).intersection(inside) for c, v in painted.items() if v}, crossings
+
+
+def _dividers(w: World, main):
+    """Left edge line of one-way carriageways beside their counterpart: [(road, offset at each station)].
+
+    Halves of a street that touch thereby get the usual double line between them.
+    """
+    own = [k for k in main if w.roads[k].oneway and not w.roads[k].bridge]
+    lines = [LineString(w.roads[k].line) for k in own]
+    tree = shapely.STRtree(lines)
+    out = []
+    for k, line in zip(own, lines):
+        r = w.roads[k]
+        at = np.linspace(0, line.length, max(2, round(line.length / 6)) + 1)
+        p = shapely.get_coordinates(shapely.line_interpolate_point(line, at))
+        t = np.gradient(p, axis=0)
+        t /= np.maximum(np.hypot(*t.T), 1e-9)[:, None]
+        gap = np.full(len(p), np.nan)
+        for q in tree.query(line, predicate="dwithin", distance=30.0):
+            o = w.roads[own[q]]
+            if own[q] == k:
+                continue
+            s = shapely.line_locate_point(lines[q], shapely.points(p))
+            a = shapely.get_coordinates(shapely.line_interpolate_point(lines[q], s))
+            b = shapely.get_coordinates(shapely.line_interpolate_point(lines[q], np.minimum(s + 1.0, lines[q].length)))
+            c = shapely.get_coordinates(shapely.line_interpolate_point(lines[q], np.maximum(s - 1.0, 0)))
+            to, way = a - p, b - c
+            left = t[:, 0] * to[:, 1] - t[:, 1] * to[:, 0]
+            along = np.abs((t * to).sum(1))
+            facing = (t * way).sum(1) < -0.8 * np.hypot(*way.T)
+            ok = facing & (left > 2.0) & (along < 0.3 * left + 0.5)
+            share = left * r.width / (r.width + o.width) - 0.12       # touching halves share the space
+            gap = np.where(ok, np.fmin(gap, np.minimum(share, r.width / 2 - 0.2)), gap)
+        for run in np.split(np.arange(len(p)), np.flatnonzero(np.diff(np.isnan(gap))) + 1):
+            if len(run) > 2 and not np.isnan(gap[run[0]]):
+                out.append((k, (at[run], gap[run])))
+    return out
 
 
 def lane_plan(r: Road, yellow: bool):
@@ -235,7 +281,7 @@ def lane_plan(r: Road, yellow: bool):
         if rank >= 2:
             out += [((i - n / 2) * lane, True, "mark_white") for i in range(1, n)]
         if rank >= 4:
-            out += [(n * lane / 2, False, centre), (-n * lane / 2, False, "mark_white")]
+            out += [(-n * lane / 2, False, "mark_white")]
         return out
     if rank < 2:
         return out
@@ -243,16 +289,16 @@ def lane_plan(r: Road, yellow: bool):
         out += [(-0.12, False, centre), (0.12, False, centre)]
     else:
         out.append((0.0, rank < 5, centre))
-    n = max(1, int(hw / 3.2))
-    lane = min(3.6, (hw - 0.3) / n)
+    n = max(1, int(hw / 3.0))
+    lane = (hw - 0.4) / n                                    # the edge line stays at the kerb: a wide shoulder looks like a lane
     for side in (1, -1):
         out += [(side * i * lane, True, "mark_white") for i in range(1, n)]
-        if rank >= 3 and hw - n * lane > 0.2:
+        if rank >= 5:
             out.append((side * n * lane, False, "mark_white"))
     return out
 
 
-def _lane_lines(r: Road, blocks, yellow):
+def _lane_lines(r: Road, blocks, yellow, plan=None):
     out = {"mark_white": [], "mark_yellow": []}
     end, free, at = stations(r.line)[-1], [], 0.0
     for a, b in sorted(blocks):
@@ -261,8 +307,19 @@ def _lane_lines(r: Road, blocks, yellow):
         at = max(at, b)
     free.append((at, end))
     on, period = (3.0, 9.0) if yellow else (3.0, 7.5)
-    for shift, dashed, colour in lane_plan(r, yellow):
+    for shift, dashed, colour in plan or lane_plan(r, yellow):
         for a, b in free:
+            if isinstance(shift, tuple):                     # an offset that varies along the road
+                at, by = shift
+                a, b = max(a, at[0]), min(b, at[-1])
+                if b - a > 2:
+                    s = np.concatenate(([a], at[(at > a + 0.1) & (at < b - 0.1)], [b]))
+                    line = LineString(r.line)
+                    p = shapely.get_coordinates(shapely.line_interpolate_point(line, s))
+                    t = np.gradient(p, axis=0)
+                    n = np.column_stack((-t[:, 1], t[:, 0])) / np.maximum(np.hypot(*t.T), 1e-9)[:, None]
+                    out[colour].append(LineString(p + n * np.interp(s, at, by)[:, None]).buffer(0.065, cap_style="flat", join_style="mitre"))
+                continue
             if b - a < 2:
                 continue
             if dashed:
@@ -275,84 +332,104 @@ def _lane_lines(r: Road, blocks, yellow):
 
 # ---------------------------------------------------------------- parking and driveways
 
+def _bay_grid(region, lanes, origin, angle):
+    """Whole bays of the parking module that fit into `region` with a free aisle in front.
+
+    Returns (bays as (n, 4, 2) corners, row number, place in the row). Runs under three bays are left out.
+    """
+    u = np.array((math.cos(angle), math.sin(angle)))
+    v = np.array((-u[1], u[0]))
+    c = shapely.get_coordinates(region) - origin
+    ks = np.arange(math.floor((c @ u).min() / BAY), math.ceil((c @ u).max() / BAY))
+    ms = np.arange(math.floor((c @ v).min() / (2 * AISLE)), math.ceil((c @ v).max() / (2 * AISLE)) + 1)
+    if len(ks) * len(ms) > 20000:
+        return np.zeros((0, 4, 2)), np.zeros(0, int), np.zeros(0, int)
+    k, m, side = (a.ravel() for a in np.meshgrid(ks, ms, (-1, 1), indexing="ij"))
+
+    def cells(near, far):
+        s, d = np.stack((k, k + 1, k + 1, k), 1) * BAY, np.stack((near, near, far, far))[None] * side[:, None] + m[:, None] * 2 * AISLE
+        return origin + s[..., None] * u + d[..., None] * v
+
+    room = region.buffer(0.08)
+    shapely.prepare(room)
+    shapely.prepare(lanes)
+    bays = cells(KERB, AISLE)
+    ok = shapely.covers(room, shapely.polygons(bays))
+    ok[ok] = shapely.covers(lanes, shapely.polygons(cells(0.3, KERB)[ok]))
+    row = m * 2 + (side > 0)
+    keep = np.zeros(len(k), bool)
+    for r in np.unique(row[ok]):
+        i = np.flatnonzero(ok & (row == r))
+        i = i[np.argsort(k[i])]
+        for run in np.split(i, np.flatnonzero(np.diff(k[i]) != 1) + 1):
+            if len(run) > 2:
+                keep[run] = True
+    return bays[keep], row[keep], k[keep]
+
+
+def stalls(region, lanes, rows=()):
+    """Marked bays [(polygon, origin, angle)] and planted islands [polygon] for the free ground of a car park.
+
+    `rows` are known aisles as (origin, angle, length); what they leave over gets rows along its longest side.
+    """
+    bays, islands, taken = [], [], []
+
+    def put(got, origin, angle):
+        corners, row, k = got
+        green = (k % ISLAND == 0) & (np.bincount(np.unique(row, return_inverse=True)[1])[np.unique(row, return_inverse=True)[1]] > ISLAND)
+        cells = shapely.polygons(corners)
+        taken.append(unary_union(cells))
+        islands.extend(p.buffer(-0.12, join_style="mitre") for p in cells[green])
+        if (~green).any():
+            bays.append((unary_union(cells[~green]), origin, angle))
+
+    for origin, angle, length in rows:
+        u, v = np.array((math.cos(angle), math.sin(angle))), np.array((-math.sin(angle), math.cos(angle)))
+        band = Polygon((origin + v * AISLE, origin - v * AISLE, origin - v * AISLE + u * length, origin + v * AISLE + u * length))
+        here = region.intersection(band).difference(unary_union(taken).buffer(-0.05) if taken else EMPTY)
+        if here.area > 60:
+            got = _bay_grid(here, lanes, origin, angle)
+            if len(got[0]):
+                put(got, origin, angle)
+    rest = region.difference(unary_union([*taken, *(LineString((o, o + np.array((math.cos(a), math.sin(a))) * n)).buffer(KERB) for o, a, n in rows)]))
+    for p in shapely.get_parts(rest.buffer(-1.5, join_style="mitre").buffer(1.5, join_style="mitre")):
+        if p.geom_type != "Polygon" or p.area < 160:
+            continue
+        c = shapely.get_coordinates(p.simplify(0.5).exterior)
+        e = np.diff(c, axis=0)
+        size, turn = np.hypot(*e.T), np.degrees(np.arctan2(e[:, 1], e[:, 0])) % 90
+        near = np.abs((turn[:, None] - turn[None] + 45) % 90 - 45) < 6
+        main = math.radians(turn[int((near * size[None]).sum(1).argmax())])
+        best, where = None, None
+        for angle in (main, main + math.pi / 2):
+            v = np.array((-math.sin(angle), math.cos(angle)))
+            for shift in np.arange(0, 2 * AISLE, 1.2):
+                got = _bay_grid(p, lanes, c[0] + v * shift, angle)
+                if best is None or len(got[0]) > len(best[0]):
+                    best, where = got, (c[0] + v * shift, angle)
+        if best is not None and len(best[0]) > 3:
+            put(best, *where)
+    return bays, islands
+
+
 def parking(w: World, roadway, blocked):
-    """(asphalt lots, marked bays [(polygon, origin, angle)]). Bays follow the mapped aisles."""
+    """(asphalt lots, marked bays, planted islands) of the mapped car parks. Bays follow the mapped aisles."""
     lots = unary_union([a.poly for a in w.areas if a.cls == "parking"])
     aisles = sorted((r for r in w.roads if _aisle(r) and not r.bridge and not r.tunnel), key=lambda r: -stations(r.line)[-1])
     paved = unary_union([lots] + [_corridor(r, AISLE - r.width / 2) for r in aisles])
     paved = paved.buffer(2).buffer(-2).difference(roadway).difference(blocked)
     free = unary_union([lots, *[LineString(r.line).buffer(AISLE, cap_style="flat") for r in aisles]]).intersection(paved)
-    bays = []
-
-    def mark(rect, origin, angle):
-        got = rect.intersection(free)
-        for other, *_ in bays:
-            if other.intersects(rect):
-                got = got.difference(other)
-        if got.area > 60:
-            bays.append((got, origin, angle))
-
+    rows = []
     for r in aisles:
         c = shapely.get_coordinates(LineString(r.line).simplify(0.8))
-        for a, b in zip(c[:-1], c[1:]):
-            length = np.hypot(*(b - a))
-            if length > 9:
-                mark(strip(np.array((a, b)), 0, length, 0, 2 * AISLE), a, math.atan2(*(b - a)[::-1]))
-    rest = free.difference(unary_union([b[0] for b in bays]))
-    for p in shapely.get_parts(rest.buffer(-3).buffer(3)):
-        if p.area < 250 or p.geom_type != "Polygon":
-            continue
-        c = np.asarray(p.minimum_rotated_rectangle.exterior.coords)[:4]
-        if np.hypot(*(c[1] - c[0])) < np.hypot(*(c[2] - c[1])):
-            c = np.roll(c, -1, axis=0)
-        along, across = c[1] - c[0], c[3] - c[0]
-        if np.hypot(*across) > 11:
-            mark(p, c[0] + across / np.hypot(*across) * AISLE, math.atan2(*along[::-1]))
-    return paved, bays
+        rows += [(a, math.atan2(*(b - a)[::-1]), float(np.hypot(*(b - a)))) for a, b in zip(c[:-1], c[1:]) if np.hypot(*(b - a)) > 9]
+    return paved, *stalls(free, unary_union([paved, roadway]).buffer(0.05), rows)
 
 
-def driveways(w: World, roadway, footprints):
-    """(driveways, garden paths) from houses straight to their street."""
-    streets = [LineString(r.line) for r in w.roads if r.cls in STREETS and not r.bridge and not r.tunnel]
-    half = [r.width / 2 for r in w.roads if r.cls in STREETS and not r.bridge and not r.tunnel]
-    if not streets:
-        return EMPTY, EMPTY
-    tree, houses = shapely.STRtree(streets), shapely.STRtree([b.poly for b in w.buildings])
-    drives, paths = [], []
-    for i, b in enumerate(w.buildings):
-        if b.kind != "house" or b.poly.area < 45:
-            continue
-        near = tree.query_nearest(b.poly, max_distance=32, all_matches=False)
-        if not len(near):
-            continue
-        k = int(near[0])
-        wall = shapely.get_coordinates(b.poly.centroid)[0]
-        kerb = shapely.get_coordinates(streets[k].interpolate(streets[k].project(b.poly.centroid)))[0]
-        d = kerb - wall
-        reach = np.hypot(*d)
-        gap = b.poly.distance(streets[k]) - half[k]
-        if gap < 2.5 or reach < 3:
-            continue
-        d /= reach
-        side = np.array((-d[1], d[0]))
-        c = shapely.get_coordinates(b.poly.exterior) - wall
-        lo, hi = (c @ side).min(), (c @ side).max()
-
-        def lane(at, width):
-            line = LineString([wall + side * at, wall + side * at + d * reach])
-            band = line.buffer(width / 2, cap_style="flat")
-            clear = not any(j != i for j in houses.query(band.buffer(0.3), predicate="intersects"))
-            return band.difference(b.poly) if clear else None
-
-        climb = abs(float(w.height(*(wall + d * (reach - gap - half[k])))) - float(w.height(*kerb))) / gap
-        if climb < 0.5:
-            paths.append(lane(0.0, 1.3))
-        if gap > 4.5 and hi - lo > 6.5 and climb < 0.25:
-            first = hi - 1.7 if (i * 7919) % 2 else lo + 1.7
-            drives.append(lane(first, 3.0) or lane(lo + hi - first, 3.0))
-    drives, paths = (unary_union([g for g in v if g is not None]) for v in (drives, paths))
+def drives(w: World, roadway, footprints):
+    """(drives, garden paths) of the houses, together with the driveways the map knows."""
+    ours, paths = yards.pave(w)
     mapped = [_corridor(r, 1.6 - r.width / 2) for r in w.roads if r.subclass == "driveway" and not r.bridge and not r.tunnel]
-    drives = unary_union([drives, *mapped]).difference(roadway).difference(footprints)
-    # only pieces that reach a street or a sidewalk beside it make sense
-    drives = [p for p in shapely.get_parts(drives) if p.area > 3]
-    return unary_union(drives), paths.difference(roadway).difference(footprints)
+    ours = unary_union([ours, *mapped]).difference(roadway).difference(footprints)
+    ours = [p for p in shapely.get_parts(ours) if p.area > 3]
+    return unary_union(ours), paths.difference(roadway).difference(footprints)

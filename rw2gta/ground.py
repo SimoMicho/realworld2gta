@@ -176,8 +176,9 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
     land = w.extent.difference(w.water)
     feet = unary_union([b.poly for b in w.buildings]).buffer(0) if w.buildings else Polygon()
     roadway = _clean(roads.carriageways(w).intersection(land))
-    lots, bays = roads.parking(w, roadway, feet)
-    drives, paths = roads.driveways(w, roadway, feet)
+    shopping = _aprons(w).difference(roadway)
+    lots, bays, islands = roads.parking(w, roadway, unary_union([feet, shopping]))
+    drives, paths = roads.drives(w, roadway, feet)
     apron = drives.intersection(roadway.buffer(RAMP))
     walks = roads.sidewalks(w).difference(roadway)
     walks = unary_union([walks, roadway]).buffer(0.7, quad_segs=2).buffer(-0.7, quad_segs=2).simplify(0.12)  # no slits along kerbs
@@ -219,6 +220,8 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
     claim(roadway, "road", ROAD)
     layers["road"] = roadway
     claim(feet, "concrete")
+    claim(unary_union(islands).intersection(lots) if islands else None, "grass")
+    w.planters = [p.centroid.coords[0] for p in islands]
     claim(lots, "lot", ROAD)
     layers["parking"] = lots
     claim(apron, "drive", APRON)
@@ -237,7 +240,16 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
         claim(dense, "paving" if stony else "sidewalk", angle=None)
     yards, courts, business = _fill(w, left)
     claim(courts, "paving" if stony else "concrete")
-    claim(business, "lot")
+    if business is not None:                                 # forecourts: a walk along the shops, a green edge, marked bays
+        claim(shopping.intersection(business), "sidewalk", angle=None)
+        layers["sidewalk"] = unary_union([layers["sidewalk"], shopping.intersection(business)])
+        field = business.difference(shopping).difference(walks.difference(roadway).buffer(-0.4).buffer(1.8)).buffer(-1.5).buffer(1.5, join_style="mitre").intersection(business)
+        bays, islands = roads.stalls(field, unary_union([field, roadway, lots]).buffer(0.05))
+        for g, o, a in bays:
+            claim(g, "parking", ROAD, origin=tuple(o), angle=a)
+        claim(unary_union(islands) if islands else None, "grass")
+        w.planters += [p.centroid.coords[0] for p in islands]
+        claim(field.difference(shopping), "lot", ROAD)
     claim(yards, "grass")
     patches.append(Patch(_clean(left), "grass"))
     for name in {p.material for p in patches} - set(layers):
@@ -259,6 +271,12 @@ def _narrow(w: World, rest, everywhere):
     walls = shapely.STRtree([b.poly for b in w.buildings if everywhere or b.kind not in ("house", "shed")])
     parts = [p for p in shapely.get_parts(thin) if p.geom_type == "Polygon" and p.area > 0.3]
     return unary_union([p for p in parts if len(walls.query(p, predicate="dwithin", distance=0.5))])
+
+
+def _aprons(w: World, wide=1.7):
+    """Walks along the walls of shops and offices, claimed only where cars would otherwise reach the wall."""
+    shops = [b.poly for b in w.buildings if b.kind in ("commercial", "office", "civic", "industrial") and b.min_height < 2]
+    return unary_union(shops).buffer(wide, join_style="mitre").difference(unary_union(shops)) if shops else Polygon()
 
 
 def _dense(w: World, cell=10.0, reach=60.0, share=0.38):

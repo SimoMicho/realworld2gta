@@ -17,6 +17,8 @@ from .plans import BASEMENT, Edge, Plan, Site, Tier
 from .shapes import Frame, Sink, arch, offset, ring_box
 
 MODELLED = 17.0                  # above this height windows are painted, not built
+GARAGE = (2.7, 4.8)              # single and double garage door
+PORTICO = 6.2                    # wall height a columned entrance with its gable needs
 WOODEN = ("siding", "shake", "batten")
 
 
@@ -204,8 +206,8 @@ class Elevation:
             return
         if k == "shed":
             if e.front:
-                wide = min(2.7 if self.length < 6 else 4.8, self.length - 0.7)
-                if wide > 2 and top > 2.25 and self.look.garage == "yes" and self.plan.b.poly.area > 13:
+                wide = min(GARAGE[self.length > 5.6], self.length - 0.7)
+                if self.plan.b.garage and wide > 2 and top > 2.25:
                     self._opening_with_trim(self.length / 2, wide, min(2.15, top - 0.2), "garage")
                 else:
                     self._opening_with_trim(self.length / 2, 0.85, 2.0, "service")
@@ -229,11 +231,8 @@ class Elevation:
         k, ln, look = self.kind, self.length, self.look
         centres, step = _split(ln, look.bay, 0.4)
         n = len(centres)
-        garage = -1
-        if k == "house" and look.garage == "yes" and n >= 3 and ln > 8.2 and floor - self.ground(1.6, 1.0) < 0.9:
-            garage = 0 if self.rnd.random() < 0.5 else n - 1
-            wide = 2.6 if ln < 11 else 4.8
-            s = 0.5 + wide / 2 if garage == 0 else ln - 0.5 - wide / 2
+        if self.plan.garage:
+            s, wide = self.plan.garage
             self.add(s - wide / 2, self.ground(s, 0.3) + 0.04, s + wide / 2, floor + 2.2, "garage", column=self.leaf)
         free = [i for i in range(n) if not self.openings or not (self.openings[0].s0 - 1.0 < centres[i] < self.openings[0].s1 + 1.0)]
         if not free:
@@ -242,7 +241,7 @@ class Elevation:
             best = min(abs(floor - self.ground(centres[i], 1.0)) for i in free)
             free = [i for i in free if abs(floor - self.ground(centres[i], 1.0)) < best + 0.25 and self.ground(centres[i]) < floor + 0.2] or free
         door = free[len(free) // 2] if k != "house" or self.rnd.random() < 0.5 else self.rnd.choice((free[0], free[-1]))
-        s = centres[door]
+        s = centres[door] if self.plan.door is None else self.plan.door
         if k in ("house", "apartments") or ln < 6:
             wide, high, kind = (1.0, 2.15, "door") if k == "house" else (1.7, 2.3, "glassdoor")
         else:
@@ -250,6 +249,8 @@ class Elevation:
         wide = min(wide, ln - 0.6)
         if not self.add(s - wide / 2, floor, s + wide / 2, floor + high, kind, column=self.leaf):
             return
+        if k == "civic" and self.tier.top < floor + PORTICO:
+            k = "office"                                     # no room for columns under this roof
         porch = {"house": look.porch, "civic": "portico", "office": "hood", "apartments": "hood"}.get(k, "hood")
         self._porch(porch, s, wide, floor, high)
 
