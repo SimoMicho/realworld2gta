@@ -64,9 +64,11 @@ To check in the game, with places that show it:
 
 Assumed, not compared with the game's files: the width code of a path link is the width of the shared turn lane in metres.
 Look at it first if cars drive on the wrong side of a turn lane (`devtools/vanilla/path_lanes`).
-Signs that people mapped one by one (`traffic_sign` points: speed, no entry, parking and so on) come from the public Overpass
-servers through `osm.signs`, 40 seconds at most; if none answers, the map is made without them. They were mostly overloaded
-or cut off on 24 December, so look for files in the cache folder `osm_signs` to see whether it worked on the PC.
+Signs that people mapped one by one (`traffic_sign` points: speed, no entry, parking and so on) ship with the app in
+`assets/index/signs.npz`: half a million worldwide in 2 MB, read by `osm.signs` without network. The public Overpass servers
+were tried first and hardly ever answered. `tools/index_signs.py` makes a new file (15 minutes, 65 GB of download) and prints
+what it left out; add catalogue numbers to `osm.CODES`. Coverage is uneven: hundreds in central Helsinki, none at Kirchoff Road
+or in the Chicago suburb, where all signs come from Overture or from the rules.
 
 ## State
 

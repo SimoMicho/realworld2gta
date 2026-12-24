@@ -152,17 +152,17 @@ CELL = 5000                                                  # width of a map ce
 SIGNS = SHIPPED.with_name("signs.npz")                       # written by tools/index_signs.py
 # number of a sign in its country's catalogue; a speed sign carries its limit in brackets or behind a dash
 CODES = {
-    "speed": "DE:274 FR:B14 GB:670 US:R2-1 ES:R301 NL:A1 PL:B-33 CZ:B20a BE:C43 IT:II.50",
-    "stop": "DE:206 FR:AB4 GB:601.1 US:R1-1 CA:R1-1 ES:R2 NL:B7 PL:B-20 CZ:P6 BE:B5",
-    "give_way": "DE:205 FR:AB3a GB:602 US:R1-2 ES:R1 NL:B6 PL:A-7 CZ:P4 BE:B1",
-    "no_entry": "DE:267 FR:B1 GB:616 US:R5-1 ES:R101 NL:C2 PL:B-2 CZ:B2 BE:C1",
+    "speed": "DE:274 FR:B14 GB:670 US:R2-1 ES:R301 NL:A1 PL:B-33 CZ:B20a BE:C43 IT:II.50 FI:361 PT:C13 NO:362 CH:2.30 SE:C31",
+    "stop": "DE:206 FR:AB4 GB:601.1 US:R1-1 CA:R1-1 ES:R2 NL:B7 PL:B-20 CZ:P6 BE:B5 FI:232 PT:B2 NO:204 CH:3.01 SE:B2 IT:II.37",
+    "give_way": "DE:205 FR:AB3a GB:602 US:R1-2 ES:R1 NL:B6 PL:A-7 CZ:P4 BE:B1 FI:231 PT:B1 NO:202 CH:3.02 SE:B1 IT:II.36",
+    "no_entry": "DE:267 FR:B1 GB:616 US:R5-1 ES:R101 NL:C2 PL:B-2 CZ:B2 BE:C1 FI:331 PT:C1 NO:302 CH:2.02 SE:C1 IT:II.47",
     "one_way": "DE:220 FR:C12 GB:652 ES:S11 NL:C3 PL:D-3 CZ:IP4b BE:F19",
-    "walk": "DE:350 FR:C20a US:W11-2 ES:S13 NL:L2 PL:D-6 CZ:IP6 BE:F49",
+    "walk": "DE:350 FR:C20a US:W11-2 ES:S13 NL:L2 PL:D-6 CZ:IP6 BE:F49 FI:511 CH:4.11 SE:B3",
     "priority": "DE:306 FR:AB6 ES:R3 NL:B1 PL:D-1 CZ:P2 BE:B9",
-    "closed": "DE:250 FR:B0 ES:R100 NL:C1 PL:B-1 CZ:B1 BE:C3",
-    "no_stopping": "DE:283 FR:B6d ES:R307 NL:E2 PL:B-36 CZ:B28 BE:E3",
-    "no_parking": "DE:286 FR:B6a1 ES:R308 NL:E1 PL:B-35 CZ:B29 BE:E1",
-    "parking": "DE:314 FR:C1a GB:801 ES:S17 NL:E4 PL:D-18 CZ:IP11a BE:E9a",
+    "closed": "DE:250 FR:B0 ES:R100 NL:C1 PL:B-1 CZ:B1 BE:C3 IT:II.46",
+    "no_stopping": "DE:283 FR:B6d ES:R307 NL:E2 PL:B-36 CZ:B28 BE:E3 FI:371",
+    "no_parking": "DE:286 FR:B6a1 ES:R308 NL:E1 PL:B-35 CZ:B29 BE:E1 FI:372",
+    "parking": "DE:314 FR:C1a GB:801 ES:S17 NL:E4 PL:D-18 CZ:IP11a BE:E9a FI:521",
 }
 KNOWN = {code.lower(): kind for kind, codes in CODES.items() for code in codes.split()}
 WORDS = {"maxspeed": "speed", "stop": "stop", "give_way": "give_way", "yield": "give_way", "no_entry": "no_entry", "oneway": "one_way",
@@ -180,8 +180,10 @@ def sign_kind(tags: dict[str, str]) -> str | None:
         if not m:
             continue
         country = m[1] or country
-        code, value = m[2].lower(), m[3]
+        code, value = re.sub(r"^([a-z])0", r"\1", m[2].lower()), m[3]
         kind = WORDS.get(code) or KNOWN.get(f"{country}:{code}".lower())
+        if kind is None and code.startswith("362."):
+            kind, value = KNOWN.get(f"{country}:362".lower()), value or code[4:]
         if kind is None and "-" in code:                     # the limit or the variant follows the number: DE:274-30
             stem, _, tail = code.rpartition("-")
             kind, value = KNOWN.get(f"{country}:{stem}".lower()), value or tail
