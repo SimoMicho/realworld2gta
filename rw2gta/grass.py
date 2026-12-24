@@ -1,0 +1,102 @@
+"""Real blades of grass: batches of the game's own grass models on every lawn, laid out as in its own files.
+
+Measured on the game's `*_grass_0.ymap` files: under 1024 plants per batch, about 0.8 plants per square metre of lawn,
+drawn up to 50 m away, tinted with the colour of the ground below, sizes in `ScaleRange` steps of 1/255.
+"""
+from __future__ import annotations
+
+import math
+import zlib
+
+import numpy as np
+import shapely
+from fivefury import Vector3, Ymap
+from fivefury.ymap.grass import Aabb, GrassInstance
+
+from .traffic import cover
+
+# model: (share of the plants, size range, drawn up to, fades from)
+LAWN = {"urbangrngrass_01": (0.86, (0.6, 1.2, 0.3), 50, 15.0), "urbangrnfrnds_01": (0.09, (0.5, 1.0, 0.3), 30, 12.0),
+        "proc_grassdandelion01": (0.05, (0.6, 0.9, 0.2), 35, 15.0)}
+WILD = {"proc_grasses01": (0.55, (0.4, 0.8, 0.2), 100, 18.0), "urbanweeds01": (0.2, (0.5, 1.2, 0.3), 45, 15.0),
+        "proc_grassfronds01": (0.25, (0.4, 0.8, 0.2), 30, 12.0)}
+STEP = {"performance": 1.6, "balanced": 1.15, "high": 0.95}      # metres between plants
+CELL, TILE = 160.0, 32.0        # size of a file and of a batch
+MOST = 1000                     # plants in a batch
+TINT = (98, 105, 76)            # average of the game's own lawns
+
+
+def _spots(w, area, step, rng):
+    """Jittered grid points inside an area."""
+    x0, y0, x1, y1 = area.bounds
+    xs, ys = np.arange(x0, x1, step), np.arange(y0, y1, step)
+    out = []
+    shapely.prepare(area)
+    for part in np.array_split(xs, max(1, len(xs) * len(ys) // 200000)):
+        q = np.stack(np.meshgrid(part, ys), -1).reshape(-1, 2)
+        q = q + rng.random(q.shape) * step
+        out.append(q[shapely.contains_xy(area, q[:, 0], q[:, 1])])
+    return np.concatenate(out) if out else np.zeros((0, 2))
+
+
+def plant(w, surface):
+    """(model, xy, z, normal, size 0-1, tone) groups of all plants, for the files and for tests."""
+    rng = np.random.default_rng(zlib.crc32(f"{w.lat0:.5f},{w.lon0:.5f} grass".encode()))
+    step, out = STEP.get(w.options.name, 1.15), []
+    for names, layer, apart in ((LAWN, "grass", step), (WILD, "forest", step * 1.5)):
+        area = cover(w, layer).buffer(-0.22, quad_segs=1)    # blades lean over the edge as it is
+        pitches = [a.poly for a in w.areas if a.cls == "pitch"]
+        if pitches:                                          # mown short, and the lines stay visible
+            area = area.difference(shapely.union_all(pitches))
+        if area.is_empty:
+            continue
+        q = _spots(w, area, apart, rng)
+        if not len(q):
+            continue
+        z = surface(q[:, 0], q[:, 1])
+        dx, dy = (surface(q[:, 0] + a, q[:, 1] + b) - z for a, b in ((0.3, 0), (0, 0.3)))
+        flat = np.maximum(np.abs(dx), np.abs(dy)) < 0.25     # not on kerbs and walls
+        n = np.column_stack((-dx / 0.3, -dy / 0.3, np.ones(len(q))))
+        n /= np.linalg.norm(n, axis=1, keepdims=True)
+        pick, size = rng.random(len(q)), np.clip(rng.normal(0.55, 0.22, len(q)), 0.05, 1.0)
+        # patches of longer, darker and drier grass, tens of metres wide
+        wave = np.sin(q[:, 0] / 11 + 2 * np.sin(q[:, 1] / 23)) * np.sin(q[:, 1] / 13 + 2 * np.sin(q[:, 0] / 19))
+        size, tone = np.clip(size + 0.15 * wave, 0, 1), 1 + 0.07 * wave + rng.normal(0, 0.06, len(q))
+        at = 0.0
+        for model, (share, *_) in names.items():
+            k = flat & (pick >= at) & (pick < at + share)
+            at += share
+            if k.any():
+                out.append((model, q[k], z[k], n[k], size[k], tone[k]))
+    return out
+
+
+def build(w, surface, origin, name: str) -> dict[str, bytes]:
+    """Files `<name>_grass_XX.ymap`."""
+    groups, rules, cells = plant(w, surface), LAWN | WILD, {}
+    for model, q, z, n, size, tone in groups:
+        key = np.floor((q + (w.half_w, w.half_h)) / TILE).astype(int)
+        order = np.lexsort((key[:, 1], key[:, 0]))
+        cut = np.flatnonzero(np.any(np.diff(key[order], axis=0) != 0, axis=1)) + 1
+        for k in np.split(order, cut):
+            for part in np.array_split(k, math.ceil(len(k) / MOST)):
+                cells.setdefault(tuple((key[k[0]] * TILE // CELL).astype(int)), []).append(
+                    (model, np.column_stack((q[part], z[part])) + origin, n[part], size[part], tone[part]))
+    files = {}
+    for i, (_, batches) in enumerate(sorted(cells.items())):
+        m, lo, hi, reach = Ymap(name=f"{name}_grass_{i:02d}"), [], [], 0
+        for model, p, n, size, tone in batches:
+            _, scale, lod, fade = rules[model]
+            a, b = p.min(0) - 0.01, p.max(0) + 0.01
+            colour = np.clip(np.array(TINT)[None] * tone[:, None], 0, 255).astype(int).tolist()
+            m.grass_batch(batch_aabb=Aabb(Vector3(*a.tolist()), Vector3(*b.tolist())), scale_range=Vector3(*scale), archetype_name=model,
+                          lod_dist=lod, lod_fade_start_dist=fade, lod_inst_fade_range=0.75, orient_to_terrain=1.0,
+                          instances=[GrassInstance(Vector3(*x), Vector3(*y), tuple(c), s, 235)
+                                     for x, y, c, s in zip(p.tolist(), n.tolist(), colour, (size * 255).astype(int).tolist())])
+            lo.append(a), hi.append(b + (0, 0, 1.5))
+            reach = max(reach, lod)
+        lo, hi = np.min(lo, 0), np.max(hi, 0)
+        m.entities_extents_min, m.entities_extents_max = Vector3(*lo.tolist()), Vector3(*hi.tolist())
+        m.streaming_extents_min, m.streaming_extents_max = Vector3(*(lo - reach).tolist()), Vector3(*(hi + reach).tolist())
+        files[f"{m.name}.ymap"] = m.to_bytes()
+    return files

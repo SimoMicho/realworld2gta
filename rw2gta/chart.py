@@ -107,14 +107,7 @@ def _arrow(size=64) -> tuple[int, int, str, list[bytes]]:
     inner = np.asarray(big.resize((size - 16, size - 16), Image.LANCZOS))
     white = np.zeros((size, size))
     white[10:size - 6, 8:size - 8] = inner
-    rgb = np.repeat(white[..., None], 3, 2).astype(np.uint8)
-    colour = np.frombuffer(textures.bc1(rgb), np.uint8).reshape(-1, 8)
-    a = shape.reshape(size // 4, 4, size // 4, 4).transpose(0, 2, 1, 3).reshape(-1, 16).astype(int)
-    level = np.round(a / 255 * 7).astype(int)                # 0 .. 7 of 7
-    code = np.where(level == 7, 0, np.where(level == 0, 1, 8 - level)).astype(np.uint64)      # a0 = 255, a1 = 0
-    bits = (code << (3 * np.arange(16, dtype=np.uint64))).sum(1).astype("<u8")
-    alpha = np.column_stack((np.full(len(a), 255, np.uint8), np.zeros(len(a), np.uint8), bits.view(np.uint8).reshape(-1, 8)[:, :6]))
-    return size, size, "BC3", [np.column_stack((alpha, colour)).astype(np.uint8).tobytes()]
+    return size, size, "BC3", [textures.bc3(np.dstack((white, white, white, shape)).astype(np.uint8))]
 
 
 def files(w, size=SIZE) -> dict[str, bytes]:

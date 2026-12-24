@@ -257,7 +257,20 @@ def bc1(img: np.ndarray) -> bytes:
     return out.tobytes()
 
 
+def bc3(img: np.ndarray) -> bytes:
+    """RGBA as BC3: eight-step alpha from 0 to 255 in front of ordinary BC1 colour."""
+    h, w = img.shape[:2]
+    a = img[..., 3].reshape(h // 4, 4, w // 4, 4).transpose(0, 2, 1, 3).reshape(-1, 16).astype(int)
+    level = np.round(a / 255 * 7).astype(int)
+    code = np.where(level == 7, 0, np.where(level == 0, 1, 8 - level)).astype(np.uint64)      # a0 = 255, a1 = 0
+    bits = (code << (3 * np.arange(16, dtype=np.uint64))).sum(1).astype("<u8")
+    alpha = np.column_stack((np.full(len(a), 255, np.uint8), np.zeros(len(a), np.uint8), bits.view(np.uint8).reshape(-1, 8)[:, :6]))
+    return np.column_stack((alpha, np.frombuffer(bc1(img), np.uint8).reshape(-1, 8))).astype(np.uint8).tobytes()
+
+
 def to_gta(img: np.ndarray) -> tuple[int, int, str, list[bytes]]:
     """Encode for rsc.ytd. The chain stops at 8 px, so three 256 px textures fill a 128 KB page."""
     mips = [m for m in mipmaps(img) if min(m.shape[:2]) >= 8]
+    if img.shape[2] == 4:
+        return img.shape[1], img.shape[0], "BC3", [bc3(m) for m in mips]
     return img.shape[1], img.shape[0], "BC1", [bc1(m) for m in mips]

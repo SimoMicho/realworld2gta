@@ -13,6 +13,7 @@ import zlib
 from fivefury import jenk_hash
 
 PAGE = 0x2000
+REGISTERS = {jenk_hash("water_poolenv") & 0xFFFFFFFF: (197, 153, 152, 151, 149)}      # shaders that do not count up from 160
 FOURCC = {"BC1": 0x31545844, "BC3": 0x35545844}  # DXT1, DXT5
 
 
@@ -99,6 +100,11 @@ def fix_registers(ydr: bytes) -> bytes:
     for i in range(struct.unpack_from("<H", raw, group + 0x18)[0]):
         shader = ptr(ptr(group + 0x10) + 8 * i)
         params, count = ptr(shader), raw[shader + 0x10]
+        name = struct.unpack_from("<I", raw, shader + 8)[0]
+        if name in REGISTERS:
+            for k, r in enumerate(REGISTERS[name]):
+                raw[params + 16 * k + 1] = r
+            continue
         register = 160
         for k in reversed(range(count)):
             at = params + 16 * k

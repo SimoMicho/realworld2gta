@@ -199,21 +199,49 @@ def check_props(files, w) -> str:
     return f"{len(files)} files, {count} props, {cars} parked cars"
 
 
+def check_grass(files, w) -> str:
+    """Reads the bytes itself: positions are 16 bit steps within the box of a batch."""
+    from fivefury.meta.defs import meta_name
+    count, most, lists = 0, 0, meta_name("rage__fwGrassInstanceListDef") & 0xFFFFFFFF
+    walls = unary_union([b.poly for b in w.buildings])
+    for data in files.values():
+        memory(data)
+        raw = zlib.decompress(data[16:], -15)
+        at = struct.unpack_from("<Q", raw, 0x30)[0] & 0xFFFFFFF
+        blocks = [struct.unpack_from("<IIQ", raw, at + 16 * i) for i in range(struct.unpack_from("<H", raw, 0x4C)[0])]
+        for kind, size, start in blocks:
+            for o in range(start & 0xFFFFFFF, (start & 0xFFFFFFF) + size, 96) if kind == lists else ():
+                box = np.array(struct.unpack_from("<8f", raw, o))
+                where, n = struct.unpack_from("<QH", raw, o + 72)
+                first = (blocks[(where & 0xFFF) - 1][2] & 0xFFFFFFF) + (where >> 12)
+                q = np.frombuffer(raw, dtype=[("p", "<u2", 3), ("rest", "u1", 10)], count=n, offset=first)["p"] / 65535
+                xyz = box[:3] + q * (box[4:7] - box[:3]) - ORIGIN
+                pts = shapely.points(xyz[:, :2])
+                for bad in (w.layers["road"], walls, w.water):
+                    assert not shapely.contains(bad, pts).any()
+                assert (np.abs(xyz[:, 2] - life.surface_of(w)(xyz[:, 0], xyz[:, 1])) < 0.15).all(), "on the ground"
+                count, most = count + n, max(most, n)
+    assert count > 1000 and most < 1024
+    return f"{len(files)} files, {count} plants"
+
+
 def check(w):
     files = life.build(w, None, "town")
     assert files == life.build(w, None, "town"), "same input, same bytes"
     kind = lambda end: {k: v for k, v in files.items() if k.endswith(end)}
     print("ynd ", check_ynd(kind(".ynd")))
     print("ynv ", check_ynv(kind(".ynv"), w))
-    print("ymap", check_props(kind(".ymap"), w))
+    grown = {k: v for k, v in files.items() if "_grass_" in k}
+    print("ymap", check_props({k: v for k, v in kind(".ymap").items() if k not in grown}, w))
+    print("grass", check_grass(grown, w))
     return files
 
 
 if __name__ == "__main__":
     made = check(town())
     assert "town_cars.ymap" in made
-    for switch, end in (("ynd", ".ynd"), ("ynv", ".ynv"), ("cars", "_cars.ymap")):
-        life.DISABLED = {"props", "cars", "ynd", "ynv"} - {switch}
+    for switch, end in (("ynd", ".ynd"), ("ynv", ".ynv"), ("cars", "_cars.ymap"), ("grass", ".ymap")):
+        life.DISABLED = {"props", "cars", "ynd", "ynv", "grass"} - {switch}
         only = life.build(town(), None, "town")
         assert only and all(k.endswith(end) for k in only), switch
     print("ok")

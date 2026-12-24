@@ -2,18 +2,19 @@
 // Small WebGL2 viewer for a generated map. World axes: x east, y north, z up, in metres.
 const Viewer = (() => {
   const VERTEX = `#version 300 es
-    in vec3 p; in vec2 t; uniform mat4 m; out vec2 uv; out vec3 at;
-    void main() { uv = t; at = p; gl_Position = m * vec4(p, 1.0); }`;
+    in vec4 p; in vec2 t; uniform mat4 m; out vec2 uv; out vec3 at; out float sky;
+    void main() { uv = t; at = p.xyz; sky = p.w; gl_Position = m * vec4(p.xyz, 1.0); }`;
   const FRAGMENT = `#version 300 es
-    precision highp float; in vec2 uv; in vec3 at; uniform sampler2D s; uniform vec3 eye; uniform float water; out vec4 c;
+    precision highp float; in vec2 uv; in vec3 at; in float sky; uniform sampler2D s; uniform vec3 eye; uniform float water; out vec4 c;
     void main() {
       vec3 n = normalize(cross(dFdx(at), dFdy(at)));
       vec3 base = water > 0.5 ? vec3(0.17, 0.33, 0.42) : pow(texture(s, uv).rgb, vec3(2.2));
+      float solid = water > 0.5 ? 1.0 : texture(s, uv).a;
       if (water > 0.5) n = vec3(0.0, 0.0, 1.0);
       float sun = max(dot(n, normalize(vec3(-0.45, -0.6, 0.75))), 0.0);
-      vec3 lit = base * (vec3(0.30, 0.34, 0.42) * (0.75 + 0.25 * n.z) + vec3(1.0, 0.95, 0.85) * sun);
+      vec3 lit = base * (vec3(0.42, 0.47, 0.57) * (0.75 + 0.25 * n.z) * sky + vec3(1.0, 0.95, 0.85) * sun * (0.55 + 0.45 * sky));
       float fog = 1.0 - exp(-pow(distance(at, eye) / 3800.0, 2.0));
-      c = vec4(pow(mix(lit, vec3(0.50, 0.65, 0.77), fog), vec3(1.0 / 2.2)), 1.0);
+      c = vec4(pow(mix(lit, vec3(0.50, 0.65, 0.77), fog), vec3(1.0 / 2.2)), solid);
     }`;
   let gl, canvas, program, scene = null, view, frame = 0;
 
@@ -25,7 +26,7 @@ const Viewer = (() => {
   }
   function setup(target) {
     canvas = target;
-    gl = canvas.getContext("webgl2", { antialias: true });
+    gl = canvas.getContext("webgl2", { antialias: true, alpha: false });
     if (!gl) throw new Error("This PC cannot show the 3D preview (WebGL 2 is missing).");
     program = gl.createProgram();
     gl.attachShader(program, shader(gl.VERTEX_SHADER, VERTEX));
@@ -80,21 +81,25 @@ const Viewer = (() => {
     gl.enable(gl.CULL_FACE);
     gl.uniform1f(u("water"), 0);
     gl.bindVertexArray(scene.vao);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.polygonOffset(-2, -4);
     for (const d of scene.draws) {
+      const film = d.texture.startsWith("d_");      // grass fringes, dirt and cracks lie on other surfaces
+      for (const f of [gl.BLEND, gl.POLYGON_OFFSET_FILL]) film ? gl.enable(f) : gl.disable(f);
       gl.bindTexture(gl.TEXTURE_2D, d.image);
       gl.drawElements(gl.TRIANGLES, d.count, gl.UNSIGNED_INT, d.first * 4);
     }
+    gl.disable(gl.BLEND); gl.disable(gl.POLYGON_OFFSET_FILL);
     gl.disable(gl.CULL_FACE);
     gl.uniform1f(u("water"), 1);
     gl.bindVertexArray(scene.sea);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
   }
-  function buffers(vertices, indices) {
+  function buffers(vertices, indices, floats = 6) {   // maps from older versions have 5: no sky light
     const vao = gl.createVertexArray(), v = gl.createBuffer(), all = [v];
     gl.bindVertexArray(vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, v); gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 20, 0);
-    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 20, 12);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, floats - 2, gl.FLOAT, false, floats * 4, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, floats * 4, floats * 4 - 8);
     if (indices) { const i = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, i); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW); all.push(i); }
     return [vao, all];
   }
@@ -123,8 +128,9 @@ const Viewer = (() => {
     if (!reply.ok) throw new Error("This map has no 3D preview. Generate it again.");
     const info = await reply.json(), data = await (await fetch(base + "scene.bin")).arrayBuffer();
     const images = await Promise.all(info.draws.map(d => texture(base + encodeURIComponent(d.texture) + ".png")));
-    const [vao, a] = buffers(new Float32Array(data, 0, info.vertices * 5), new Uint32Array(data, info.vertices * 20, info.indices));
-    const s = 9000, q = [[-s, -s], [s, -s], [s, s], [-s, -s], [s, s], [-s, s]].flatMap(([x, y]) => [x, y, 0, 0, 0]);
+    const floats = info.floats || 5;
+    const [vao, a] = buffers(new Float32Array(data, 0, info.vertices * floats), new Uint32Array(data, info.vertices * floats * 4, info.indices), floats);
+    const s = 9000, q = [[-s, -s], [s, -s], [s, s], [-s, -s], [s, s], [-s, s]].flatMap(([x, y]) => [x, y, 0, 1, 0, 0]);
     const [sea, b] = buffers(new Float32Array(q));
     scene = { vao, sea, buffers: [...a, ...b], draws: info.draws.map((d, i) => ({ ...d, image: images[i] })) };
     view = { x: 0, y: 0, z: 10, turn: 0.6, tilt: 0.5, distance: Math.max(info.half[0], 300) * 1.1 };

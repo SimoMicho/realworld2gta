@@ -8,11 +8,11 @@ from pathlib import Path
 import numpy as np
 
 from fivefury import (ArchetypeAssetType, BoundMaterial, BoundMaterialType, DlcPack, EntityDef, RpfArchive, Vector2,
-                      Vector3, Ybn, YdrMaterialInput, YdrMeshInput, Ymap, YmapEntityFlags, YmapLodLevel, Ytd, Ytyp,
+                      Vector3, Vector4, Ybn, YdrMaterialInput, YdrMeshInput, Ymap, YmapEntityFlags, YmapLodLevel, Ytd, Ytyp,
                       build_bound_from_triangles, create_ydr)
 from fivefury.ydr.defs import YdrLod
 
-from . import rsc
+from . import look, rsc
 from .mesh import MeshBuilder
 
 # Map centre in GTA world space. Empty ocean east of San Andreas, inside both the
@@ -38,14 +38,25 @@ def _v3(a):
     return [Vector3(*p) for p in np.asarray(a, float).tolist()]
 
 
-def _mesh_inputs(mesh: MeshBuilder, c, mats: dict):
+def _mesh_inputs(mesh: MeshBuilder, c, mats: dict, plain=None):
     out, lo, hi = [], np.full(3, np.inf), np.full(3, -np.inf)
     for mat, _, pos, uv, nrm, col, tris in mesh.merged():
         p = pos - c
         lo, hi = np.minimum(lo, p.min(0)), np.maximum(hi, p.max(0))
-        mats.setdefault(mat, YdrMaterialInput(name=mat, **POOL_WATER) if mat == "water" else
-                        YdrMaterialInput(name=mat, shader=SHADER, textures={"DiffuseSampler": mat}))
-        out.append(YdrMeshInput(positions=_v3(p), indices=tris.ravel().tolist(), material=mat, normals=_v3(nrm),
+        key, rich, lean = mat + (plain or ""), None, plain is not None
+        if mat == "water":
+            made = YdrMaterialInput(name=key, **POOL_WATER)
+        elif mat.startswith("d_"):
+            made = YdrMaterialInput(name=key, shader="decal.sps", render_bucket=2, textures={"DiffuseSampler": mat})
+        elif not lean and look.relief_of(mat):
+            made = YdrMaterialInput(name=key, shader="normal.sps", textures={"DiffuseSampler": mat, "BumpSampler": mat + "_n"}, parameters=look.MATTE)
+            rich = [Vector4(*q) for q in look.tangents(p, uv, nrm, tris).tolist()]
+        elif not lean and look.shiny(mat):
+            made = YdrMaterialInput(name=key, shader="spec.sps", textures={"DiffuseSampler": mat, "SpecSampler": mat + "_s"}, parameters=look.GLASS)
+        else:
+            made = YdrMaterialInput(name=key, shader=SHADER, textures={"DiffuseSampler": mat})
+        mats.setdefault(key, made)
+        out.append(YdrMeshInput(positions=_v3(p), indices=tris.ravel().tolist(), material=key, normals=_v3(nrm), tangents=rich,
                                 texcoords=[[Vector2(*q) for q in uv.tolist()]], colours0=[tuple(q) for q in col.tolist()]))
     return out, lo, hi
 
@@ -54,7 +65,7 @@ def make_drawable(asset: Asset):
     """Drawable with the asset's mesh, and its far version as a second detail level."""
     c, mats = np.array((*asset.centre, 0.0)), {}
     near, lo, hi = _mesh_inputs(asset.mesh, c, mats)
-    far = _mesh_inputs(asset.far, c, mats) if asset.far is not None and asset.far.parts else None
+    far = _mesh_inputs(asset.far, c, mats, "~") if asset.far is not None and asset.far.parts else None
     ydr = create_ydr(meshes=near, materials=list(mats.values()), name=asset.name, lod_distance=asset.switch if far else 9998.0)
     if far:
         ydr.model(far[0], lod=YdrLod.MEDIUM, lod_distance=9998.0)
@@ -96,7 +107,7 @@ def export(name: str, assets: list[Asset], collisions: dict[str, list[MeshBuilde
     for old in stream.iterdir():
         old.unlink()
     files: dict[str, bytes] = {}
-    files[f"{name}_tex.ytd"] = rsc.ytd({k: to_gta(v) for k, v in textures.items()})
+    files[f"{name}_tex.ytd"] = rsc.ytd({k: to_gta(v) for k, v in (textures | look.extra_maps(textures)).items()})
     ytyp, ymap = Ytyp(name=f"{name}_types"), Ymap(name=f"{name}_map")
     lo_all, hi_all = np.full(3, np.inf), np.full(3, -np.inf)
     for i, a in enumerate(assets):

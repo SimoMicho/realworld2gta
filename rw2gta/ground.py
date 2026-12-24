@@ -18,7 +18,7 @@ import shapely
 from shapely.geometry import LineString, Polygon, box
 from shapely.ops import unary_union
 
-from . import bridges, roads, sports, terrain
+from . import bridges, look, roads, sports, terrain
 from .mesh import MeshBuilder
 from .world import World
 
@@ -375,6 +375,9 @@ def build(w: World, tiles: list[Polygon], progress=lambda *_: None) -> list[Mesh
     terrain.grade(w)
     w.strata = s = plan(w, tiles)
     lines = np.concatenate((s.edges, np.array([e for d in s.decks for e in _edges(d.outline)], object)))
+    feet = look.foot_lines(w)
+    if feet is not None:
+        lines = np.concatenate((lines, np.array(_edges(feet), object)))
     tree = shapely.STRtree(lines)
     heading = _Heading(w)
     out = []

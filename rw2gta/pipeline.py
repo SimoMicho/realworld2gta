@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 from shapely.geometry import box
 
-from . import buildings, chart, facades, ground, life, preview, textures, world
+from . import buildings, chart, decals, facades, ground, life, look, preview, textures, world
 from .export import ORIGIN, Asset, export
 
 TILE = 150.0
@@ -29,6 +29,8 @@ def split(tile, n: int = SPLIT):
 
 
 def make_texture(name: str) -> np.ndarray:
+    if name.startswith("d_"):
+        return decals.texture(name)
     if name.startswith("b_"):
         return facades.texture(name)
     return textures.ground_texture(name)
@@ -59,6 +61,8 @@ def _generate(w, out: Path, name: str, progress) -> dict:
     g = ground.build(w, tiles, progress)
     parts = [p for t in tiles for p in split(t)]
     near, far = buildings.build(w, parts, progress), buildings.build_lod(w, parts, progress)
+    decals.build(w, tiles, g)
+    look.shade(w, g, near, far)
     assets, coll = [], {}
     for i, t in enumerate(tiles):
         c = (t.centroid.x, t.centroid.y)
