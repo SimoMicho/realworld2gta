@@ -91,7 +91,7 @@ def _register(game: Path, on: bool, progress=lambda *_: None) -> None:
     if on and not listed:
         text = re.sub(r"(\s*)</Paths>", lambda m: f"\n\t\t{ITEM}{m[0]}", text, count=1)
     elif not on and listed:
-        text = re.sub(rf"[ \t]*{re.escape(ITEM)}[ \t]*\r?\n?", "", text, flags=re.I)
+        text = re.sub(rf"\r?\n?[ \t]*{re.escape(ITEM)}", "", text, flags=re.I)
     else:
         return
     rpf.replace(DLCLIST, text.encode("utf-8"))
