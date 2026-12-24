@@ -99,6 +99,9 @@ def outbuildings(w: World) -> list:
         homes = [j for j in ways.houses.query(b.poly, predicate="dwithin", distance=BEHIND)
                  if j != i and w.buildings[j].kind == "house" and ways.polys[j].area > 1.5 * size]
         if not homes:
+            if b.kind == "shed" and size < 40 and not any(
+                    w.buildings[j].kind == "house" for j in ways.houses.query(b.poly, predicate="dwithin", distance=40)):
+                b.roof_shape, b.height = "flat", min(b.height, 3.0)      # a kiosk or a hut in a park, not a garden shed
             continue
         home = min(homes, key=lambda j: ways.polys[j].distance(b.poly))
         if b.kind == "house" and size > 62 and away[i] < away[home] + 5:

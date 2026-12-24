@@ -114,6 +114,7 @@ class World:
         self.kx = M_LAT * math.cos(math.radians(self.lat0))
         self.roads: list[Road] = []
         self.buildings: list[Building] = []
+        self.boats: list[Building] = []         # moored barges, taken out of `buildings` by terrain.grade
         self.areas: list[Area] = []
         self.features: list[Feature] = []
         self.water = Polygon()                  # all open water
@@ -125,6 +126,7 @@ class World:
         self.dem = np.zeros((2, 2))
         self.dem_step = 1.0
         self.land = self.bed = self.water_z = None  # grids like dem: dry ground, water bed, water surface (terrain.grade)
+        self.city = None                        # (height, weight) grids: level ground of dense blocks, see _level_city
         self.extent = box(-half_w, -half_h, half_w, half_h)
 
     @classmethod
@@ -163,11 +165,19 @@ class World:
 
 # ---------------------------------------------------------------- elevation
 
-def _tile(z, x, y, cache: Path) -> np.ndarray:
+COARSE = ("srtm", "eudem", "gmted", "etopo")   # 30 m or worse, and measured from above: roofs are part of the "ground"
+
+
+def _tile(z, x, y, cache: Path, sources: set) -> np.ndarray:
+    """Heights of one tile; `sources` collects the surveys they come from."""
     f = cache / "terrarium" / f"{z}_{x}_{y}.png"
-    if not f.exists():
+    note = f.with_suffix(".txt")
+    if not f.exists() or not note.exists():
         f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_bytes(overture._get(f"https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"))
+        about = {}
+        f.write_bytes(overture._get(f"https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png", about=about))
+        note.write_text(about.get("x-amz-meta-x-imagery-sources", ""), encoding="utf-8")
+    sources.update(s.strip().split("/")[0] for s in note.read_text(encoding="utf-8").split(","))
     a = np.asarray(Image.open(io.BytesIO(f.read_bytes())).convert("RGB")).astype(np.float64)
     return a[..., 0] * 256 + a[..., 1] + a[..., 2] / 256 - 32768
 
@@ -191,7 +201,8 @@ def load_dem(w: World, cache: Path, step: float = 5.0, zoom: int = 14) -> None:
     py = (1 - np.arcsinh(np.tan(lat)) / math.pi) / 2 * n - 0.5
     x0, x1 = int(px.min() // 256), int((px.max() + 1) // 256)
     y0, y1 = int(py.min() // 256), int((py.max() + 1) // 256)
-    img = np.vstack([np.hstack([_tile(zoom, x, y, cache) for x in range(x0, x1 + 1)]) for y in range(y0, y1 + 1)])
+    sources: set[str] = set()
+    img = np.vstack([np.hstack([_tile(zoom, x, y, cache, sources) for x in range(x0, x1 + 1)]) for y in range(y0, y1 + 1)])
     fx, fy = px - x0 * 256, py - y0 * 256
     j, i = np.floor(fx).astype(int), np.floor(fy).astype(int)
     j, i = np.clip(j, 0, img.shape[1] - 2), np.clip(i, 0, img.shape[0] - 2)
@@ -200,6 +211,22 @@ def load_dem(w: World, cache: Path, step: float = 5.0, zoom: int = 14) -> None:
     h = (g(i, j) * (1 - u) + g(i, j + 1) * u) * (1 - v) + (g(i + 1, j) * (1 - u) + g(i + 1, j + 1) * u) * v
     # source DEMs contain building/tree noise; roads need a smooth base
     w.dem, w.dem_step = _blur(h, 12.0 / step), step
+    if any(s.startswith(COARSE) for s in sources):
+        _level_city(w, h)
+
+
+def _level_city(w: World, h: np.ndarray, sigma: float = 38.0) -> None:
+    """Coarse surveys see the roofs of a city as bumps in the ground and its quays as gentle slopes. Sets `w.city`, the
+    ground averaged over dense blocks and continued at street level to the waterline, for terrain.grade."""
+    x, y = w.grid_points()
+    inside = lambda polys: np.isin(np.arange(x.size), shapely.STRtree(polys).query(
+        shapely.points(x.ravel(), y.ravel()), predicate="within")[0]).reshape(x.shape) if polys else np.zeros(x.shape, bool)
+    r = sigma / w.dem_step
+    built = _blur(inside([b.poly for b in w.buildings]).astype(float), r)
+    dry = 1.0 - inside(_polys(w.water.buffer(12.0)))
+    share = _blur(dry, r)
+    smooth = np.where(share > 0.02, _blur(h * dry, r) / np.maximum(share, 0.02), w.dem)
+    w.city = smooth, np.clip((built / np.maximum(share, 0.25) - 0.05) / 0.08, 0, 1)
 
 
 # ---------------------------------------------------------------- vectors
@@ -417,6 +444,8 @@ def finalize_heights(w: World) -> None:
     else:
         main, w.z_shift = None, 4.0 - float(w.dem.min())
     w.dem = w.dem + w.z_shift
+    if w.city:
+        w.city = w.city[0] + w.z_shift, w.city[1]
     w.lakes = []
     for p, level, spread in bodies:
         level += w.z_shift

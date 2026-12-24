@@ -28,6 +28,11 @@ class Deck:
         self.solid = r.drivable or r.width >= 5               # wide footbridges are masonry, narrow ones planks
         self.depth = THICK[self.solid]
 
+    def widen(self, edge: float) -> None:
+        if edge > self.edge:
+            self.half = self.edge = edge
+            self.outline = strip(self.road.line, 0, self.line.length, 0, 2 * edge + 0.5)
+
     def z(self, x, y):
         at = shapely.line_locate_point(self.line, shapely.points(x, y))
         return np.interp(at, stations(self.road.line), self.road.z)
@@ -37,6 +42,14 @@ def decks(w: World) -> list[Deck]:
     """Bridges worth building; footways drawn along a road bridge are its sidewalks already."""
     found = [Deck(r) for r in w.roads if r.bridge and not r.tunnel and len(r.line) > 1
              and stations(r.line)[-1] > 1.5 and w.extent.intersects(LineString(r.line))]
+    # the sidewalks of a bridge for pedestrians are often mapped apart from it: one wide deck instead of three narrow ones
+    for d in [d for d in found if d.solid and not d.road.drivable]:
+        around = d.line.buffer(d.edge + 8.0, cap_style="flat")
+        for o in [o for o in found if not o.solid]:
+            if o.line.intersection(around).length > 0.75 * o.line.length and o.line.length > 0.6 * d.line.length:
+                side = shapely.distance(d.line, shapely.points(o.line.segmentize(4.0).coords))
+                d.widen(float(np.median(side)) + o.edge)
+                found.remove(o)
     out = []
     for d in sorted(found, key=lambda d: -d.edge):
         beside = [o for o in out if o.edge > d.edge and o.outline.distance(d.line) < 0.1]

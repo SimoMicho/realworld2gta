@@ -28,13 +28,16 @@ THEMES = {
 }
 
 
-def _get(url: str, rng: tuple[int, int] | None = None) -> bytes:
+def _get(url: str, rng: tuple[int, int] | None = None, about: dict | None = None) -> bytes:
+    """Download, or a part of it. `about` receives the response headers, names in lower case."""
     headers = dict(UA)
     if rng:
         headers["Range"] = f"bytes={rng[0]}-{rng[1]}"
     for attempt in range(4):
         try:
             with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60) as r:
+                if about is not None:
+                    about.update((k.lower(), v) for k, v in r.headers.items())
                 return r.read()
         except OSError:
             if attempt == 3:

@@ -11,6 +11,7 @@ import shapely
 from shapely.geometry import LineString, Polygon
 from shapely.ops import unary_union
 
+from . import boats
 from .roads import stations
 from .world import STREETS, World, _polys, split_road
 
@@ -39,6 +40,9 @@ def grade(w: World) -> None:
     in_lake = shapely.contains_xy(lakes, *inner) if w.lakes else np.zeros(x.shape, bool)
     lake_shore = _distance(pts, coast(lakes) if w.lakes else [], 50.0)[1].reshape(x.shape)
 
+    if w.city:
+        w.dem = w.dem * (1 - w.city[1]) + w.city[0] * w.city[1]
+
     # dry ground never dips below the sea or a lake next to it
     beach = _distance(pts, [a.poly for a in w.areas if a.cls in SOFT_SHORE], 0.01)[1].reshape(x.shape) < 1
     sea_floor = np.where(beach, np.minimum(1.5, 0.1 + shore * 0.08), np.minimum(2.2, 1.2 + shore * 0.1))
@@ -61,6 +65,9 @@ def grade(w: World) -> None:
     w.land = w.dem = land
     _profiles(w)
     _pads(w, pts, _corridors(w, x, y))
+    if wet.any():                                            # waves must not wash over the banks
+        w.land = np.where((shore < 6) & ~beach & ~np.isfinite(lake_shore) & (w.city[1] > 0.5 if w.city else True), np.maximum(w.land, 1.5), w.land)
+    _footbridges(w)
     sea_bed = -np.minimum(0.7 + np.where(np.isfinite(shore), shore, 50.0) * 0.25, 12.0)
     lake_bed = w.water_z - 0.35 - np.minimum(np.where(np.isfinite(lake_shore), lake_shore, 50.0) * 0.2, 1.6)
     w.bed = np.where(np.isfinite(lake_bed) & (in_lake | ~wet), lake_bed, sea_bed)
@@ -75,6 +82,8 @@ def _refine(w: World) -> None:
         return
     nx, ny = int(np.ceil(2 * w.half_w / STEP)) + 1, int(np.ceil(2 * w.half_h / STEP)) + 1
     x, y = np.meshgrid(np.arange(nx) * STEP - w.half_w, np.arange(ny) * STEP - w.half_h)
+    if w.city:
+        w.city = tuple(w.sample(g, x, y) for g in w.city)
     w.dem, w.dem_step = w.height(x, y), STEP
 
 
@@ -102,6 +111,9 @@ def _cross_water(w: World) -> None:
         return
     shapely.prepare(w.water)
     roads, dry = [], [a.poly for a in w.areas if a.cls == "pier"]
+    w.boats = [b for b in w.buildings if not b.parent and boats.afloat(w, b, dry)]
+    ids = {id(b) for b in w.boats}
+    w.buildings = [b for b in w.buildings if id(b) not in ids]
     for r in w.roads:
         line = LineString(r.line)
         if r.bridge or r.tunnel or not w.water.intersects(line):
@@ -185,6 +197,41 @@ def _profiles(w: World) -> None:
         z += 0.8 * inv * (np.bincount(i, over, n) - np.bincount(j, over, n))
     for r, s, c in zip(roads, start, count):
         r.z = z[node[s:s + c]]
+
+
+def _footbridges(w: World) -> None:
+    """Bring the ends of footbridges to the finished ground, which roads and buildings have changed since."""
+    foot = [r for r in w.roads if r.bridge and not r.tunnel and not r.drivable and r.z is not None and len(r.line) > 1]
+    if not foot:
+        return
+    key = lambda p: (round(float(p[0]) * 20), round(float(p[1]) * 20))
+    fixed = {key(p) for r in w.roads if r.bridge and r.drivable for p in r.line}
+    ids: dict = {}
+    where = [np.array([ids.setdefault(key(p), len(ids)) for p in r.line]) for r in foot]
+    n = len(ids)
+    ends = np.bincount(np.concatenate([k[[0, -1]] for k in where]), minlength=n)
+    known, shift = np.zeros(n, bool), np.zeros(n)
+    known[[i for k, i in ids.items() if k in fixed]] = True
+    lines = np.zeros((n, n))
+    for r, k in zip(foot, where):
+        away = np.maximum(np.hypot(*np.diff(r.line, axis=0).T), 0.1)
+        np.add.at(lines, (k[:-1], k[1:]), 1 / away)
+        for e, p, q in ((k[0], r.line[0], r.line[1]), (k[-1], r.line[-1], r.line[-2])):
+            out = p + (p - q) / max(np.hypot(*(p - q)), 1e-6) * 1.5
+            if ends[e] == 1 and not known[e] and not shapely.contains_xy(w.water, *out):
+                known[e], shift[e] = True, float(w.sample(w.land, *out)) - r.z[0 if e == k[0] else -1]
+    lines = lines + lines.T
+    system = np.diag(lines.sum(1) + 1e-9) - lines
+    free = ~known
+    rise = np.where(shift > 0, shift, 0.0)                   # a deck that is too low is lifted as a whole
+    if free.any() and known.any():
+        rise[free] = np.linalg.solve(system[np.ix_(free, free)], -system[np.ix_(free, known)] @ rise[known])
+    for r, k in zip(foot, where):
+        r.z = r.z + rise[k]
+        at = stations(r.line)
+        for e, far in ((k[0], at), (k[-1], at[-1] - at)):     # one that is too high gets steps down at its end
+            if shift[e] < 0:
+                r.z = np.minimum(r.z, r.z[0 if far is at else -1] + shift[e] + 0.6 * far)
 
 
 def total_diff(v, k, i, j, n):
@@ -313,6 +360,14 @@ def _pads(w: World, pts, beyond) -> None:
     land, on = w.land.ravel(), dist < 2.6
     n = len(w.buildings)
     pad = np.bincount(which[on], land[on], n) / np.maximum(np.bincount(which[on], minlength=n), 1)
+    seen = np.bincount(which[on], minlength=n) > 0
+    polys = np.array([b.poly for b in w.buildings], object)
+    i, j = shapely.STRtree(polys).query(polys, predicate="dwithin", distance=5.0)
+    k = (i != j) & seen[i] & seen[j]
+    i, j, own = i[k], j[k], pad.copy()
+    beside = np.bincount(i, minlength=n)
+    for _ in range(12):                                      # neighbours agree, or the gap between them becomes a ramp
+        pad = (own + np.bincount(i, pad[j], n)) / (1 + beside)
     f = np.clip((dist - 3.6) / 3.4, 0, 1)
     f = (1 - f) * np.clip((beyond.ravel() - 0.3) / 2.5, 0, 1)
     land = (land + np.clip(pad[which] - land, -3.0, 3.0) * f).reshape(w.land.shape)

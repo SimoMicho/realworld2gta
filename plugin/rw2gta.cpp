@@ -167,6 +167,38 @@ static void draw_chart(bool whole) {
     call(0x61BB1D9B3A95D802, 4);
 }
 
+// Rivers and lakes of the map are the game's ocean, whose waves would wash over the banks. It lies still while the player
+// is near the map and gets its waves back when they leave.
+static void calm_water() {
+    static bool still = false;
+    static int quad = -1;
+    if (chart[2] < 1) return;
+    u64* q = call(0x3FEF770D40960D5A, *call(0xD80958FC74E988A6), 1);            // GET_ENTITY_COORDS
+    const float margin = 600;
+    float x = real(q[0]), y = real(q[1]);
+    bool here = x > chart[0] - margin && x < chart[0] + chart[2] + margin && y < chart[1] + margin && y > chart[1] - chart[2] - margin;
+    if (here) call(0xB96B00E976BE977F, 0.0f);                                   // SET_DEEP_OCEAN_SCALER
+    if (here == still) return;
+    still = here;
+    if (here) {
+        quad = (int)*call(0xFDBF4CDBC07E1706, chart[0] - margin, chart[1] - chart[2] - margin,
+                          chart[0] + chart[2] + margin, chart[1] + margin, 0.0f);         // ADD_EXTRA_CALMING_QUAD
+        static const u64 waves[] = {0xB8F87EAD7533B176, 0xC3EAD29AB273ECE8, 0xA7A1127490312C36, 0x31727907B2C43C55,
+                                    0x405591EC8FD9096D, 0xF751B16FB32ABC1D, 0xB3E6360DDE733E82};
+        for (u64 native : waves) call(native, 0.0f);                            // WATER_OVERRIDE_SET_...: shore and ocean waves
+        call(0x7C9C0B1EEB1F9072, 0.3f);                                         // ... and small ripples, or it is a mirror
+        call(0x6216B116083A7CB4, 0.07f);
+        call(0x9F5E6BB6B34540DA, 0.3f);
+        call(0xB9854DFDE0D833D6, 0.1f);
+        call(0xC54A08C85AE4D410, 1.0f);                                         // WATER_OVERRIDE_SET_STRENGTH
+    } else {
+        call(0xC54A08C85AE4D410, 0.0f);
+        call(0x5E5E99285AE812DB);                                               // RESET_DEEP_OCEAN_SCALER
+        if (quad >= 0) call(0xB1252E3E59A82AAF, quad);                          // REMOVE_EXTRA_CALMING_QUAD
+        quad = -1;
+    }
+}
+
 static void main_loop() {
     if (!load()) return;
     scriptWait(8000);
@@ -180,6 +212,7 @@ static void main_loop() {
         scriptWait(0);
         if (GetAsyncKeyState(0x79) & 1) whole = !whole;
         draw_chart(whole);
+        calm_water();
         if (!(GetAsyncKeyState(0x78) & 1)) continue;
         if (!away) {
             u64* p = call(0x3FEF770D40960D5A, *call(0xD80958FC74E988A6), 1);         // GET_ENTITY_COORDS

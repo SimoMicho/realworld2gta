@@ -17,6 +17,7 @@ from .world import STREETS, Building, World
 
 ATTIC = (1.15, 2.7)              # depth and height of a mansard storey
 BASEMENT = 2.75
+MAPPED_ROOFS = {"gabled": "gable", "hipped": "hip", "half_hipped": "halfhip", "gambrel": "gambrel", "skillion": "shed"}
 HOMELY = ("house", "shed", "religious")
 
 
@@ -158,8 +159,8 @@ def _rings(poly) -> list[np.ndarray]:
 
 def _levels(kind: str, height: float, floors: int) -> list[float]:
     """Storey floors from 0 to `height`, with a taller ground floor for shops and offices."""
-    if kind in ("religious", "shed"):
-        return [0.0, height]
+    if kind in ("religious", "shed"):                        # high naves have a second row of windows
+        return list(np.linspace(0.0, height, max(1, round(height / 13)) + 1)) if kind == "religious" else [0.0, height]
     if kind == "industrial":
         n = max(1, min(floors, int(height / 4.5)))
         return list(np.linspace(0, height, n + 1))
@@ -252,24 +253,31 @@ def make(site: Site, b: Building) -> Plan | None:
     attic = None if any(r is None for r in attic) or Polygon(attic[0]).area < 40 or not Polygon(attic[0], attic[1:]).is_valid else attic
     pitched = look.roof != "flat" and not attic and not crown and not poly.interiors and b.floors <= 6 and \
         (span < 15 or kind in ("industrial", "religious")) and b.height < 24
+    # landmarks have their roofs mapped with their real height, often as a part of its own on top of the walls
+    mapped = bool(b.parent) and b.roof_shape in MAPPED_ROOFS and 1.5 < b.roof_height <= b.height - b.min_height + 0.1 and not poly.interiors
+    if mapped:
+        attic, pitched, look.roof = None, True, MAPPED_ROOFS[b.roof_shape]
     wings, sheet = [], None
     rise = 0.0
     if pitched:
         ridge = None
         along = (front.b - front.a) / max(front.length, 0.1)
-        if len(party) >= 1 and kind != "religious":           # terraces: the ridge follows the street
+        if mapped:
+            pass                                              # along the longer side
+        elif len(party) >= 1 and kind != "religious":           # terraces: the ridge follows the street
             p = party[0]
             ridge = np.array(((p.b - p.a)[1], -(p.b - p.a)[0])) / p.length
         elif kind == "religious":
             ridge = np.array((along[1], -along[0]))
-        limit = 9.0 if kind == "religious" else 5.5
+        limit = b.roof_height if mapped else 9.0 if kind == "religious" else 5.5
+        pitch = 20.0 if mapped else look.pitch                # as steep as it takes to reach the limit
         end = look.roof if look.roof in ("hip", "halfhip") else "hip" if look.roof == "mansard" else "gable"
-        got = roofs.wings(rings[0], look.pitch, end, limit, ridge) if look.roof != "shed" else None
+        got = roofs.wings(rings[0], pitch, end, limit, ridge) if look.roof != "shed" else None
         if got:
             rings, wings = [got[0]], got[1]
             rise = wings[0].rise
         elif poly.area > 0.5 * poly.minimum_rotated_rectangle.area:
-            sheet = roofs.sheet(rings[0], look.pitch if look.roof != "shed" else min(look.pitch, 0.28), limit, look.roof == "shed", ridge)
+            sheet = roofs.sheet(rings[0], pitch if look.roof != "shed" else min(look.pitch, 0.28), limit, look.roof == "shed", ridge)
             rise = sheet.rise
         else:
             look.roof = "flat"
@@ -284,6 +292,8 @@ def make(site: Site, b: Building) -> Plan | None:
         raise_ = 0.12                                         # no room for steps on the pavement
     ends = site.height(front.a), site.height(front.b)
     z = max((max(ends) if kind in HOMELY else 0.7 * max(ends) + 0.3 * min(ends)) + raise_, hi + 0.1 - (0.9 if kind in HOMELY else 1.8))
+    if kind == "shed" and poly.area < 40:                     # small enough to stand in the slope instead of on top of it
+        z = min(z, (lo + hi) / 2 + 0.1)
     raised = b.min_height > 2.2
     if b.parent:
         z = site.base[b.parent]
@@ -302,7 +312,9 @@ def make(site: Site, b: Building) -> Plan | None:
         height = max(least * storeys, total - rise * (0.5 if kind != "religious" else 0.3), least)
     else:
         height = max(total - parapet - (ATTIC[1] if attic else crown[1] if crown else 0.0), 2.5)
-    levels = _levels(kind, height, b.floors - bool(attic))
+    if mapped and rise:
+        height = max(total - rise, 0.3)
+    levels = _levels(kind, height, b.floors - bool(attic)) if height > 2 else [0.0, height]
     tiers = []
     body = Polygon(rings[0], rings[1:]) if not wings else None
     for part, i0, i1 in (_massing(body, look, height, levels, rnd) if body is not None else [(None, 0, len(levels) - 1)]):
@@ -311,6 +323,9 @@ def make(site: Site, b: Building) -> Plan | None:
         if i0:
             for e in ee[0]:
                 e.blank = -math.inf if e.blank < levels[i0] else e.blank
+        if levels[-1] < 2:                                    # only the edge of a roof, without windows
+            for e in (e for edges in ee for e in edges):
+                e.blank = math.inf
         tiers.append(Tier(rr, ee, levels[i0:i1 + 1]))
     _front(tiers[0].edges[0], b, kind).front = True
     for wg in wings:                                          # no overhang into a neighbour
