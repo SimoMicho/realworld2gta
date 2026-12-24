@@ -107,5 +107,5 @@ def fix_registers(ydr: bytes) -> bytes:
                 register += raw[at]
             else:
                 raw[at + 1] = 0 if k == 0 else k + 1
-    z = zlib.compressobj(9, zlib.DEFLATED, -15)
+    z = zlib.compressobj(6, zlib.DEFLATED, -15)
     return header + z.compress(bytes(raw)) + z.flush()

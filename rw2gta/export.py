@@ -10,6 +10,7 @@ import numpy as np
 from fivefury import (ArchetypeAssetType, BoundMaterial, BoundMaterialType, DlcPack, EntityDef, RpfArchive, Vector2,
                       Vector3, Ybn, YdrMaterialInput, YdrMeshInput, Ymap, YmapEntityFlags, YmapLodLevel, Ytd, Ytyp,
                       build_bound_from_triangles, create_ydr)
+from fivefury.ydr.defs import YdrLod
 
 from . import rsc
 from .mesh import MeshBuilder
@@ -26,23 +27,34 @@ class Asset:
     mesh: MeshBuilder
     centre: tuple[float, float]
     lod_dist: float
+    far: MeshBuilder | None = None      # cheap version, drawn beyond `switch` metres
+    switch: float = 300.0
 
 
 def _v3(a):
-    return [Vector3(*map(float, p)) for p in a]
+    return [Vector3(*p) for p in np.asarray(a, float).tolist()]
 
 
-def make_drawable(asset: Asset):
-    meshes, mats, lo, hi = [], {}, np.full(3, np.inf), np.full(3, -np.inf)
-    c = np.array((*asset.centre, 0.0))
-    for mat, _, pos, uv, nrm, col, tris in asset.mesh.merged():
+def _mesh_inputs(mesh: MeshBuilder, c, mats: dict):
+    out, lo, hi = [], np.full(3, np.inf), np.full(3, -np.inf)
+    for mat, _, pos, uv, nrm, col, tris in mesh.merged():
         p = pos - c
         lo, hi = np.minimum(lo, p.min(0)), np.maximum(hi, p.max(0))
         mats.setdefault(mat, YdrMaterialInput(name=mat, shader=SHADER, textures={"DiffuseSampler": mat}))
-        meshes.append(YdrMeshInput(positions=_v3(p), indices=[int(i) for i in tris.ravel()], material=mat,
-                                   normals=_v3(nrm), texcoords=[[Vector2(float(u), float(v)) for u, v in uv]],
-                                   colours0=[tuple(map(float, q)) for q in col]))
-    ydr = create_ydr(meshes=meshes, materials=list(mats.values()), name=asset.name, lod_distance=9998.0)
+        out.append(YdrMeshInput(positions=_v3(p), indices=tris.ravel().tolist(), material=mat, normals=_v3(nrm),
+                                texcoords=[[Vector2(*q) for q in uv.tolist()]], colours0=[tuple(q) for q in col.tolist()]))
+    return out, lo, hi
+
+
+def make_drawable(asset: Asset):
+    """Drawable with the asset's mesh, and its far version as a second detail level."""
+    c, mats = np.array((*asset.centre, 0.0)), {}
+    near, lo, hi = _mesh_inputs(asset.mesh, c, mats)
+    far = _mesh_inputs(asset.far, c, mats) if asset.far is not None and asset.far.parts else None
+    ydr = create_ydr(meshes=near, materials=list(mats.values()), name=asset.name, lod_distance=asset.switch if far else 9998.0)
+    if far:
+        ydr.model(far[0], lod=YdrLod.MEDIUM, lod_distance=9998.0)
+        lo, hi = np.minimum(lo, far[1]), np.maximum(hi, far[2])
     return ydr, lo, hi
 
 
@@ -68,6 +80,9 @@ def export(name: str, assets: list[Asset], collisions: dict[str, list[MeshBuilde
            out: Path, extra_files: dict[str, object] | None = None, progress=lambda *_: None) -> Path:
     """Build every asset, write loose copies under out/stream and the pack at out/dlcpacks/<name>/dlc.rpf."""
     from .textures import to_gta
+    missing = {m for a in assets for mesh in (a.mesh, a.far) if mesh for m, _ in mesh.parts} - set(textures)
+    if missing:
+        raise ValueError(f"no texture for {sorted(missing)}")
     stream = out / "stream"
     stream.mkdir(parents=True, exist_ok=True)
     for old in stream.iterdir():
