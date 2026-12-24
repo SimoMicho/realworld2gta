@@ -195,3 +195,83 @@ def plant(w, p, rng, models, budget: int) -> int:
         x, y = spots[k, best[k]]
         count += p.add(name, float(x), float(y), dice[1, k] * 6.283, scale, room=1.2 if bush else 1.8)
     return count
+
+
+# ---------------------------------------------------------------- stones, stumps and cacti
+
+BOULDERS = ["prop_rock_1_a", "prop_rock_1_b", "prop_rock_1_c", "prop_rock_4_big2"]
+STONES = ["prop_rock_1_d", "prop_rock_1_e", "prop_rock_1_f", "prop_rock_4_a", "prop_rock_4_c", "prop_rock_4_big", "prop_rock_5_a", "prop_rock_5_c"]
+WOOD = ["prop_tree_fallen_01", "prop_tree_fallen_02", "prop_tree_stump_01"]
+
+
+def litter(w, p, rng, most=1600) -> int:
+    """What lies around in wild country, by the kind of ground."""
+    c, count = climate.of(w), 0
+    low = climate.palette(c)["under"]
+    rules = (("rock", 13.0, 0.35, BOULDERS + STONES), ("gravel", 15.0, 0.25, STONES + BOULDERS[2:3]), ("moss", 15.0, 0.25, STONES), ("snow", 40.0, 0.25, BOULDERS),
+             ("scrub", 11.0, 0.35, low * 3 + STONES), ("desert", 14.0, 0.33, low * 3 + STONES), ("forest", 24.0, 0.2, WOOD))
+    spots = []
+    for name, step, share, models in rules:
+        area = w.layers.get(name)
+        if area is None or area.is_empty or area.area < 400:
+            continue
+        shapely.prepare(area)
+        xs, ys = np.arange(-w.half_w, w.half_w, step), np.arange(-w.half_h, w.half_h, step)
+        q = np.stack(np.meshgrid(xs, ys), -1).reshape(-1, 2)
+        q = q + rng.random(q.shape) * step
+        # stones come in groups
+        dense = share * (1 + np.sin(q[:, 0] / 31 + 2 * np.sin(q[:, 1] / 47)) * np.sin(q[:, 1] / 37))
+        q = q[(rng.random(len(q)) < dense) & shapely.contains_xy(area, q[:, 0], q[:, 1])]
+        q = q[p.clear(q, wall=6.0, road=2.5)]
+        spots += [(models[int(a * len(models))], *xy, t * 6.283, 0.7 + 0.6 * s) for xy, (a, t, s) in zip(q.tolist(), rng.random((len(q), 3)).tolist())]
+    for i in rng.permutation(len(spots))[:most]:
+        model, x, y, turn, scale = spots[i]
+        count += p.add(model, x, y, turn, scale, room=2.2)
+    return count
+
+
+# ---------------------------------------------------------------- trees far away
+
+NEEDLES = ("cedar", "pine", "cypress", "snow_tree")
+
+
+def far_trees(w, tiles) -> list:
+    """Simple crowns for each tile. The game stops drawing its own trees at about 200 m, which would leave mountains bald."""
+    from .mesh import MeshBuilder
+    out = [MeshBuilder() for _ in tiles]
+    trees = [(x, y, h * s, yaw, "y_snowy" if "snow" in m else "y_needles" if any(k in m for k in NEEDLES) else "y_leaves")
+             for kind, m, x, y, yaw, s, h in getattr(w, "placed", ()) if kind == "tree" and "dead" not in m]
+    if not trees:
+        return out
+    a = np.arange(5) * 2 * np.pi / 5
+    ring = np.column_stack((np.cos(a), np.sin(a)))
+
+    def solid(sections):
+        v = np.concatenate([np.column_stack((ring * r, np.full(5, z))) for z, r in sections])
+        t = [(p, q, p + 5) if k == 0 else (q, q + 5, p + 5) for low in range(0, 5 * len(sections) - 5, 5) for i in range(5)
+             for p, q in ((low + i, low + (i + 1) % 5),) for k in (0, 1)]
+        n = v * (1, 1, 0.6) + (0, 0, -0.15)
+        return v, np.array(t), n
+
+    shapes = {"y_leaves": solid([(0.22, 0.06), (0.42, 0.33), (0.78, 0.28), (1.0, 0.05)]), "y_needles": solid([(0.12, 0.2), (0.55, 0.12), (1.0, 0.01)])}
+    shapes["y_snowy"] = shapes["y_needles"]
+    xy = np.array([t[:2] for t in trees])
+    z = w.surface(xy[:, 0], xy[:, 1])
+    hit = shapely.STRtree(tiles).query(shapely.points(xy), predicate="intersects")
+    tile = np.full(len(xy), -1)
+    tile[hit[0]] = hit[1]
+    kinds = np.array([t[4] for t in trees])
+    for k in np.unique(tile[tile >= 0]):
+        for mat in shapes:
+            m = np.flatnonzero((tile == k) & (kinds == mat))
+            if not len(m):
+                continue
+            v, t, n = shapes[mat]
+            high, turn = np.array([trees[i][2] for i in m]), np.array([trees[i][3] for i in m])
+            c, s = np.cos(turn)[:, None], np.sin(turn)[:, None]
+            spin = lambda q: np.stack((q[:, 0] * c - q[:, 1] * s, q[:, 0] * s + q[:, 1] * c, np.broadcast_to(q[:, 2], (len(m), len(q)))), -1)
+            pos = spin(v) * high[:, None, None] + np.column_stack((xy[m], z[m]))[:, None]
+            uv = np.dstack((np.tile(np.arange(len(v)) % 5 * 0.4, (len(m), 1)) + turn[:, None], -v[None, :, 2] * high[:, None] / 5))
+            tris = (t[None] + np.arange(len(m))[:, None, None] * len(v)).reshape(-1, 3)
+            out[k].add(mat, pos.reshape(-1, 3), uv.reshape(-1, 2), tris, normals=spin(n).reshape(-1, 3), color=(0.8, 0.02, 0.47, 1.0), collide=None)
+    return out

@@ -165,10 +165,10 @@ def canopy(w, cache: Path) -> Picture | None:
     return Picture(np.where(data > 90, 0, data), lambda x: col(x) - x0, lambda y: row(y) - y0)       # 255 is "unknown"
 
 
-def _degrees(w, per: int, pad: int):
-    """Window and pixel functions on a grid of `per` pixels a degree, counted from 90 N 180 W."""
+def _degrees(w, per: int, pad: int, across: int | None = None):
+    """Window and pixel functions on a grid of `per` pixels a degree (`across` along a parallel), counted from 90 N 180 W."""
     from .world import M_LAT
-    col, row = lambda x: (w.lon0 + x / w.kx + 180) * per, lambda y: (90 - w.lat0 - y / M_LAT) * per
+    col, row = lambda x: (w.lon0 + x / w.kx + 180) * (across or per), lambda y: (90 - w.lat0 - y / M_LAT) * per
     x0, x1, y0, y1 = int(col(-w.half_w)) - pad, int(col(w.half_w)) + pad + 1, int(row(w.half_h)) - pad, int(row(-w.half_h)) + pad + 1
     return (x0, y0, x1, y1), lambda x: col(x) - x0, lambda y: row(y) - y0
 
@@ -187,11 +187,13 @@ def cover(w, cache: Path) -> Picture | None:
 
 
 def dem30(w, cache: Path) -> Picture | None:
-    """Copernicus elevation in metres above sea level, None where a square is missing or stored narrower (beyond 50 degrees)."""
-    if abs(w.lat0) > 49.9:
+    """Copernicus elevation in metres above sea level (roofs and tree tops included), None where there is none."""
+    south = np.floor(min(abs(w.bbox[1]), abs(w.bbox[3])))    # pixels get wider towards the poles
+    if south != np.floor(max(abs(w.bbox[1]), abs(w.bbox[3]))) and south + 1 in (50, 60, 70, 75, 80, 85):
         return None
-    (x0, y0, x1, y1), col, row = _degrees(w, 3600, 3)
+    wide = 3600 * 2 // next(f for top, f in ((50, 2), (60, 3), (70, 4), (80, 6), (85, 10), (91, 20)) if south < top)
+    (x0, y0, x1, y1), col, row = _degrees(w, 3600, 3, wide)
     name = lambda i, j: "Copernicus_DSM_COG_10_{}_00_{}_00_DEM".format(*_corner(89 - i, j - 180))
-    data = _mosaic(lambda i, j: DEM30.format(name(i, j)), x0, y0, x1, y1, 3600, 3600, cache)
+    data = _mosaic(lambda i, j: DEM30.format(name(i, j)), x0, y0, x1, y1, wide, 3600, cache)
     # their pixels are centred on whole seconds, half a pixel off from the others
     return None if data is None else Picture(data.astype(float), lambda x: col(x) + 0.5, lambda y: row(y) + 0.5)

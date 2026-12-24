@@ -241,7 +241,37 @@ def _desert(r):
     return _mix(img, (208, 184, 146), np.clip(band(r, 512, 10, 40) - 1.0, 0, 1) * 0.35)
 
 
+def _fence(r):
+    """Close boards, 1.8 m square: 12 upright boards between two posts, darker towards the ground."""
+    n = 256
+    x = np.arange(n) * 12 / n
+    streaks = np.asarray(Image.fromarray((r.random((16, n)) * 255).astype(np.uint8)).resize((n, n), Image.BICUBIC), float) / 255 - 0.5
+    img = _paint((138, 110, 80), (r.normal(0, 1, 12)[x.astype(int)][None, :].repeat(n, 0), 0.07), (streaks, 0.16))
+    img = _mix(img, (52, 40, 30), ((x % 1 < 0.07) | (x % 1 > 0.95))[None, :].repeat(n, 0) * 0.85)
+    y = np.linspace(0, 1, n)[:, None]
+    img = _mix(img, (84, 78, 62), np.clip((y - 0.86) * 5, 0, 1).repeat(n, 1) * 0.55)
+    return _mix(img, (60, 46, 34), (np.abs(y - 0.03) < 0.012).repeat(n, 1) * 0.7)
+
+
+def _hedge(r):
+    leaf = band(r, 512, 34, 120)
+    img = _paint((58, 78, 36), (leaf, 0.24), (band(r, 512, 8, 30), 0.10))
+    img = _mix(img, (24, 32, 16), np.clip(-leaf - 0.75, 0, 1) * 0.8)
+    return _mix(img, (104, 126, 58), np.clip(leaf - 1.3, 0, 1) * 0.6)
+
+
+def _crown(base, dark):
+    """Foliage seen from far away."""
+    def make(r):
+        clump = band(r, 256, 7, 26)
+        img = _paint(base, (clump, 0.16), (band(r, 256, 26, 110), 0.16))
+        return _mix(img, dark, np.clip(-clump - 0.3, 0, 1) * 0.75)
+    return make
+
+
 GROUND = {
+    "y_leaves": _crown((74, 92, 44), (30, 40, 20)), "y_needles": _crown((48, 66, 42), (20, 30, 20)), "y_snowy": _crown((190, 200, 208), (52, 66, 58)),
+    "y_fence": _fence, "y_hedge": _hedge,
     "road": _road, "lot": _lot, "parking": _bays, "zebra": _zebra,
     "mark_white": _mark((216, 215, 208)), "mark_yellow": _mark((206, 160, 44)),
     "sidewalk": lambda r: _slabs(r, 512, (160, 156, 148), 3, 3, 0.0, 5, 0.018, 0.035),

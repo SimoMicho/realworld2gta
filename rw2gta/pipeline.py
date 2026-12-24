@@ -10,10 +10,12 @@ import shapely
 import shapely.ops
 from shapely.geometry import box
 
-from . import buildings, chart, climate, decals, facades, ground, life, look, preview, rooms, routes, signs, textures, world
+from . import buildings, chart, climate, decals, facades, ground, life, look, nature, preview, rooms, routes, signs, textures, world
 from .export import ORIGIN, Asset, export
+from .mesh import MeshBuilder
 
 TILE = 150.0
+FOREST = 215.0        # metres from which trees are simple shapes; the game draws its own up to 220
 SPLIT = 2             # building tiles per ground tile side: details stream and switch in smaller pieces
 
 
@@ -43,6 +45,13 @@ def make_texture(name: str, weather=None) -> np.ndarray:
     if name.startswith("b_"):
         return facades.texture(name)
     return textures.ground_texture(name)
+
+
+def _speck(w, p) -> MeshBuilder:
+    """A triangle under the ground: what is drawn while the game's own trees are there."""
+    mb, z = MeshBuilder(), float(w.surface(p.x, p.y)) - 3
+    mb.add("dirt", [(p.x, p.y, z), (p.x + 0.1, p.y, z), (p.x, p.y + 0.1, z)], [(0, 0), (1, 0), (0, 1)], [(0, 1, 2)], collide=None)
+    return mb
 
 
 def spawn_point(w) -> tuple[float, float, float]:
@@ -92,6 +101,10 @@ def _generate(w, out: Path, name: str, progress) -> dict:
         # the far version is the collision shape; near ones add what one can stand on
         coll[f"{name}_c{i:03d}"] = [g[i], *(m for k in mine for m in (near[k], far[k]))]
     extra = life.build(w, tiles, name, progress)
+    for k, mesh in enumerate(nature.far_trees(w, parts)):
+        if mesh.parts:
+            p = parts[k].centroid
+            assets.append(Asset(f"{name}_t{k:04d}", _speck(w, p), (p.x, p.y), 1800.0, mesh, FOREST))
     progress("Drawing the town map", 0.0)
     extra |= chart.files(w)
     x0, y0, x1, y1 = chart.extent(w)

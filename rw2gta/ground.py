@@ -18,7 +18,7 @@ import shapely
 from shapely.geometry import LineString, Polygon, box
 from shapely.ops import unary_union
 
-from . import bridges, climate, look, nature, roads, sports, terrain
+from . import bridges, climate, gardens, look, nature, roads, sports, terrain
 from .mesh import MeshBuilder
 from .world import World
 
@@ -45,7 +45,7 @@ MATERIAL = {
     "mark_white": (2.0, "TARMAC"), "mark_yellow": (2.0, "TARMAC"), "zebra": (1.2, "TARMAC"), "drive": (4.0, "CONCRETE"),
     "cobble": (4.0, "COBBLESTONE"), "paving": (4.0, "PAVING_SLAB"), "concrete": (6.0, "CONCRETE"), "grass": (8.0, "GRASS"), "forest": (7.0, "SOIL"),
     "dirt": (7.0, "DIRT_TRACK"), "sand": (7.0, "SAND_LOOSE"), "gravel": (5.0, "GRAVEL_SMALL"), "rock": (9.0, "ROCK"),
-    "snow": (12.0, "SNOW_LOOSE"), "meadow": (9.0, "GRASS_LONG"), "scrub": (9.0, "GRASS_SHORT"), "field": (9.0, "SOIL"), "marsh": (9.0, "MARSH"),
+    "snow": (12.0, "SNOW_LOOSE"), "meadow": (9.0, "GRASS_LONG"), "scrub": (9.0, "GRASS_SHORT"), "field": (9.0, "MUD_HARD"), "planks": (2.4, "WOOD_SOLID_MEDIUM"), "marsh": (9.0, "MARSH"),
     "moss": (9.0, "ROCK_MOSSY"), "desert": (11.0, "SAND_COMPACT"),
     "seabed": (10.0, "SAND_UNDERWATER"), "pool": (4.0, "CONCRETE"),
     "chalk": (2.0, "GRASS"), "bark": (4.0, "SAND_LOOSE"), "court_blue": (6.0, "TARMAC"), "court_green": (6.0, "TARMAC"), "court_red": (6.0, "TARMAC"),
@@ -291,6 +291,10 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
             for p in shapely.get_parts(area):
                 claim(p, "field", angle=_long_side(p))
         claim(area, name)
+    hard = unary_union([g for g in (roadway, walks, lots, drives, paths) if g is not None])
+    for material, shapes in gardens.plan(w, yards, hard, unary_union([walks, roadway])).items():
+        for shape, turn in shapes:
+            claim(shape.intersection(yards), material, angle=turn)
     claim(yards, nature.floor_of_yards(w))
     patches.append(Patch(_clean(left), nature.floor_of_yards(w)))
     w.ground = {name: shapely.union_all([q for p in patches if p.material == name for q in shapely.get_parts(p.geom)])
@@ -408,8 +412,13 @@ def _edges(geom):
 def _faces(tile, near, cell):
     x0, y0, x1, y1 = tile.bounds
     nx, ny = max(1, round((x1 - x0) / cell)), max(1, round((y1 - y0) / cell))
-    grid = [LineString(((x, y0), (x, y1))) for x in np.linspace(x0, x1, nx + 1)]
-    grid += [LineString(((x0, y), (x1, y))) for y in np.linspace(y0, y1, ny + 1)]
+    grid = [LineString(((x, y0), (x, y1))) for x in np.linspace(x0, x1, nx + 1)[1:-1]]
+    grid += [LineString(((x0, y), (x1, y))) for y in np.linspace(y0, y1, ny + 1)[1:-1]]
+    if cell <= CELL:                                         # neighbouring tiles may have finer grids, so all share the finest border
+        fx, fy = np.linspace(x0, x1, 2 * max(1, round((x1 - x0) / CELL)) + 1), np.linspace(y0, y1, 2 * max(1, round((y1 - y0) / CELL)) + 1)
+        grid += [LineString(np.column_stack((fx, np.full(len(fx), y)))) for y in (y0, y1)] + [LineString(np.column_stack((np.full(len(fy), x), fy))) for x in (x0, x1)]
+    else:
+        grid.append(box(x0, y0, x1, y1).boundary)
     cut = shapely.intersection(near, tile) if len(near) else []
     parts = [p for p in shapely.get_parts(cut) if p.geom_type == "LineString"]
     net = shapely.union_all(np.array(grid + parts, object), grid_size=SNAP)
@@ -453,6 +462,7 @@ def build(w: World, tiles: list[Polygon], progress=lambda *_: None) -> list[Mesh
         out.append(mb)
     bridges.build(w, s, tiles, out)
     sports.build(w, tiles, out)
+    gardens.build(w, tiles, out)
     return out
 
 
@@ -525,7 +535,10 @@ def _laid(heading, street, corners):
 def _tile(w, s: Strata, tile, near, heading, mb):
     grid = w.sample(w.dem, *shapely.get_coordinates(tile.segmentize(CELL)).T)
     deep = tile.within(w.water) and np.ptp(grid) < 0.01         # open sea with a level bed
-    faces = _faces(tile, near, CELL * (4 if deep else 1))
+    x0, y0, x1, y1 = tile.bounds
+    dots = w.sample(w.land, *np.meshgrid(np.linspace(x0, x1, 2 * max(1, round((x1 - x0) / CELL)) + 1), np.linspace(y0, y1, 2 * max(1, round((y1 - y0) / CELL)) + 1)))
+    bend = np.concatenate([np.abs(d[1:-1] - (d[:-2] + d[2:]) / 2).ravel() for d in (dots, dots.T)])
+    faces = _faces(tile, near, CELL * (4 if deep else 0.5 if np.percentile(bend, 95) > 0.06 else 1))      # mountains need more points
     rep = shapely.point_on_surface(faces)
     rx, ry = shapely.get_x(rep), shapely.get_y(rep)
     label, deck = s.label(rx, ry), s.under(rx, ry)
@@ -549,9 +562,12 @@ def _tile(w, s: Strata, tile, near, heading, mb):
         laid[free] = _laid(heading, street[face[free]], xy[tri[free]])
     origin = np.array([q.origin for q in s.patches])[label]
 
+    snowy = climate.of(w).winter
     for m in np.unique(mats):
         k = mats == m
         size, col = MATERIAL[m]
+        if snowy and m in climate.WILD:                      # the game grows green plants on grass
+            col = "SNOW_LOOSE"
         place, o = xy[tri[k]].reshape(-1, 2), np.repeat(origin[k], 3, axis=0)
         a, d = np.repeat(np.where(free[k], 0.0, angle[k]), 3), place - o
         uv = np.column_stack((d[:, 0] * np.cos(a) + d[:, 1] * np.sin(a), d[:, 1] * np.cos(a) - d[:, 0] * np.sin(a)))
@@ -654,7 +670,7 @@ def _skirt(w, mb, p, q, zp, zq):
     out = np.column_stack(((xy[:, 0] > x1 - 0.01) * 1.0 - (xy[:, 0] < x0 + 0.01),
                            (xy[:, 1] > y1 - 0.01) * 1.0 - (xy[:, 1] < y0 + 0.01)))
     top = w.height(*xy.T) - CURB
-    width = 25 + np.clip(top, 0, 90) * 1.6
+    width = 25 + np.clip(top, 0, 90) * 1.6 + np.clip(top - 90, 0, 500) * 0.8
     wobble = 1 + 0.1 * np.sin(xy.sum(1) / 70.0) + 0.05 * np.sin(xy @ (0.031, -0.023))
     rings = [(xy, np.zeros(len(xy)))]
     for f in (0.04, 0.15, 0.4, 0.7, 1.0):
@@ -671,7 +687,7 @@ def _skirt(w, mb, p, q, zp, zq):
             a, b = len(pos) + np.arange(n), len(pos) + n + np.arange(n)
         tris = np.concatenate((np.column_stack((a, d, c)), np.column_stack((a, c, b))))
         mean = quads[tris][:, :, 2].mean(1)
-        for mat, k in ((nature.floor_of_yards(w), mean > 2.5), ("sand", (mean <= 2.5) & (mean > -1.5)), ("seabed", mean <= -1.5)):
+        for mat, k in ((nature.floor_of_yards(w), mean > 0.6), ("sand" if climate.of(w).group in ("desert", "jungle", "savanna", "dry") else "gravel", (mean <= 0.6) & (mean > -1.5)), ("seabed", mean <= -1.5)):
             if k.any():
                 idx, t = np.unique(tris[k], return_inverse=True)
                 size, col = MATERIAL[mat]

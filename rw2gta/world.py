@@ -236,10 +236,63 @@ def load_dem(w: World, cache: Path, step: float = 5.0, zoom: int = 14) -> None:
     u, v = (fx - j)[None, :], (fy - i)[:, None]
     g = lambda a, b: img[np.ix_(a, b)]
     h = (g(i, j) * (1 - u) + g(i, j + 1) * u) * (1 - v) + (g(i + 1, j) * (1 - u) + g(i + 1, j + 1) * u) * v
-    # source DEMs contain building/tree noise; roads need a smooth base
-    w.dem, w.dem_step = _blur(h, 12.0 / step), step
-    if any(s.startswith(COARSE) for s in sources):
+    w.dem, w.dem_step = h, step
+    coarse = any(s.startswith(COARSE) for s in sources)
+    if coarse:
+        h = _bare_ground(w, h, cache)
+    # surveys contain bumps of houses and trees and streets need a smooth base, but mountains keep their edges
+    x, y = w.grid_points()
+    near = [shapely.LineString(r.line) for r in w.roads if r.drivable and len(r.line) > 1] + [b.poly for b in w.buildings]
+    away = np.full(x.size, 200.0)
+    if near:
+        hit, d = shapely.STRtree(near).query_nearest(shapely.points(x.ravel(), y.ravel()), max_distance=200.0, return_distance=True, all_matches=False)
+        away[hit[0]] = d
+    wild = np.clip((away.reshape(x.shape) - 20) / 70, 0, 1)
+    wild = _blur(wild * wild * (3 - 2 * wild), 2.0)
+    w.dem = _blur(h, 12.0 / step) * (1 - wild) + _blur(h, (7.0 if coarse else 4.0) / step) * wild
+    if coarse:
         _level_city(w, h)
+    w.dem = w.dem + _crags(w, x, y) * wild
+
+
+def _bare_ground(w: World, h: np.ndarray, cache: Path) -> np.ndarray:
+    """The newer 30 m survey where the older ones are coarse, minus the trees and houses it saw from above."""
+    from . import raster
+    try:
+        seen = raster.dem30(w, cache)
+    except (OSError, ValueError) as error:
+        print("no 30 m elevation:", error)
+        return h
+    if seen is None:
+        return h
+    x, y = w.grid_points()
+    new = seen.smooth(x, y)
+    if np.ptp(new) == 0 and np.ptp(h) > 3:                   # a gap in the survey
+        return h
+    cover = np.zeros(x.shape)
+    if w.canopy is not None:
+        cover = w.canopy.value(x, y) * 0.75
+    if w.buildings:
+        p, b = shapely.STRtree([b.poly for b in w.buildings]).query(shapely.points(x.ravel(), y.ravel()), predicate="within")
+        tall = np.zeros(x.size)
+        tall[p] = [min(w.buildings[k].height, 40.0) * 0.75 for k in b]
+        cover = np.maximum(cover, tall.reshape(x.shape))
+    return new - _blur(cover, 13.0 / w.dem_step)
+
+
+def _crags(w: World, x, y) -> np.ndarray:
+    """Ledges and gullies finer than any worldwide survey: nothing on flat land, up to about two metres on steep slopes."""
+    slope = np.hypot(*np.gradient(_blur(w.dem, 3.0), w.dem_step))
+    strong = np.clip((slope - 0.35) / 0.6, 0, 1)
+    if not strong.any():
+        return np.zeros(x.shape)
+    rng = np.random.default_rng(zlib.crc32(f"{w.lat0:.4f},{w.lon0:.4f} crags".encode()))
+    out = np.zeros(x.shape)
+    for wide, high in ((70.0, 1.6), (34.0, 0.8)):
+        n = rng.standard_normal(x.shape)
+        n = _blur(n, wide / 6 / w.dem_step)
+        out += (1 - 2 * np.abs(n / n.std()).clip(0, 1.6) / 1.6) * high      # ridges rather than waves
+    return out * strong
 
 
 def _level_city(w: World, h: np.ndarray, sigma: float = 38.0) -> None:

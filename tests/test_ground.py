@@ -74,7 +74,7 @@ def test_covers_every_tile_once():
         area = 0.0
         for mat, _, pos, _, _, _, tris in mb.merged():
             inside = shapely.contains_xy(tile.buffer(0.01), *pos[tris].mean(1)[:, :2].T)
-            if mat not in ("curb", "wall", "water", "bridge", "steel", "planks"):
+            if mat not in ("curb", "wall", "water", "bridge", "steel", "planks") and mat[:2] not in ("y_", "b_"):
                 f = face_normals(pos, tris)[inside] / 2
                 low = pos[tris][inside].mean(1)
                 deck = shapely.contains_xy(W.strata.decks[0].outline, low[:, 0], low[:, 1])
@@ -90,7 +90,7 @@ def test_no_cracks():
     seen = Counter()
     deck = W.strata.decks[0].outline.buffer(1)
     for _, mat, col, pos, _, _, tris in parts():
-        if col is None or mat in ("bridge", "steel", "planks"):
+        if col is None or mat in ("bridge", "steel", "planks") or mat[:2] in ("y_", "b_"):
             continue
         for t in tris:
             c = [key(pos[i]) for i in t]
@@ -193,7 +193,7 @@ def test_materials_meet_neatly():
     rows = [pos.reshape(-1, 4, 3) for mb in meshes for mat, _, pos, *_ in mb.merged() if mat == "d_course"]
     assert rows
     quads = np.concatenate(rows)
-    off = shapely.distance(shapely.points(quads.mean(1)[:, :2]), stone.boundary)
+    off = shapely.distance(shapely.points(quads.mean(1)[:, :2]), shapely.union_all([g.boundary for m, g in w.ground.items() if m in ("cobble", "paving")]))
     assert off.max() < 0.1, off.max()
     high = quads[..., 2] - w.surface(*quads[..., :2].reshape(-1, 2).T).reshape(-1, 4)
     assert (high > 0).all() and high.max() < 0.05, (high.min(), high.max())
