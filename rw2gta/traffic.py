@@ -193,6 +193,10 @@ class Graph:
             if len(set(ranks)) > 1 or len(ranks) > 3:
                 self.stops |= {a.next for a in self.junction[i] if a.inbound and (a.rank < max(ranks) or len(set(ranks)) == 1)
                                and len(self.near[a.next]) == 2}
+        signs = [(f.x, f.y) for f in w.features if f.cls in ("stop", "give_way")]
+        if len(signs) > 3:                  # the map data knows the signs: trust it
+            signs = shapely.MultiPoint(signs)
+            self.stops = {i for i in self.stops if shapely.distance(signs, shapely.Point(self.xy[i])) < 10}
 
     def _arms(self, i):
         out = []
