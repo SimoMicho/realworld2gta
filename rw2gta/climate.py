@@ -50,6 +50,7 @@ class Climate:
     lat: float = 48.0
     altitude: float = 0.0       # metres above the sea of z = 0 on the map
     winter: bool = False        # snow lies everywhere
+    lon: float = 0.0
 
     @property
     def tree_line(self) -> float:
@@ -87,7 +88,7 @@ def at(lat: float, lon: float, altitude: float = 0.0, season: str = "auto") -> C
     if zone == "ET" and abs(lat) < 60 and altitude < 0.85 * Climate(lat=lat).tree_line:
         group = "taiga"                                      # a valley between high mountains
     return Climate(zone, group, lat, altitude, group == "ice" or season == "winter" and (zone[0] in "DE" or group in ("colddesert", "prairie") or abs(lat) > 47
-                                                                                       or altitude > 900 and abs(lat) > 30))
+                                                                                       or altitude > 900 and abs(lat) > 30), lon)
 
 
 def of(w) -> Climate:
@@ -111,6 +112,9 @@ MILD = ["prop_tree_olive_01", "prop_tree_jacada_01", "prop_tree_eucalip_01"]
 SOFT = ["prop_bush_med_01", "prop_bush_med_02", "prop_bush_med_03", "prop_bush_med_05", "prop_bush_med_06"]
 NEAT = ["prop_bush_neat_05", "prop_bush_neat_06", "prop_bush_neat_08", "prop_bush_med_03"]
 FERN = ["prop_plant_fern_01b", "prop_plant_fern_02b", "prop_bush_lrg_01b", "prop_bush_lrg_02b"]
+CACTUS = ["prop_cactus_01a", "prop_cactus_01b", "prop_cactus_01c", "prop_cactus_01d", "prop_cactus_01e"]
+JOSHUA = ["prop_joshua_tree_01a", "prop_joshua_tree_01c", "prop_joshua_tree_01d", "prop_joshua_tree_02b", "prop_joshua_tree_02d"]
+SNOWBUSH = ["prop_snow_bush_01_a", "prop_snow_bush_03", "prop_snow_bush_04"]
 # botanical names of single mapped trees
 GENUS = {"quercus": OAKS, "platanus": ["prop_tree_oak_01", "prop_tree_maple_02"], "acer": ["prop_tree_maple_02", "prop_tree_maple_03"], "betula": BIRCH,
          "pinus": PINE, "picea": FIR, "abies": FIR, "larix": FIR, "pseudotsuga": FIR, "cedrus": FIR[:4], "thuja": FIR[4:], "taxus": FIR[4:],
@@ -148,8 +152,18 @@ def palette(c: Climate, height: float = 0.0) -> dict[str, list[str]]:
     else:                                                    # mild and cold: central Europe, New England, Japan's north
         p = dict(street=["prop_tree_maple_02", "prop_tree_maple_03", "prop_tree_birch_04", "prop_tree_oak_01"], yard=LEAFY + BIRCH[2:4] + FIR[4:5],
                  park=LEAFY * 2 + BIRCH[2:] + FIR[3:4], forest=LEAFY[:3] * 2 + BIRCH[4:] + FIR[:2] + PINE[:1], bush=NEAT + SOFT, under=FERN + SOFT)
+    america = c.lon < -30
+    if g in ("desert", "steppe", "colddesert") and america:
+        dry = ["prop_tree_mquite_01", "prop_desert_iron_01"]
+        p.update(forest=dry + (JOSHUA if 33 < c.lat < 38.5 and -119 < c.lon < -112 else []), yard=p["yard"] + dry, under=CACTUS + ["prop_bush_dead_02", "prop_agave_01"])
+    elif g in ("desert", "colddesert"):
+        p.update(under=["prop_bush_dead_02", "prop_bush_med_05"])
     if height > 0.55 * c.tree_line and abs(c.lat) > 25:      # mountain forest
         p.update(forest=FIR * 3 + PINE + (BIRCH[1:3] if height < 0.8 * c.tree_line else []), yard=FIR[4:] + BIRCH[1:3], park=FIR + BIRCH)
+    if c.winter:                                             # leaves have fallen: snowy firs and bare trunks
+        snowy = ["prop_snow_tree_03_e", "prop_snow_tree_03_h", "prop_snow_tree_03_i"]
+        p = {k: snowy * 4 + ["prop_s_pine_dead_01"] for k in p}
+        p.update(bush=SNOWBUSH, under=SNOWBUSH)
     return p
 
 

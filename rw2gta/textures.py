@@ -260,7 +260,17 @@ def _hedge(r):
     return _mix(img, (104, 126, 58), np.clip(leaf - 1.3, 0, 1) * 0.6)
 
 
+def _crown(base, dark):
+    """Foliage seen from far away."""
+    def make(r):
+        clump = band(r, 256, 7, 26)
+        img = _paint(base, (clump, 0.16), (band(r, 256, 26, 110), 0.16))
+        return _mix(img, dark, np.clip(-clump - 0.3, 0, 1) * 0.75)
+    return make
+
+
 GROUND = {
+    "y_leaves": _crown((74, 92, 44), (30, 40, 20)), "y_needles": _crown((48, 66, 42), (20, 30, 20)), "y_snowy": _crown((190, 200, 208), (52, 66, 58)),
     "y_fence": _fence, "y_hedge": _hedge,
     "road": _road, "lot": _lot, "parking": _bays, "zebra": _zebra,
     "mark_white": _mark((216, 215, 208)), "mark_yellow": _mark((206, 160, 44)),

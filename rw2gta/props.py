@@ -329,6 +329,7 @@ def _green(w, p, rng, pal):
     if real:
         nature.plant(w, p, rng, MODELS, int(budget * 0.8))
         budget = w.options.plants - sum(MODELS[i[0]].kind in ("tree", "bush") for i in p.items)
+    nature.litter(w, p, rng, w.options.plants // 6)
     q = _jitter(w, 7.0, rng)
     plants = [] if real else scatter(q, inside(forest, q) & (rng.random(len(q)) < 0.8), pal["forest"], 0.7, 1.2, 3.5, 2.5, 3.0)
     q = _jitter(w, 9.0, rng)

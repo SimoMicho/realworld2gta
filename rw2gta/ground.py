@@ -412,8 +412,13 @@ def _edges(geom):
 def _faces(tile, near, cell):
     x0, y0, x1, y1 = tile.bounds
     nx, ny = max(1, round((x1 - x0) / cell)), max(1, round((y1 - y0) / cell))
-    grid = [LineString(((x, y0), (x, y1))) for x in np.linspace(x0, x1, nx + 1)]
-    grid += [LineString(((x0, y), (x1, y))) for y in np.linspace(y0, y1, ny + 1)]
+    grid = [LineString(((x, y0), (x, y1))) for x in np.linspace(x0, x1, nx + 1)[1:-1]]
+    grid += [LineString(((x0, y), (x1, y))) for y in np.linspace(y0, y1, ny + 1)[1:-1]]
+    if cell <= CELL:                                         # neighbouring tiles may have finer grids, so all share the finest border
+        fx, fy = np.linspace(x0, x1, 2 * max(1, round((x1 - x0) / CELL)) + 1), np.linspace(y0, y1, 2 * max(1, round((y1 - y0) / CELL)) + 1)
+        grid += [LineString(np.column_stack((fx, np.full(len(fx), y)))) for y in (y0, y1)] + [LineString(np.column_stack((np.full(len(fy), x), fy))) for x in (x0, x1)]
+    else:
+        grid.append(box(x0, y0, x1, y1).boundary)
     cut = shapely.intersection(near, tile) if len(near) else []
     parts = [p for p in shapely.get_parts(cut) if p.geom_type == "LineString"]
     net = shapely.union_all(np.array(grid + parts, object), grid_size=SNAP)
@@ -530,7 +535,10 @@ def _laid(heading, street, corners):
 def _tile(w, s: Strata, tile, near, heading, mb):
     grid = w.sample(w.dem, *shapely.get_coordinates(tile.segmentize(CELL)).T)
     deep = tile.within(w.water) and np.ptp(grid) < 0.01         # open sea with a level bed
-    faces = _faces(tile, near, CELL * (4 if deep else 1))
+    x0, y0, x1, y1 = tile.bounds
+    dots = w.sample(w.land, *np.meshgrid(np.linspace(x0, x1, 2 * max(1, round((x1 - x0) / CELL)) + 1), np.linspace(y0, y1, 2 * max(1, round((y1 - y0) / CELL)) + 1)))
+    bend = np.concatenate([np.abs(d[1:-1] - (d[:-2] + d[2:]) / 2).ravel() for d in (dots, dots.T)])
+    faces = _faces(tile, near, CELL * (4 if deep else 0.5 if np.percentile(bend, 95) > 0.06 else 1))      # mountains need more points
     rep = shapely.point_on_surface(faces)
     rx, ry = shapely.get_x(rep), shapely.get_y(rep)
     label, deck = s.label(rx, ry), s.under(rx, ry)
@@ -662,7 +670,7 @@ def _skirt(w, mb, p, q, zp, zq):
     out = np.column_stack(((xy[:, 0] > x1 - 0.01) * 1.0 - (xy[:, 0] < x0 + 0.01),
                            (xy[:, 1] > y1 - 0.01) * 1.0 - (xy[:, 1] < y0 + 0.01)))
     top = w.height(*xy.T) - CURB
-    width = 25 + np.clip(top, 0, 90) * 1.6
+    width = 25 + np.clip(top, 0, 90) * 1.6 + np.clip(top - 90, 0, 500) * 0.8
     wobble = 1 + 0.1 * np.sin(xy.sum(1) / 70.0) + 0.05 * np.sin(xy @ (0.031, -0.023))
     rings = [(xy, np.zeros(len(xy)))]
     for f in (0.04, 0.15, 0.4, 0.7, 1.0):
@@ -679,7 +687,7 @@ def _skirt(w, mb, p, q, zp, zq):
             a, b = len(pos) + np.arange(n), len(pos) + n + np.arange(n)
         tris = np.concatenate((np.column_stack((a, d, c)), np.column_stack((a, c, b))))
         mean = quads[tris][:, :, 2].mean(1)
-        for mat, k in ((nature.floor_of_yards(w), mean > 2.5), ("sand", (mean <= 2.5) & (mean > -1.5)), ("seabed", mean <= -1.5)):
+        for mat, k in ((nature.floor_of_yards(w), mean > 0.6), ("sand" if climate.of(w).group in ("desert", "jungle", "savanna", "dry") else "gravel", (mean <= 0.6) & (mean > -1.5)), ("seabed", mean <= -1.5)):
             if k.any():
                 idx, t = np.unique(tris[k], return_inverse=True)
                 size, col = MATERIAL[mat]
