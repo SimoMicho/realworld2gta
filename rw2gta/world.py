@@ -87,6 +87,7 @@ class Building:
     model: str = ""             # shared by houses of one design in different colours, see `streets`
     era: str = ""               # old | postwar | ranch | estate
     seen_from_above: bool = False    # the roof colour comes from an aerial photo
+    wall_seen: tuple = ()       # wall colour in a street photo
     scan: object = None         # lidar.Scan: the roof as a laser saw it
     special: str = ""           # not a building with walls and windows, see `special`
 
@@ -136,6 +137,7 @@ class World:
         self.strata = None                      # ground.Strata, set by ground.build
         self.place = ""
         self.z_shift = 0.0
+        self.credits: list[str] = []           # sources that want to be named, besides the map data
         self.dem = np.zeros((2, 2))
         self.dem_step = 1.0
         self.land = self.bed = self.water_z = None  # grids like dem: dry ground, water bed, water surface (terrain.grade)
@@ -358,7 +360,7 @@ def _in_parts(b: Building, parts) -> list[Building]:
 
 
 def load_vectors(w: World, cache: Path, release: str | None = None, progress=lambda *_: None) -> None:
-    from . import aerial, lidar, measured, places, special, streets                  # need the classes above
+    from . import aerial, lidar, measured, panorama, places, special, streets                  # need the classes above
     release = release or overture.pick_release(cache)
     ext = w.extent
     raw = {}
@@ -446,6 +448,8 @@ def load_vectors(w: World, cache: Path, release: str | None = None, progress=lam
     lidar.fill(w, cache)
     measured.fill(w, cache)
     aerial.fill(w, cache)
+    progress("Looking at street photos", 1.0)
+    panorama.fill(w, cache)
     streets.settle(w)
     special.find(w, [(geom(r), r["class"] or "", r.get("height"), dict(r.get("source_tags") or {})) for r in raw["infrastructure"]])
     widen_main_streets(w)

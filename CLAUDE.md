@@ -61,7 +61,11 @@ edge of the map; and, from VLAD's 0.5 screenshot of Paris, relief on stone and c
   greenhouses, car parks, stadiums, masts. `measured.py`: heights where the map has none.
 - `lidar.py`: roof shape, pitch, eaves and height from US laser scans (needs `lazrs`, picked by the coordinator session, VLAD
   has not been asked). `devtools/lidar_index.py` renews its index. Elsewhere `styles.py` guesses by region.
-- Next: ordinary houses, then rooms one can enter with a switch in the settings (`world.Options`, `app/`).
+- `streets.py`: age of a street from the plan, rows built as one, repeated models. `aerial.py`: roof colours from open aerial photos in
+  ten countries (Poland and North Rhine-Westphalia reset connections, Portugal refuses the coordinates). `panorama.py`: wall
+  colours from Panoramax street photos. The container may not reach `nl.panoramax.xyz` and the OVH storage of the French photos,
+  so Amsterdam was never tested; a PC should reach them. KartaView was empty in eight cities, Mapillary needs a key, Google forbids it.
+- Next: rooms one can enter with a switch in the settings (`world.Options`, `app/`).
 
 ## Lessons that cost time
 

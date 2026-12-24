@@ -13,7 +13,7 @@ import zlib
 
 import numpy as np
 
-from . import aerial
+from . import aerial, panorama
 from .facades import ROOFS, WALLS
 from .world import Building, World
 
@@ -284,6 +284,9 @@ def style(w: World, b: Building, rng: np.random.Generator, terraced=False) -> Lo
         look.wall = _nearest(WALLS, color, pattern) if color else rng.choice([k for k, v in WALLS.items() if v[0] == pattern])
     elif color:
         look.wall = _nearest(WALLS, color, WALLS[look.wall][0] if WALLS[look.wall][0] != "curtain" else "stucco")
+    elif b.wall_seen and WALLS[look.wall][0] != "curtain":
+        look.wall = panorama.nearest(b.wall_seen, sorted(set(str(table["wall"]).split())) if "wall" in table else [look.wall])
+        look.base = look.base if look.base == look.wall else ""
     if rgb(b.roof_color):
         if b.seen_from_above:                                 # a photo sees asphalt shingles as well as tiles
             kind = ROOFS[look.skin][0]

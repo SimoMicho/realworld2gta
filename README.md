@@ -44,6 +44,9 @@ How the formats work and what was verified inside the game is written down in [r
 ## Data and licences
 
 Map data © OpenStreetMap contributors and Overture Maps Foundation (ODbL). Building heights without a mapped one: GlobalBuildingAtlas
-(Zhu et al. 2025). Roofs in the USA: laser scans of the USGS 3D Elevation Program (public domain). Elevation: Terrain Tiles (Mapzen/Tilezen).
+(Zhu et al. 2025). Roofs in the USA: laser scans of the USGS 3D Elevation Program (public domain).
+Roof colours are measured in open aerial photos: USDA NAIP / USGS, IGN BD ORTHO, opendata.beeldmateriaal.nl, PNOA (scne.es), swisstopo, CUZK, Digitaal
+Vlaanderen, basemap.at, GSI Japan, Geoportal Berlin, Bayerische Vermessungsverwaltung, LGL Baden-Wuerttemberg, LGLN Niedersachsen. Wall colours are measured in
+street photos of the Panoramax contributors (CC BY-SA 4.0 and Licence Ouverte 2.0). No photo becomes part of a map. Elevation: Terrain Tiles (Mapzen/Tilezen).
 Place search: Nominatim. If you share a map, keep this attribution. Bundled software is listed in [LICENSES.md](LICENSES.md).
 No Rockstar files are included or copied; trees and street furniture are placed by name and come from your own game.

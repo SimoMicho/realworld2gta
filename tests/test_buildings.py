@@ -13,7 +13,7 @@ from shapely.affinity import rotate, translate
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fivefury import read_ydr, read_ytd  # noqa: E402
 
-from rw2gta import buildings, facades, lidar, pipeline, roofs, rsc, styles  # noqa: E402
+from rw2gta import aerial, buildings, facades, lidar, panorama, pipeline, roofs, rsc, styles  # noqa: E402
 from rw2gta.export import Asset, export  # noqa: E402
 from rw2gta.textures import to_gta  # noqa: E402
 from rw2gta.world import DEFAULT_FLOORS, Area, Building, Road, World  # noqa: E402
@@ -134,6 +134,43 @@ def test_laser_roofs():
         assert got.shape == shape and abs(got.eave - 3.0) < 0.4 and abs(got.pitch - 0.5) < 0.1, got
     flat = lidar.fit(poly, xy, 6 + rnd.normal(0, 0.03, len(xy)))
     assert flat.shape == "flat" and abs(flat.eave - 6) < 0.1, flat
+
+
+def test_roof_colour_from_above():
+    """Roofs get the colour of a photo taken from above, except below trees."""
+    w = world()
+    w.roads = [Road("r", np.array([(-345.0, 0.0), (345.0, 0.0)]), "residential", 12.0, 2, False)]
+    spots = {"tile_red": (170, 112, 98), "tile_dark": (88, 86, 86), "": (60, 100, 50)}
+    w.buildings = [Building(k, box(40 * i, 20, 40 * i + 12, 32), 7.0, 2, "house", True) for i, k in enumerate(spots)]
+    img = np.full((1400, 1400, 3), (90, 120, 80), np.uint8)
+    img[680:720] = 122
+    for i, c in enumerate(spots.values()):
+        img[700 - 64:700 - 40, 700 + 80 * i:700 + 80 * i + 24] = c
+    real, aerial.picture = aerial.picture, lambda *a: img
+    try:
+        assert aerial.fill(w, None) == 2
+    finally:
+        aerial.picture = real
+    for b in w.buildings:
+        assert bool(b.roof_color) == bool(b.id) and (not b.id or aerial.nearest(styles.rgb(b.roof_color), "tile") == b.id), b
+
+
+def test_wall_colour_from_street():
+    """A brick wall north of a camera that looks east is found at the left, whatever the camera's tilt."""
+    w = world()
+    w.buildings = [Building("a", box(-8, 10, 8, 20), 9.0, 3, "house", True), Building("b", box(-8, 24, 8, 34), 9.0, 3, "house", True)]
+    fronts = panorama._fronts(w)
+    for pitch in (0.0, 0.15):
+        photo = {"x": 0.0, "y": 0.0, "turn": np.pi / 2, "pitch": pitch, "roll": 0.0}
+        chosen = panorama._choose(w, [photo], fronts)
+        assert [fronts[k][0] for k in chosen[0]] == [0]                                  # the house behind is hidden
+        img = np.full((512, 1024, 3), 122, np.uint8)
+        row, col = panorama._pixels(photo, img.shape, np.array([(0.0, 10.0, 3.0)]))
+        assert abs(col[0] - 256) < 12 and 150 < row[0] < 256
+        img[100:250, 130:380] = (140, 72, 55)
+        got = panorama.measure(w, photo, img, [fronts[k] for k in chosen[0]])
+        assert styles.WALLS[panorama.nearest(got[0][0], ["brick_red", "stucco_cream"])][0] == "brick"
+    assert panorama.nearest((120, 126, 134), ["stucco_white", "stucco_grey"]) == "stucco_grey"
 
 
 def test_raised_and_special():
