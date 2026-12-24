@@ -100,20 +100,20 @@ class App:
                 raise ValueError("Something is still running. Wait for it or cancel it first.")
             self.job = {"kind": kind, "state": "running", "step": "Starting", "fraction": 0.0, "started": time.time(), **more}
 
-    def generate(self, lat: float, lon: float, size: float, quality: str, place: str = "") -> None:
+    def generate(self, lat: float, lon: float, size: float, quality: str, place: str = "", rooms: bool = True) -> None:
         from ..world import QUALITY
         lat, lon, size = float(lat), float(lon), float(size)
         if not (abs(lat) <= 80 and abs(lon) <= 180 and 400 <= size <= 3000 and quality in QUALITY):
             raise ValueError("Pick a place between 80° south and 80° north and a size from 400 m to 3 km.")
         self.begin("generate", place=place)
-        threading.Thread(target=self._generate, args=(lat, lon, size, quality, place), daemon=True).start()
+        threading.Thread(target=self._generate, args=(lat, lon, size, quality, place, bool(rooms)), daemon=True).start()
 
-    def _generate(self, lat, lon, size, quality, place) -> None:
+    def _generate(self, lat, lon, size, quality, place, rooms) -> None:
         job, key = self.job, time.strftime("%Y%m%d-%H%M%S")
         part, log = self.maps / f".{key}", self.maps.parent / "last-run.log"
         try:
             job["place"] = place = place or self.name_of(lat, lon)
-            settings = {"lat": lat, "lon": lon, "size": size, "quality": quality, "place": place,
+            settings = {"lat": lat, "lon": lon, "size": size, "quality": quality, "place": place, "rooms": rooms,
                         "cache": str(self.cache), "out": str(part)}
             with open(log, "w", encoding="utf-8") as err:
                 self.process = subprocess.Popen(

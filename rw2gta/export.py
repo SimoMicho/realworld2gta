@@ -41,6 +41,8 @@ def _v3(a):
 def _mesh_inputs(mesh: MeshBuilder, c, mats: dict, plain=None):
     out, lo, hi = [], np.full(3, np.inf), np.full(3, -np.inf)
     for mat, _, pos, uv, nrm, col, tris in mesh.merged():
+        if mat == "x_solid":                                 # collision only
+            continue
         p = pos - c
         lo, hi = np.minimum(lo, p.min(0)), np.maximum(hi, p.max(0))
         key, rich, lean = mat + (plain or ""), None, plain is not None
@@ -99,7 +101,7 @@ def export(name: str, assets: list[Asset], collisions: dict[str, list[MeshBuilde
            out: Path, extra_files: dict[str, object] | None = None, progress=lambda *_: None) -> Path:
     """Build every asset, write loose copies under out/stream and the pack at out/dlcpacks/<name>/dlc.rpf."""
     from .textures import to_gta
-    missing = {m for a in assets for mesh in (a.mesh, a.far) if mesh for m, _ in mesh.parts} - set(textures)
+    missing = {m for a in assets for mesh in (a.mesh, a.far) if mesh for m, _ in mesh.parts} - set(textures) - {"x_solid"}
     if missing:
         raise ValueError(f"no texture for {sorted(missing)}")
     stream = out / "stream"

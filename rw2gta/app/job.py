@@ -1,6 +1,7 @@
 """One generation run. Reads the settings as JSON from stdin and reports progress as JSON lines on stdout."""
 from __future__ import annotations
 
+import dataclasses
 import json
 import sys
 import traceback
@@ -27,6 +28,8 @@ def main() -> None:
         if not w.roads:
             raise ValueError("There are no roads in this area. Pick a place with streets.")
         w.options = world.QUALITY[job["quality"]]
+        if not job.get("rooms", True):
+            w.options = dataclasses.replace(w.options, rooms=0)
         say(done=pipeline.generate(w, Path(job["out"]), progress=progress))
     except Exception as e:
         traceback.print_exc()

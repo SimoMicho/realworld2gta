@@ -70,6 +70,7 @@ class Plan:
     garage: tuple[float, float] | None = None                # middle and width of a garage door in the front wall
     posts: list = dataclasses.field(default_factory=list)    # pillars and stair cores below a raised building (supports.design)
     cores: list = dataclasses.field(default_factory=list)
+    rooms: list = dataclasses.field(default_factory=list)    # rooms.Room: places one can walk into
 
     def basements(self, edge: Edge) -> int:
         """Storeys a slope exposes below the floor level on one side."""

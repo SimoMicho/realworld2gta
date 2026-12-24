@@ -20,6 +20,7 @@ MODELLED = 17.0                  # above this height windows are painted, not bu
 GARAGE = (2.7, 4.8)              # single and double garage door
 PORTICO = 6.2                    # wall height a columned entrance with its gable needs
 WOODEN = ("siding", "shake", "batten")
+ROOM_WALL = 0.42                                             # thickness of a front wall with a room behind it, see `rooms`
 
 
 @dataclasses.dataclass
@@ -581,6 +582,9 @@ class Elevation:
         if not self.rich and o.kind == "win" and look.casing != "none" and not o.rise:
             deep = 0.0                                       # walls away from the street save their reveals
         side = self.trim if self.wooden or shop or plain else self.wall
+        room = self._room(o) if self.ground_tier and self.plan.rooms and not plain else None
+        if room:                                             # one can see and walk through
+            deep = ROOM_WALL
         line = arch(o.s0, o.z0, o.s1, o.z1, o.rise)
         for p, q in zip(line, line[1:] + line[:1]) if deep else ():
             if o.kind not in ("win", "shop", "louvre") and p[1] == q[1] == o.z0:
@@ -589,7 +593,11 @@ class Elevation:
             if o.kind != "win" or p[1] != o.z0 or q[1] != o.z0:  # the sill covers the bottom reveal
                 f.quad(side, (*p, 0), (*q, 0), (*q, -deep), (*p, -deep))
         sash = SASHES.index(look.sash)
-        if o.kind == "win":
+        if room:
+            if o.kind == "shop":
+                f.front("d_glass", o.s0, o.z0, o.s1, o.z1, -0.16, (0, 0, 1, 1))
+                f.quad("d_glass", (o.s1, o.z0, -0.18), (o.s0, o.z0, -0.18), (o.s0, o.z1, -0.18), (o.s1, o.z1, -0.18), (0, 0, 1, 1))
+        elif o.kind == "win":
             mat = f"b_win_{look.frame}"
             uv = cell(mat, o.column, sash)
         elif o.kind == "shop":
@@ -599,7 +607,9 @@ class Elevation:
         else:
             row, col = {"door": (0, o.column), "glassdoor": (1, o.column % 4), "service": (1, 4 + o.column % 2), "gate": (1, 6 + o.column % 2)}.get(o.kind, (1, 7))
             mat, uv = "b_door", cell("b_door", col, row)
-        if o.kind == "glassdoor" and o.s1 - o.s0 > 1.5:
+        if room:
+            pass
+        elif o.kind == "glassdoor" and o.s1 - o.s0 > 1.5:
             f.front(mat, o.s0, o.z0, o.mid, o.z1, -deep, uv)
             f.front(mat, o.mid, o.z0, o.s1, o.z1, -deep, uv)
         elif o.kind == "win" and o.s1 - o.s0 > 1.9 * (o.z1 - o.z0) / 1.3 and look.sash != "single":
@@ -611,6 +621,13 @@ class Elevation:
         if plain or o.kind == "shop":
             return
         self._casing(o, f)
+
+    def _room(self, o: Opening):
+        """The room behind an opening, if one can walk into it there."""
+        for r in self.plan.rooms:
+            if r.edge is self.edge and (abs(r.door[0] - o.s0) < 1e-6 and o.kind != "win" or any(abs(p.s0 - o.s0) < 1e-6 for p in r.panes) and o.kind == "shop"):
+                return r
+        return None
 
     def _casing(self, o: Opening, f: Frame):
         look, t = self.look, self.trim
