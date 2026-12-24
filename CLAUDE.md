@@ -17,7 +17,7 @@ things stand and what cost time. Keep it current: change it in the same commit a
 ## Get going (Linux, a fresh container)
 
     python3.13 -m venv /tmp/venv && /tmp/venv/bin/pip install -r requirements.txt
-    for t in ground buildings life look app; do /tmp/venv/bin/python tests/test_$t.py; done       # no network needed
+    for t in ground roads buildings life look app; do /tmp/venv/bin/python tests/test_$t.py; done       # no network needed
     /tmp/venv/bin/python devtools/generate.py 42.0623567 -87.9777002 600 /tmp/out /tmp/geo         # about 45 s
 
 Two test places: VLAD's Chicago suburb `42.06235670106840 -87.97770023345947` (houses, parks, a pond, a school) and
@@ -39,6 +39,33 @@ The preview shows neither 3D grass, relief nor shine, and trees are stand-ins.
    cache folder first. Blender's Python can start it if its connector is available.
 5. Tell VLAD in short steps: close GTA and the app, open the new exe, generate the map **again**, install, F9.
    Old maps keep their old problems. F9 goes to the map and back, F10 shows the town map.
+
+## Roads, signs and sidewalks (branch `claude/project-thread-1rxuye`)
+
+Built and tested outside the game, **not in the game**. How it fits together:
+
+- `osm.py` reads the OpenStreetMap way tags that Overture leaves out (lanes, turn lanes, parking, sidewalks) straight from
+  the planet file on Amazon's open data. `assets/index/planet.npz` says which bytes to fetch. It belongs to one planet
+  release; `tools/index_planet.py` makes a new one (7 minutes, 4 GB). Without network the lanes are estimated.
+- `lanes.py` turns tags into a `Layout` for every road, `roads.py` paints it, `traffic.py` gives it to the cars.
+- `junctions.py` decides lights and stop signs: mapped ones where they are mapped, a regional habit only elsewhere.
+- `signs.py` makes our own signs (speed, give way, no entry, one way, crossing, street names); they have no collision.
+- `devtools/checks/plan.py` draws a plan from above in seconds. Use it on many countries before generating anything.
+
+To check in the game, with places that show it:
+
+| Where | What |
+|---|---|
+| 42.0752, -88.0055, 450 m | Kirchoff Road and Wilke Road: 2 + 2 lanes with left-turn lanes; cars keep to the lanes and turn; no hang |
+| 42.0623567, -87.9777002, 1000 m | stop signs and lights at mapped spots, sidewalks running on across driveways, street names readable |
+| 48.8503, 2.3556, 450 m | Pont de la Tournelle: deck and side walls reach the banks, no footbridge diving into the ground |
+| 48.85166, 2.35014, 600 m | lights on the near side of the junction, as in Europe; drivers stop for them |
+| 34.0301, -118.2290, 600 m | freeway on bridges, ramps, one-way signs |
+
+Assumed, not compared with the game's files: the width code of a path link is the width of the shared turn lane in metres.
+Look at it first if cars drive on the wrong side of a turn lane (`devtools/vanilla/path_lanes`).
+Not included: signs that are mapped one by one as `traffic_sign` points. Overture does not carry them. Speed signs are
+placed by us where the mapped limit changes.
 
 ## State
 
@@ -67,7 +94,7 @@ edge of the map; and, from VLAD's 0.5 screenshot of Paris, relief on stone and c
   `sidewalk` layer never contains roads (it once did, and people walked all over the streets).
 - z = 0 is the game's ocean. Other water is a sheet with pool shader over a shallow bed; nobody can swim in it.
 - Coarse elevation (`eudem`, `srtm`) contains roofs, so dense cities get levelled ground (`world._level_city`).
-- Overture has no lane counts, few surfaces and few building styles; those are guessed by rules.
+- Overture has no lane counts (`osm.py` reads them elsewhere), few surfaces and few building styles; those are guessed by rules.
 - fivefury reads grass instances wrongly (they sit in the graphics segment) but writes them correctly.
 - The sandbox cannot run GTA. Only VLAD can confirm things in the game, unless they allow using their screen.
 
