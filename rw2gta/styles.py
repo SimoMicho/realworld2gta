@@ -100,6 +100,21 @@ ASIA = dict(wall="stucco_white stucco_grey stucco_tan siding_tan metal_white con
             sash="casement single", dormers="no", chimney="no", casing="none", porch="hood")
 FLAT = dict(wall=RENDER + " stucco_terracotta stucco_terracotta concrete_light", roof="flat flat flat gable", skin="tile_orange seam_grey", pitch="0.35", porch="stoop hood", chimney="no", dormers="no")
 
+MIDWEST = dict(US_HOUSE, wall="brick_red brick_red brick_brown brick_buff brick_orange siding_white siding_cream siding_grey siding_tan siding_sage", gable="siding_white siding_cream same same",
+               roof="gable hip hip", skin="shingle_charcoal shingle_brown shingle_grey shingle_brown shingle_grey", pitch="0.4 0.5 0.6", porch="stoop hood porch", dormers="no no no yes",
+               casing="board lintel", garage="yes yes no", shutters="none none dark green white")
+MOUNTAIN = dict(US_HOUSE, wall="siding_wood siding_wood siding_brown siding_tan siding_grey shake_brown batten_green", base="same same rubble_grey", gable="same", trim="darkwood dark wood",
+                frame="dark wood", roof="gable gable gable shed", skin="seam_grey seam_green shingle_charcoal shingle_brown", pitch="0.45 0.6 0.75", over="0.6 0.75", porch="porch veranda hood",
+                corner="none board", shutters="none", foot="rubble_grey")
+ALPS = dict(EU_HOUSE, wall="siding_wood siding_wood siding_brown stucco_white stucco_cream stucco_white", base="stucco_white stucco_white stucco_cream rubble_grey", trim="wood darkwood white",
+            roof="gable gable gable halfhip", skin="tile_brown tile_dark slate tile_brown tile_red", pitch="0.42 0.5 0.6 0.9", over="0.8 1.0", casing="surround none", corner="none", porch="stoop hood",
+            shutters="green darkwood darkwood none", balcony="yes yes no", dormers="no no yes", foot="rubble_grey stone_grey")
+BALKAN = dict(EU_HOUSE, pitch="0.42 0.5 0.6", skin="tile_red tile_orange tile_brown", roof="gable hip hip", shutters="none", dormers="no no yes", garage="no yes", wall=RENDER + " brick_orange")
+DESERT = dict(FLAT, wall="stucco_tan stucco_tan stucco_cream stucco_cream stucco_white stone_sand", roof="flat", porch="hood stoop", casing="none surround", shutters="none", garage="no no yes")
+TROPIC = dict(FLAT, wall="stucco_cream stucco_white stucco_ochre stucco_blue stucco_green stucco_pink concrete_light brick_orange", roof="hip gable gable shed", skin="seam_grey seam_red seam_grey seam_green tile_orange",
+              pitch="0.35 0.45", over="0.5 0.6", porch="veranda porch hood", garage="no")
+MANSION = dict(wall=FLAT["wall"], balcony="yes yes no", awning="none", cornice="none plain")
+
 # slabs and towers of the last seventy years look much the same everywhere
 MODERN = dict(wall="concrete_light concrete_light glass_grey glass_blue metal_white metal_grey stone_lime", base="", trim="steel grey dark", frame="dark white", sash="single", roof="flat",
               cornice="none", band="yes no", casing="none", corner="none pilaster", arch="flat", size="2.0x1.6 1.6x1.7", bay="2.6 3.0", sill="0.85", shutters="none", balcony="no",
@@ -121,16 +136,29 @@ REGIONS = {
     "france": dict(house=dict(EU_HOUSE, wall="stucco_cream stucco_white stone_sand stone_lime stucco_tan", skin="slate tile_brown tile_red", shutters="white grey blue none"),
                    apartments=PARIS, commercial=dict(PARIS, awning="red green blue black tan none"), civic=dict(PARIS, balcony="no", size="1.4x2.4", bay="3.4", porch="portico"),
                    religious=dict(wall="stone_lime", skin="slate"), shed=dict(skin="tile_brown slate", wall="stucco_cream stucco_grey")),
+    "alps": dict(house=ALPS, apartments={**ALPS, "size": "1.3x1.4"}, commercial=dict(ALPS, awning="red green tan none", bay="3.2"), civic=dict(wall="stucco_white stucco_cream", roof="gable hip", skin="tile_dark tile_brown", pitch="0.7", over="0.5"),
+                 religious=dict(wall="stucco_white", skin="slate_dark shake", pitch="1.3"), shed=dict(wall="siding_wood siding_brown", skin="tile_brown shake", over="0.5")),
+    "balkan": dict(house=BALKAN, apartments=dict(wall=RENDER + " concrete_light", sash="casement"), commercial=dict(wall=RENDER, sash="casement", cornice="plain"),
+                   religious=dict(wall="stucco_cream stone_sand stucco_white", skin="tile_red seam_grey"), shed=dict(skin="tile_red seam_grey", wall="stucco_grey siding_brown")),
+    "desert": dict(house=DESERT, apartments=dict(wall=DESERT["wall"], roof="flat", balcony="yes no", sash="single casement"), commercial=dict(wall=DESERT["wall"], cornice="none plain"),
+                   civic=dict(wall="stone_sand stone_lime stucco_cream", arch="round segment"), religious=dict(wall="stucco_white stone_sand stucco_cream", roof="flat"), shed=dict(roof="flat shed", wall="stucco_tan metal_grey")),
+    "tropic": dict(house=TROPIC, apartments=MANSION, commercial=dict(wall=FLAT["wall"], cornice="none plain"), religious=dict(wall="stucco_white stucco_cream", skin="seam_red seam_grey", pitch="0.6"),
+                   shed=dict(roof="shed gable", wall="metal_grey stucco_grey siding_brown", skin="seam_grey")),
     "asia": dict(house=ASIA, apartments=dict(wall="stucco_white stucco_tan concrete_light stucco_grey brick_white", balcony="yes")),
     "flat": dict(house=FLAT, shed=dict(roof="flat shed", wall="stucco_grey stucco_tan")),
 }
+
+US_PARTS = {"us_midwest": dict(house=MIDWEST), "us_mountain": dict(house=MOUNTAIN, commercial=dict(MAIN_STREET, wall="brick_red brick_dark brick_brown stone_sand siding_wood stucco_tan"),
+                                                                   apartments=dict(wall="siding_wood siding_brown stucco_tan brick_brown", roof="gable flat", skin="seam_grey", pitch="0.4", over="0.6", balcony="yes"))}
 
 
 def region(lat: float, lon: float) -> str:
     if -170 < lon < -50 and lat > 24.5:
         if (lat < 38 and lon < -103) or lat < 30.5:
             return "us_sw" if lat > 31.5 or lon > -97 else "flat"
-        return "us"
+        return "us_mountain" if 36 < lat < 52 and -117 < lon < -104.9 else "us_midwest" if 36.5 < lat < 50 and -104.9 <= lon < -80.5 else "us"
+    if (5.8 < lon < 7.9 and 44.8 < lat < 46.4) or (7.9 <= lon < 15.2 and 46.0 < lat < 47.75):
+        return "alps"
     if -11 < lon < 1.9 and 50 < lat < 61:
         return "uk"
     if -25 < lon < 42 and lat > 55:
@@ -139,12 +167,18 @@ def region(lat: float, lon: float) -> str:
         return "med"
     if -5 < lon < 6 and 46 <= lat < 50.2:
         return "france"
+    if 16 < lon < 42 and 44.6 <= lat < 55:
+        return "balkan"
     if -10 < lon < 42 and lat >= 44.6:
         return "europe"
     if 95 < lon < 150 and lat > 20:
         return "asia"
     if (112 < lon < 180 and lat < -20):                       # Australia and New Zealand build like the American west
         return "us_sw"
+    if -18 < lon < 63 and 12 < lat < 38:
+        return "desert"
+    if -18 < lon < 180 and -30 < lat < 20 and not 68 < lon < 90:
+        return "tropic"
     return "flat"
 
 
@@ -178,18 +212,19 @@ def style(w: World, b: Building, rng: np.random.Generator, terraced=False) -> Lo
     """Draw the look of a building: region and kind first, then what the map data says about it."""
     lat, lon = w.lat0, w.lon0
     where = region(lat, lon)
-    table = {**GENERIC[b.kind], **REGIONS[where].get(b.kind, {})}
-    low = b.floors <= 4 and b.poly.area < 420
-    if where in ("europe", "france", "uk", "med", "nordic") and low and b.kind in ("apartments", "commercial", "civic"):
-        homes = REGIONS[where]["house"]                       # old towns: the same steep roofs over every use
+    rules = {**REGIONS["us"], **US_PARTS[where]} if where in US_PARTS else REGIONS[where]
+    table = {**GENERIC[b.kind], **rules.get(b.kind, {})}
+    low = b.floors <= 4 and b.poly.area < 420 or where == "alps" and b.floors <= 6 and b.poly.area < 1300
+    if where in ("europe", "france", "uk", "med", "nordic", "alps", "balkan") and low and b.kind in ("apartments", "commercial", "civic"):
+        homes = rules["house"]                       # old towns: the same steep roofs over every use
         table |= {k: homes[k] for k in ("roof", "skin", "pitch", "over", "dormers", "chimney", "shutters", "wall", "size", "bay") if k in homes}
         table["cornice"] = "none"
-    if where == "us" and b.kind == "house" and terraced and b.floors >= 3:       # brownstones and row houses
+    if where in ("us", "us_midwest") and b.kind == "house" and terraced and b.floors >= 3:       # brownstones and row houses
         table |= dict(wall="brick_red brick_dark stone_brown stone_brown brick_brown stone_lime", roof="flat", cornice="bracket", corner="none", casing="lintel surround",
                       porch="stoop", garage="no", gable="", bayw="no no yes", foot="stone_brown", shutters="none")
     if not b.parent and (b.min_height > 2.2 or b.floors > 9 or b.height > 34) and b.kind in ("civic", "commercial", "office", "apartments", "industrial"):
         homes = b.kind == "apartments"                        # stands on pillars, or too tall for a traditional roof
-        table |= {k: v for k, v in MODERN.items() if not (homes and k in ("wall", "balcony", "sash"))} if where != "us" or b.min_height > 2.2 else {}
+        table |= {k: v for k, v in MODERN.items() if not (homes and k in ("wall", "balcony", "sash"))} if not where.startswith("us") or b.min_height > 2.2 else {}
     look = Look()
     for f in dataclasses.fields(Look):
         options = str(table[f.name]).split() if f.name in table else []

@@ -33,6 +33,8 @@ WALLS = {
     "siding_yellow": ("siding", (206, 178, 108), None),
     "siding_red": ("siding", (132, 58, 48), None),
     "siding_tan": ("siding", (172, 150, 122), None),
+    "siding_wood": ("siding", (124, 88, 60), None),
+    "siding_brown": ("siding", (92, 66, 50), None),
     "shake_brown": ("shake", (126, 98, 74), None),
     "shake_grey": ("shake", (128, 126, 120), None),
     "batten_white": ("batten", (210, 208, 200), None),

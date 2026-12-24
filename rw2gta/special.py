@@ -305,6 +305,9 @@ def _canopy(sink, w, b, poly, lo, hi, detail):
     c, u, v, long, wide = axes(poly)
     top = float(np.median(w.height(*np.asarray(poly.exterior.coords)[:, :2].T))) + b.height
     top = max(top, hi + (4.6 if fuel else 2.6))
+    for o in w.buildings:                                    # clear of the seats below
+        if o.special == "stand" and o.poly.intersects(poly):
+            top = max(top, hi + max(3.0, min(o.height, axes(o.poly)[4] * 0.75 + 2)) + 2.6)
     under = top - thick
     if fuel:
         _slab(sink, poly, under, top, "b_t_white", "b_r_flat_light", "b_t_white", solid)
@@ -344,7 +347,10 @@ def _canopy(sink, w, b, poly, lo, hi, detail):
                       if inner.contains(Point(q := c + u * i * 9 + v * j * 9))]
     ways = [(LineString(r.line), r.width / 2) for r in w.roads if r.drivable and not r.tunnel and not r.bridge and len(r.line) > 1 and LineString(r.line).distance(poly) < 6]
     kept: list = []
-    for p in posts:
+    others = shapely.union_all([o.poly.minimum_rotated_rectangle if o.special == "stand" else o.poly for o in w.buildings if o is not b and o.special != "canopy" and o.poly.distance(poly) < 1.0] or [Polygon()])
+    for p in posts:                                          # none in a street, and none through the building below
+        if others.distance(Point(p)) < 0.3:
+            continue
         if any(g.distance(Point(p)) < h * 0.8 for g, h in ways) or any(np.hypot(*(p - q)) < 1.6 for q in kept):
             continue
         kept.append(p)
@@ -537,6 +543,7 @@ def _stand(sink, w, b, poly, lo, hi, detail):
         if d @ v > 0:
             u, v = -u, -v
     z, h, n = hi, max(3.0, min(b.height, wide * 0.75 + 2)), max(3, int(wide / (0.85 if detail else 1.9)))
+    covered = any(o.special == "canopy" and o.poly.intersection(poly).area > poly.area * 0.05 for o in w.buildings)   # its roof is mapped by itself
     at2 = lambda s, t: c + u * s + v * t
     a = long / 2
     for k in range(n):
@@ -548,8 +555,8 @@ def _stand(sink, w, b, poly, lo, hi, detail):
         for s, p, q in ((a, t0, t1), (-a, t1, t0)):
             Frame(sink, at2(s, p), at2(s, q), z).front("b_t_concrete", 0, lo - hi - 0.4, wide / n, top, collide=solid)
     back = Frame(sink, at2(a, wide / 2), at2(-a, wide / 2), z)
-    back.front("b_w_metal_grey", 0, lo - hi - 0.4, long, h + (1.6 if b.height > 5 else 0), collide=solid)
-    if b.height > 5:
+    back.front("b_w_metal_grey", 0, lo - hi - 0.4, long, h + (1.6 if b.height > 5 and not covered else 0), collide=solid)
+    if b.height > 5 and not covered:
         t = z + h + 1.6
         q = [at2(-a, -wide / 2 - 0.5), at2(a, -wide / 2 - 0.5), at2(a, wide / 2), at2(-a, wide / 2)]
         sink.face("b_r_seam_grey", [(*p, t + (0.9 if i < 2 else 0.12)) for i, p in enumerate(q)], [(0, 0), (long, 0), (long, wide), (0, wide)], solid)

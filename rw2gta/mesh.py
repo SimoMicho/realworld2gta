@@ -59,7 +59,13 @@ def triangulate(poly) -> tuple[np.ndarray, np.ndarray]:
     """Constrained Delaunay triangulation of a polygon: (unique xy, ccw triangles)."""
     if poly.is_empty or poly.area < 1e-6:
         return np.zeros((0, 2)), np.zeros((0, 3), int)
-    geoms = shapely.get_parts(shapely.constrained_delaunay_triangles(poly))
+    geoms = ()
+    for grid in (0.0, 0.001, 0.01):                          # outlines that touch themselves are cleaned up first
+        try:
+            geoms = shapely.get_parts(shapely.constrained_delaunay_triangles(shapely.set_precision(poly.buffer(0), grid) if grid else poly))
+            break
+        except shapely.errors.GEOSException:
+            continue
     if not len(geoms):
         return np.zeros((0, 2)), np.zeros((0, 3), int)
     c = shapely.get_coordinates(geoms).reshape(-1, 4, 2)[:, :3]

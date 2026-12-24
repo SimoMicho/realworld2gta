@@ -106,7 +106,7 @@ class Elevation:
             self._skin(bottom, wall_top, [])
             return
         glassy = pattern(self.wall) == "curtain"
-        below = self.plan.basements(e) if self.ground_tier and not glassy else 0
+        below = self.plan.basements(e) if self.ground_tier else 0
         painted = [z for z in lv if z >= max(MODELLED, lv[0] + 0.1)]
         top_real = lv[-1] if glassy or not painted else painted[0]
         if self.ground_tier:
@@ -140,7 +140,7 @@ class Elevation:
         top_line = [tuple(p) for p in wall_top]
         high = max(z for _, z in top_line)
         if glassy and lv:
-            self._glass(start, lv)
+            self._glass(start, [-BASEMENT * k for k in range(below, 0, -1)] + list(lv))
             if high > lv[-1] + 0.01:
                 f.front(self.trim, 0, lv[-1], ln, high)
             return
@@ -200,7 +200,7 @@ class Elevation:
             return
         if pattern(self.wall) == "curtain":
             if e.front:
-                self._lobby(min(top, 3.6))
+                self._lobby(min(top, 3.6), self._street_floor(below))
             return
         if k == "industrial":
             self._works(top, public)
@@ -222,10 +222,14 @@ class Elevation:
         if k == "religious":
             self._church_door(top)
             return
-        floor = 0.0
-        if below and self.ground(self.length / 2, 1.0) < -2.0:
-            floor = -BASEMENT * min(below, round(-self.ground(self.length / 2, 1.0) / BASEMENT))
-        self._entrance(floor)
+        self._entrance(self._street_floor(below))
+
+    def _street_floor(self, below) -> float:
+        """Floor of the storey that is level with the ground in front of the wall."""
+        drop = -self.ground(self.length / 2, 1.0)
+        if self.kind != "house" and drop > 1.3 and round(drop / BASEMENT) > below - (abs(drop / BASEMENT - round(drop / BASEMENT)) > 0.2):
+            return 0.05 - drop                               # between two storeys: stairs go on behind the door
+        return -BASEMENT * min(below, round(drop / BASEMENT)) if below and drop > 2.0 else 0.0
 
     def _entrance(self, floor):
         """Front door of houses, apartments, offices and civic buildings, with its porch; maybe a garage door."""
@@ -393,7 +397,7 @@ class Elevation:
         units = self.plan.units(self.edge)
         if len(self.tier.levels) == 2:                       # leave the cornice clear of the sign
             top -= {"bracket": 0.5, "plain": 0.25}.get(look.cornice, 0.0)
-        head = min(2.9, top - 0.75)
+        full, cap = min(2.9, top - 0.75), top
         door_col = self.leaf
         paints = ("b_t_dark", "b_t_black", "b_t_green", "b_t_blue", "b_t_red", "b_t_bronze", "b_t_wood")
         alive = bool(getattr(self.site.w, "places", None))
@@ -404,12 +408,17 @@ class Elevation:
             if not use and not alive:                        # no business data for this part of the world
                 use = self.rnd.choice(("restaurant", "clothes", "convenience", "hair", "pharmacy", "cafe", "bakery", "electronics", "hardware", "gifts"))
             front = self.paint if len(units) == 1 or self.rnd.random() < 0.3 else self.rnd.choice(paints)
-            level = max(self.ground(a), self.ground(b), 0.0)
+            down = max(self.ground(a), self.ground(b), self.ground((a + b) / 2))
+            floor = down + 0.03 if down < -0.7 else 0.0      # on a slope every shop has its own floor
+            level, head = max(down, 0.0) if floor == 0 else floor, floor + full
+            top = cap if floor == 0 else head + 0.78
+            if level > floor + 1.0:
+                continue
             where = a + 0.75 if self.rnd.random() < 0.35 else b - 0.75 if self.rnd.random() < 0.5 else (a + b) / 2
-            has_door = self.add(where - 0.55, max(0.0, self.ground(where, 0.3) + 0.02), where + 0.55, min(2.35, head), "glassdoor", column=door_col)
+            has_door = self.add(where - 0.55, max(floor, self.ground(where, 0.3) + 0.02), where + 0.55, min(floor + 2.35, head), "glassdoor", column=door_col)
             if has_door:
-                f.front(front, where - 0.55, min(2.35, head), where + 0.55, head, 0.03)
-                self._steps(where, 1.5, 0.0)
+                f.front(front, where - 0.55, min(floor + 2.35, head), where + 0.55, head, 0.03)
+                self._steps(where, 1.5, floor)
             spans = [(a, where - 0.7), (where + 0.7, b)] if has_door else [(a, b)]
             for p, q in spans:
                 parts = max(1, round((q - p) / 2.6))
@@ -446,21 +455,21 @@ class Elevation:
         for s, pts in ((b, ((z0, deep), (z0, 0.12), (z1, 0.12))), (a, ((z0, 0.12), (z0, deep), (z1, 0.12)))):
             self.sink.face(mat, [f.at(s, q, d) for q, d in pts], [(0.1, 0)] * 3)
 
-    def _lobby(self, top):
+    def _lobby(self, top, floor=0.0):
         """Entrance of a glass building: a projecting portal with doors."""
         f, ln = self.f, self.length
         w = min(3.0, ln / 2 - 0.4)
         if w < 1:
             return
-        s = ln / 2
-        f.box("b_t_steel", s - w, -0.3, 0, s - w + 0.3, top, 0.9, "flr")
-        f.box("b_t_steel", s + w - 0.3, -0.3, 0, s + w, top, 0.9, "flr")
+        s, top = ln / 2, top + floor
+        f.box("b_t_steel", s - w, floor - 0.3, 0, s - w + 0.3, top, 0.9, "flr")
+        f.box("b_t_steel", s + w - 0.3, floor - 0.3, 0, s + w, top, 0.9, "flr")
         f.box("b_t_steel", s - w, top - 0.45, 0, s + w, top, 1.5, "flrtb")
         n = max(2, int((2 * w - 0.6) / 1.1))
         for i in range(n):
             a = s - w + 0.3 + (2 * w - 0.6) * i / n
-            f.front("b_door", a, 0, a + (2 * w - 0.6) / n, top - 0.45, 0.22, cell("b_door", 8, 1))
-        self._steps(s, 2 * w, 0.0)
+            f.front("b_door", a, floor, a + (2 * w - 0.6) / n, top - 0.45, 0.22, cell("b_door", 8, 1))
+        self._steps(s, 2 * w, floor)
 
     def _works(self, top, public):
         """Factories and warehouses: roller doors with canopies and a service door."""

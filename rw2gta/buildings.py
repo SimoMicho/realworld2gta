@@ -241,7 +241,7 @@ def _rooftop(sink: Sink, plan: Plan, deck, z):
         f.box("b_w_" + wall, 0, 0, -2.1, 3.0, 2.5, 2.1, "fklr", "CONCRETE")
         f.box("b_t_grey", -0.1, 2.5, -2.2, 3.1, 2.65, 2.2, "fklrt", "CONCRETE")
         f.front("b_door", 1.0, 0.05, 1.9, 2.1, 2.12, cell("b_door", 4, 1))
-    if tall and plan.where == "us" and plan.kind != "office" and rnd.random() < 0.55 and (f := place(3.0, 3.0)):
+    if tall and plan.where in ("us", "us_midwest") and plan.kind != "office" and rnd.random() < 0.55 and (f := place(3.0, 3.0)):
         _tank(f)
     if plan.kind not in ("house", "shed", "religious"):
         for _ in range(min(6, int(deck.area / 130) + (deck.area > 70))):
@@ -359,16 +359,18 @@ def _simple(sink: Sink, site: Site, plan: Plan):
             quad = lambda mat, z0, z1, uv=None: f.front(mat, 0, z0, ln, z1, 0.0, uv, "CONCRETE")
             line = _wall_top(plan, tier, e, last)
             if k == 0 and not plan.raised:
-                below = 0 if glassy else plan.basements(e)
+                below = plan.basements(e)
                 bottom = -plans.BASEMENT * below
                 quad("b_w_" + look.foot, min(e.ground[0], bottom) - 0.4, bottom)
-                if below:
+                if below and glassy:
+                    quad(wall, bottom, 0.0, (0, 0, max(1, round(ln / 1.5)) / 4, below / 2))
+                elif below:
                     quad(bay, bottom, 0.0, (0, 0, max(1, round(ln / look.bay)), below))
             if e.blank > tier.top - 0.5 or ln < 1.6 or plan.kind == "shed":
                 f.wall(wall if not glassy else "b_w_concrete_dark", [(0, lv[0]), (ln, lv[0]), *reversed(line)], collide="CONCRETE")
                 continue
             start = lv[0]
-            if k == 0 and plan.shops(e) and not glassy and len(lv) > 2:
+            if k == 0 and plan.level_shops(e) and not glassy and len(lv) > 2:
                 head = min(2.9, lv[1] - 0.7)
                 for i, (a, c, use) in enumerate(plan.units(e)):
                     if use == "-":
