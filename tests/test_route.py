@@ -18,6 +18,7 @@ from test_life import town  # noqa: E402
 GLUE = """
 #include "%s/plugin/route.h"
 extern "C" {
+char* cut(char* t) { return route::cut(t); }
 int load(char* t) { return route::parse(t); }
 int find(float a, float b, float c, float d) { return route::find(a, b, c, d) ? route::length : 0; }
 void points(float* p) { for (int i = 0; i < route::length; i++) { p[2 * i] = route::way[i][0]; p[2 * i + 1] = route::way[i][1]; } }
@@ -96,6 +97,25 @@ def test_damaged_text(tmp):
     for text in ("", "names 1\n", g.text[:len(g.text) // 2], "nodes 5\n", g.text.replace("names", "game", 1)):
         g.lib.load(ctypes.create_string_buffer(text.encode()))      # must not crash
     assert not g.lib.load(ctypes.create_string_buffer(b"names 1\n\nnodes 1\n0 0\nedges 1\n0 7 0 30 0 0\n"))
+
+
+def test_no_road_to_the_goal(tmp):
+    """A street without a link to the others: the way leads as near to it as roads do."""
+    w = town()
+    w.roads.append(Road(id="far", line=np.array([(-380.0, y) for y in range(-300, 301, 50)]), width=6.0, cls="residential", lanes=2, oneway=False,
+                        connectors=[(f"far{i}", i / 12) for i in range(13)]))
+    p, _ = Guide(w, tmp).find((-275, -200), (-380, 100))
+    assert len(p) > 1 and np.hypot(*(p[-1] - (-380, 100))) < 120, p[-1]
+
+
+def test_lines_before_the_streets(tmp):
+    g = Guide(town(), tmp)
+    g.lib.cut.restype = ctypes.c_void_p
+    for end in (b"\n", b"\r\n"):
+        b = ctypes.create_string_buffer(b"miles" + end + b"weather SNOW" + end + b"names 1")
+        q = g.lib.cut(b)
+        assert b.value == b"miles" and ctypes.string_at(q).startswith(b"weather SNOW")
+        assert ctypes.string_at(g.lib.cut(ctypes.c_void_p(q))) == b"names 1"
 
 
 def test_names():

@@ -105,19 +105,13 @@ static bool load() {
     *q = 0;
     q = numbers(q + 1, chart, 3);
     while (*q && *q != '\n') q++;
+    if (*q) q++;
     while (*q) {                                    // optional lines, then the streets
-        q++;
         if (starts(q, "names ")) { route::parse(q); break; }
-        char* end = q;
-        while (*end && *end != '\n' && *end != '\r') end++;
-        char last = *end;
-        *end = 0;
-        if (starts(q, "miles")) miles = true;
-        if (starts(q, "weather ")) weather = q + 8;
-        q = end;
-        if (last == '\r') q++;
-        else if (!last) break;
-        if (last == '\r' && *q != '\n') break;
+        char* line = q;
+        q = route::cut(q);
+        if (starts(line, "miles")) miles = true;
+        if (starts(line, "weather ")) weather = line + 8;
     }
     return true;
 }
@@ -400,7 +394,8 @@ static void draw_big_map(float aspect, const float* me, float heading) {
     rect(0.5f, 0.03f, 1, 0.06f, 8, 200);
     label(0.5f, 0.008f, 0.55f, place);
     rect(0.5f, 0.975f, 1, 0.05f, 8, 200);
-    label(0.5f, 0.958f, 0.36f, "Click: set waypoint     Right click: remove it     Wheel: zoom     Drag or WASD: move     Space: your position     F10: close");
+    label(0.33f, 0.958f, 0.36f, "Click: set waypoint     Right click: remove it     Wheel: zoom");       // 99 letters at most in one text
+    label(0.67f, 0.958f, 0.36f, "Drag or WASD: move     Space: your position     F10: close");
     if (have_goal) {
         Writer t;
         if (routed) t.add("Waypoint: ").distance(route::along[route::length - 1] - travelled).add(" by road");
