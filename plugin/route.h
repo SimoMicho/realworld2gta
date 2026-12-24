@@ -37,6 +37,13 @@ static char* section(char* p, const char* word, int* count) {
     return number(p, count);
 }
 
+// Ends the line at `p` with a zero and returns the start of the next one, or the end of the text.
+static char* cut(char* p) {
+    while (*p && *p != '\n') { if (*p == '\r') *p = 0; p++; }
+    if (*p) *p++ = 0;
+    return p;
+}
+
 static const float* at(const Edge& e, int i) {           // points of an edge, its two nodes included
     return i == 0 ? node[e.a] : i > e.count ? node[e.b] : point[e.first + i - 1];
 }
@@ -78,10 +85,11 @@ static bool parse(char* p) {
 
 struct Spot { int e, piece; float x, y, before, off; };      // nearest place on a street; `before`: metres from the edge's start
 
-static Spot nearest(float x, float y) {
+static Spot nearest(float x, float y, bool reached = false) {      // `reached`: only streets the last search got to
     Spot s = {-1, 0, 0, 0, 0, 1e9f};
     for (int i = 0; i < edges; i++) {
         const Edge& e = edge[i];
+        if (reached && cost[e.a] > 1e17f) continue;
         float run = 0;
         for (int k = 0; k <= e.count; k++) {
             const float *p = at(e, k), *q = at(e, k + 1);
@@ -148,11 +156,12 @@ static int bend(float s) {
 static int streets_at(int v) { int n = 0; for (int k = head[v]; k >= 0; k = next_[k]) n++; return n; }
 
 // Fastest way between two places. Fills `way`, `along` and `turn`.
-static bool find(float x0, float y0, float x1, float y1) {
+static bool find(float x0, float y0, float x1, float y1, bool reached = false) {
     static int steps[NODES];
     length = turns = 0;
     if (!edges) return false;
-    Spot s = nearest(x0, y0), t = nearest(x1, y1);
+    Spot s = nearest(x0, y0), t = nearest(x1, y1, reached);
+    if (t.e < 0) return false;
     const Edge &es = edge[s.e], &et = edge[t.e];
     const int END = nodes;
     for (int i = 0; i <= nodes; i++) { cost[i] = 1e18f; came[i] = -1; }
@@ -183,7 +192,7 @@ static bool find(float x0, float y0, float x1, float y1) {
             if (d < cost[u]) { cost[u] = d; came[u] = k; push(d, u); }
         }
     }
-    if (cost[END] > 1e17f) return false;
+    if (cost[END] > 1e17f) return !reached && find(x0, y0, x1, y1, true);       // no road there: as near as roads lead
     float start[2] = {s.x, s.y}, end[2] = {t.x, t.y};
     add(start);
     if (came[END] < 0) {                                         // both on the same street

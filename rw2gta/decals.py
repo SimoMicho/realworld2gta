@@ -117,12 +117,12 @@ def _course(r):
 
 
 def _seam(r):
-    """A joint filled with dirt, fading out to both sides."""
+    """A narrow joint with a little dirt, fading out to both sides. It must stay straight: a wavy line looks like a crack."""
     h, w = 64, 512
     y = np.abs(np.linspace(-1, 1, h))[:, None]
-    line = np.clip(1 - np.abs(np.linspace(-1, 1, h)[:, None] - 0.12 * _strip(r, 1, w, 9)) / 0.16, 0, 1)
+    line = np.clip(1 - np.abs(np.linspace(-1, 1, h)[:, None] - 0.02 * _strip(r, 1, w, 9)) / 0.10, 0, 1)
     soft = np.clip(1 - y, 0, 1) ** 1.3 * np.clip(0.5 + 0.3 * _strip(r, h, w, 6), 0, 1)
-    return np.dstack((np.full((h, w, 3), (50.0, 46, 40)) + 6 * _strip(r, h, w, 2)[..., None], np.clip(line * 200 + soft * 120, 0, 235))).clip(0, 255).astype(np.uint8)
+    return np.dstack((np.full((h, w, 3), (50.0, 46, 40)) + 6 * _strip(r, h, w, 2)[..., None], np.clip(line * 85 + soft * 70, 0, 150))).clip(0, 255).astype(np.uint8)
 
 
 def _dust(r):
