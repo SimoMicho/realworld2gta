@@ -23,8 +23,9 @@ things stand and what cost time. Keep it current: change it in the same commit a
 Two test places: VLAD's Chicago suburb `42.06235670106840 -87.97770023345947` (houses, parks, a pond, a school) and
 Paris `48.85166309762743 2.3501408100128174` (dense blocks, river, quays, cobbles; 1000 m takes about 2.5 minutes).
 
-To look at maps: put them into `<dir>/maps/<name>`, start `RW2GTA_DATA=<dir> RW2GTA_NO_WINDOW=1 python -m rw2gta.app`
+To look at maps: put them into `<dir>/maps/<name>`, start `RW2GTA_DATA=<dir> RW2GTA_PORT=8124 RW2GTA_NO_WINDOW=1 python -m rw2gta.app`
 and take pictures with Playwright. `Viewer.set({x, y, z, turn, tilt, distance})` moves the camera, angles are radians.
+`devtools/checks/shots.sh` does that; `devtools/README.md` lists the other tools.
 The preview shows neither 3D grass, relief nor shine, and trees are stand-ins.
 
 ## Ship a version
@@ -70,11 +71,54 @@ edge of the map; and, from VLAD's 0.5 screenshot of Paris, relief on stone and c
 - fivefury reads grass instances wrongly (they sit in the graphics segment) but writes them correctly.
 - The sandbox cannot run GTA. Only VLAD can confirm things in the game, unless they allow using their screen.
 
-## Open feedback and next steps
+## First task next time: surfaces that meet badly
 
-1. **Surfaces that meet badly** (screenshot, 24 December, Paris): in work.
-2. Ask VLAD about the unconfirmed list above, people and grass first.
-3. Large villas get flat roofs (Florida). Better roof shapes, perhaps from LiDAR where it is open data.
-4. No people, props or navmesh on bridge decks. Cars sometimes take shortcuts through courtyards.
-5. Dense areas over about 1.5 km are heavy for the game.
-6. A newer Overture release needs a new index (about 1 GB to download); the app ships one for a fixed release.
+**Not started, no code written.** VLAD, 24 December, with a screenshot of Paris made with 0.5: "id like to see
+improvements about how certain textures blend, since in certain areas it looks ugly (like here)". The screenshot is in
+the project files: `/mnt/project-files/shots/blending-problem-paris-0.5.jpg`. Causes below come from the picture and
+the code; the ideas are untested.
+
+1. **Asphalt meets cobbles in a jagged line without a border.** `ground.plan` claims the stone corridor of
+   `roads.by_surface` straight from the roadway. Idea: smooth that outline, lay a flush course of setts along it and
+   fade some dust over both sides (`decals.py`).
+2. **Seams across cobbles.** Surfaces with `angle=None` take their texture direction per triangle from the nearest
+   street (`ground._Heading`, used in `_tile`), so it jumps along triangle edges. Idea: one direction per region,
+   decided in `plan`, with straight borders and a stone course on the seams that remain.
+3. **Corner stones beside relief walls.** The quoins in `elevations.py` use flat `b_t_*` trim, and the ashlar relief is
+   too strong and wormy. Idea: dressed stone in the wall's own tone; in `look.normal_map` ignore small gradients so
+   that only the joints stand out.
+4. **Walls that stand straight in the street.** Idea: about 0.45 m of paving along them and a strip of dirt at the foot.
+
+The same treatment should then cover every pair of flat materials (pavement and paving, concrete and gravel, and so
+on), in the generator, with a test in `tests/test_ground.py`. Compare before and after with `devtools/checks/shots.sh`,
+in Paris and Chicago.
+
+## Reaching VLAD's PC, Blender and GTA
+
+The container has no Windows and no game. What was used, all through the Claude desktop app on the PC, which must be open:
+
+- **Files:** the device tools on the project folder. Its shell is a Linux VM, so it cannot start Windows programs.
+  Deleting is off until allowed.
+- **Windows programs:** Blender open with its MCP extension; `execute_blender_code` runs Python on the PC, and
+  `subprocess.Popen([r"<app>\python\python.exe", "-B", script, ...], creationflags=0x08004000)` starts a program without
+  a window. Write its output to a file and read that; long calls time out.
+- **The game's files:** `D:\SteamLibrary\steamapps\common\Grand Theft Auto V`, read only, with `devtools/vanilla`.
+- **The running game:** computer use can start GTA, load story mode and take screenshots. `rw2gta_dev.asi`
+  (`devtools/console`) takes commands from a file: move, look, read positions. Quit without saving.
+- CodeWalker opens only as administrator, and Windows security prompts cannot be clicked: both need VLAD.
+
+**A new thread has to ask VLAD again for:** the connection to the PC and its project folder, the Blender tools, screen
+access for GTA, deleting files there if needed, and the GitHub repository if it is not attached. VLAD has said that Claude
+may test the game itself. Still ask before taking the mouse or screen, since VLAD may be using the PC.
+
+On the PC: the game folder holds the `mods` folder with the last installed map, `rw2gta.asi`, `rw2gta.txt`,
+`rw2gta_dev.asi` and `rw2gta_dev`. The project folder holds `APP 0.2` to `APP 0.5` (0.5 is current); `NEW APP`, `app`,
+`RealWorld2GTA.zip` and `preview` are old leftovers. Maps and caches are in `%LOCALAPPDATA%\RealWorld2GTA`.
+
+## Other open feedback and next steps
+
+1. Ask VLAD about the unconfirmed list above, people and grass first.
+2. Large villas get flat roofs (Florida). Better roof shapes, perhaps from LiDAR where it is open data.
+3. No people, props or navmesh on bridge decks. Cars sometimes take shortcuts through courtyards.
+4. Dense areas over about 1.5 km are heavy for the game.
+5. A newer Overture release needs a new index (about 1 GB to download); the app ships one for a fixed release.

@@ -151,6 +151,20 @@ What the game accepts, found by testing and by comparing with vanilla files:
 5. App: search, map picker, preview, regenerate, one-click install.
 6. Tests on places unlike each other: dense city, suburb, village, hills, coast.
 
+## 12. Measured in the original game files (December 2026)
+
+Read with `devtools/vanilla`; these numbers are what the generator imitates.
+
+- **Vertex colours**, mean: buildings about R 0.6, G 0.08, B 0.45; terrain R about 0.85. R is sky light, G indoor light.
+- **Tangents** run along dP/du; `cross(N, T) * w` points to -dP/dv, so green in a normal map points up.
+- **Shader registers** of `default`, `normal`, `spec`, `decal` and `normal_spec` count up from 160. `water_poolenv` has
+  197, 153, 152, 151, 149.
+- **Grass** sits in `*_grass_0.ymap` files as batches of fewer than 1024 plants, about 0.8 per square metre. Models such as
+  `urbangrngrass_01` (lod 50, fade 15), `urbangrnfrnds_01`, `proc_grasses01` and `urbanweeds01` are always loaded. One
+  plant has 16 bytes: position 3 x u16 in the batch's box, normal 2, colour 3, scale, shade, padding 3. The usual tint is
+  about (98, 105, 76).
+- **Ped density** on navmesh polygons: 1 in suburbs, 1 to 3 downtown, 0 on roads.
+
 ## Sources
 
 - Overture: https://docs.overturemaps.org , licence notes: https://docs.overturemaps.org/attribution/

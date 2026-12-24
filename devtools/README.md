@@ -1,0 +1,22 @@
+# Development tools
+
+None of this ships with the app. These are quick scripts, kept because they answered a question once and will again.
+
+**checks/** looks at generated maps. `<map>` is the folder `pipeline.generate` wrote.
+
+| Script | Shows |
+|---|---|
+| `shots.sh VIEWS [n]` | four pictures of a map from the app's preview |
+| `ground_heights.py LAT LON SIZE` | bridge ends, coast heights and steep spots (needs a place with water) |
+| `navmesh_kinds.py LAT LON SIZE` | ground area per kind of navmesh |
+| `ynv_density.py <map>` | ped density in the written navmesh files |
+| `dead_ends.py <map>` | lanes at dead ends in the path nodes |
+| `ydr_registers.py FILES.ydr` | shader parameters and registers |
+| `smoke_test.py APP_FOLDER OUT` | one whole generation; run it on Windows with the app's own Python |
+
+**vanilla/** measures the original game files. They only read, print numbers, and run on the PC that has the game:
+`GTA` is the game folder and the first argument a folder with fivefury, such as `APP 0.5\python\Lib\site-packages`
+(where a script ignores the argument, set `PYTHONPATH` instead). Do not commit anything they extract.
+
+`shading_and_tangents` (vertex colours, normal maps), `shader_registers`, `grass_batches`, `where_is_model`,
+`path_lanes`, `path_nodes`, `navmesh_density`, `pool_water`, `procedural_plants`, `minimap`.
