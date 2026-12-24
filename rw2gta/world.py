@@ -287,7 +287,7 @@ def _kind(b: dict, area: float, landuse: str) -> str:
 
 
 def load_vectors(w: World, cache: Path, release: str | None = None, progress=lambda *_: None) -> None:
-    release = release or overture.latest_release()
+    release = release or overture.pick_release(cache)
     ext = w.extent
     raw = {}
     for i, k in enumerate(("segment", "building", "water", "land_use", "land", "infrastructure")):

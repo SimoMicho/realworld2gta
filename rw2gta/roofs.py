@@ -83,17 +83,32 @@ def rectangles(corners: np.ndarray, most=5):
     mx, my = (xs[:-1] + xs[1:]) / 2, (ys[:-1] + ys[1:]) / 2
     inside = contains_xy(Polygon(corners), *np.meshgrid(mx, my, indexing="ij"))
     size = np.diff(xs)[:, None] * np.diff(ys)[None]
-    boxes = [(i0, j0, i1, j1) for i0 in range(len(mx)) for i1 in range(i0 + 1, len(mx) + 1)
-             for j0 in range(len(my)) for j1 in range(j0 + 1, len(my) + 1) if inside[i0:i1, j0:j1].all()]
-    left, out = inside.copy(), []
-    total = size[inside].sum()
-    while len(out) < most and boxes:
-        gain = lambda b: ((size * left)[b[0]:b[2], b[1]:b[3]].sum(), size[b[0]:b[2], b[1]:b[3]].sum())
-        best = max(boxes, key=gain)
-        if gain(best)[0] < 0.02 * total:
+    if len(mx) * len(my) > 6000:                             # a cathedral, not a house
+        return []
+    boxes = []
+    for i0 in range(len(mx)):
+        open_ = np.ones(len(my), bool)
+        for i1 in range(i0 + 1, len(mx) + 1):                # only the longest runs can be the largest rectangles
+            open_ &= inside[i1 - 1]
+            if not open_.any():
+                break
+            step = np.flatnonzero(np.diff(open_, prepend=False, append=False))
+            boxes += [(i0, j0, i1, j1) for j0, j1 in step.reshape(-1, 2)]
+    boxes, left, out = np.array(boxes, int).reshape(-1, 4), inside.copy(), []
+    i0, j0, i1, j1 = boxes.T
+
+    def area(values):
+        t = np.pad(values.cumsum(0).cumsum(1), ((1, 0), (1, 0)))
+        return t[i1, j1] - t[i0, j1] - t[i1, j0] + t[i0, j0]
+    whole, total = area(size), size[inside].sum()
+    while len(out) < most and len(boxes):
+        gain = area(size * left)
+        k = max(np.flatnonzero(gain > gain.max() - 1e-6), key=lambda n: whole[n])
+        if gain[k] < 0.02 * total:
             break
-        left[best[0]:best[2], best[1]:best[3]] = False
-        out.append((xs[best[0]], ys[best[1]], xs[best[2]], ys[best[3]]))
+        a, b, c, d = boxes[k]
+        left[a:c, b:d] = False
+        out.append((xs[a], ys[b], xs[c], ys[d]))
     return out
 
 

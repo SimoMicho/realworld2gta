@@ -1,15 +1,18 @@
 """Read a small bounding box from Overture Maps GeoParquet on S3.
 
-Overture files are ~1 GB each. Instead of downloading them we fetch each file's
-footer, ask DuckDB which row groups touch the bbox, and range-read only those
-into a sparse local copy that DuckDB can then query as a normal file.
+Overture files are ~1 GB each. An index of all row groups (made from the file footers, ~1 GB of
+them, so the index of one release comes with the app) tells which parts touch the bbox. Only those
+are range-read into a sparse local copy that DuckDB can then query as a normal file.
 """
 from __future__ import annotations
 
 import concurrent.futures as cf
 import json
+import os
 import re
 import struct
+import sys
+import tempfile
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -17,6 +20,7 @@ from pathlib import Path
 import duckdb
 
 BUCKET = "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com"
+SHIPPED = Path(__file__).with_name("assets") / "index"
 UA = {"User-Agent": "RealWorld2GTA/0.1"}
 THEMES = {
     "segment": "transportation", "building": "buildings", "building_part": "buildings",
@@ -38,9 +42,12 @@ def _get(url: str, rng: tuple[int, int] | None = None) -> bytes:
     raise AssertionError
 
 
-def latest_release() -> str:
+def pick_release(cache: Path) -> str:
+    """The release that comes with the app or was indexed before while Overture still offers it, else the newest."""
     xml = _get(f"{BUCKET}/?list-type=2&prefix=release/&delimiter=/").decode()
-    return sorted(re.findall(r"<Prefix>release/([^<]+)/</Prefix>", xml))[-1]
+    offered = sorted(re.findall(r"<Prefix>release/([^<]+)/</Prefix>", xml))
+    ready = [r for r in offered if any((d / r / "building.parquet").is_file() for d in (SHIPPED, cache / "index"))]
+    return (ready or offered)[-1]
 
 
 def _list(release: str, kind: str) -> list[tuple[str, int]]:
@@ -59,24 +66,64 @@ def _list(release: str, kind: str) -> list[tuple[str, int]]:
 
 
 def _sparse(path: Path, size: int, blocks: list[tuple[int, bytes]]) -> None:
-    with open(path, "r+b" if path.exists() else "wb") as f:
+    """Write a file of `size` bytes that only takes up the room of its blocks."""
+    with open(path, "wb") as f:
+        if sys.platform == "win32":                          # Windows fills the gaps unless told not to
+            import ctypes
+            import msvcrt
+            done = ctypes.c_ulong()
+            if not ctypes.WinDLL("kernel32", use_last_error=True).DeviceIoControl(
+                    ctypes.c_void_p(msvcrt.get_osfhandle(f.fileno())), 0x900C4, None, 0, None, 0, ctypes.byref(done), None):  # FSCTL_SET_SPARSE
+                raise OSError("The map data folder has to be on an NTFS drive.")
         f.truncate(size)
         for off, data in blocks:
             f.seek(off)
             f.write(data)
 
 
-def _footer(key: str, size: int, local: Path) -> None:
-    if local.exists():
-        return
+def _footer(key: str, size: int) -> bytes:
+    """The end of a parquet file, which describes the rest."""
     guess = min(size, 1 << 20)
     tail = _get(f"{BUCKET}/{key}", (size - guess, size - 1))
     need = struct.unpack("<I", tail[-8:-4])[0] + 8
-    if need > guess:
-        tail = _get(f"{BUCKET}/{key}", (size - need, size - 1))
-    tmp = local.with_suffix(".tmp")
-    _sparse(tmp, size, [(0, b"PAR1"), (size - len(tail), tail)])
-    tmp.replace(local)
+    return tail[-need:] if need <= guess else _get(f"{BUCKET}/{key}", (size - need, size - 1))
+
+
+def _sql(path) -> str:
+    return "'" + str(path).replace("'", "''") + "'"
+
+
+def index(kind: str, release: str, cache: Path) -> Path:
+    """Table of all row groups of a type: file, its size and footer size, byte range, bounds in degrees."""
+    out = Path("index") / release / f"{kind}.parquet"
+    for path in (SHIPPED.parent / out, cache / out):
+        if path.is_file():
+            return path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    files = _list(release, kind)
+    with tempfile.TemporaryDirectory(dir=cache) as tmp:
+        def save(i):
+            tail = _footer(*files[i])
+            (Path(tmp) / f"{i}.parquet").write_bytes(b"PAR1" + tail)
+            return i, *files[i], len(tail)
+        with cf.ThreadPoolExecutor(16) as pool:
+            rows = list(pool.map(save, range(len(files))))
+        con = duckdb.connect()
+        con.execute("CREATE TABLE files (i INT, key VARCHAR, size BIGINT, tail BIGINT)")
+        con.executemany("INSERT INTO files VALUES (?, ?, ?, ?)", rows)
+        side = lambda name, stat: f"max(TRY_CAST({stat} AS DOUBLE)) FILTER (WHERE path_in_schema = 'bbox, {name}')"
+        con.execute(f"""COPY (
+            SELECT key, size, tail, a, b, xmin, ymin, xmax, ymax FROM (
+                SELECT CAST(regexp_extract(file_name, '([0-9]+)\\.parquet$', 1) AS INT) AS i,
+                       min(least(coalesce(nullif(dictionary_page_offset, 0), data_page_offset), data_page_offset)) AS a,
+                       max(least(coalesce(nullif(dictionary_page_offset, 0), data_page_offset), data_page_offset) + total_compressed_size) AS b,
+                       {side('xmin', 'stats_min_value')} AS xmin, {side('ymin', 'stats_min_value')} AS ymin,
+                       {side('xmax', 'stats_max_value')} AS xmax, {side('ymax', 'stats_max_value')} AS ymax
+                FROM parquet_metadata({_sql(Path(tmp) / '*.parquet')}) GROUP BY file_name, row_group_id
+            ) JOIN files USING (i) ORDER BY key, a) TO {_sql(Path(tmp) / 'index')} (FORMAT parquet, COMPRESSION zstd)""")
+        con.close()                                          # Windows cannot delete open files
+        os.replace(Path(tmp) / "index", path)
+    return path
 
 
 def fetch(kind: str, bbox: tuple[float, float, float, float], cache: Path, release: str) -> list[dict]:
@@ -86,46 +133,31 @@ def fetch(kind: str, bbox: tuple[float, float, float, float], cache: Path, relea
     result = cache / f"{kind}_{release}_{tag}.parquet"
     con = duckdb.connect()
     if not result.exists():
-        fdir = cache / "footers" / release / kind
-        fdir.mkdir(parents=True, exist_ok=True)
-        files = [(k, size, fdir / Path(k).name) for k, size in _list(release, kind)]
-        with cf.ThreadPoolExecutor(16) as pool:
-            list(pool.map(lambda t: _footer(*t), files))
-        hits = []
-        for key, size, local in files:
-            rows = con.execute(
-                """SELECT row_group_id, path_in_schema, stats_min_value, stats_max_value,
-                          coalesce(dictionary_page_offset, data_page_offset), data_page_offset,
-                          total_compressed_size
-                   FROM parquet_metadata(?)""", [str(local)]).fetchall()
-            groups: dict[int, dict] = {}
-            for rg, col, lo, hi, doff, off, length in rows:
-                g = groups.setdefault(rg, {"st": {}, "a": 1 << 62, "b": 0})
-                start = min(o for o in (doff, off) if o)
-                g["a"], g["b"] = min(g["a"], start), max(g["b"], start + length)
-                if col.replace(" ", "").startswith("bbox,"):
-                    g["st"][col.replace(" ", "")[5:]] = (float(lo), float(hi))
-            for g in groups.values():
-                st = g["st"]
-                if (st["xmin"][0] <= e and st["xmax"][1] >= w and st["ymin"][0] <= n and st["ymax"][1] >= s):
-                    hits.append((key, local, g["a"], g["b"]))
-        def pull(h):
-            key, local, a, b = h
-            step = 8 << 20
-            return local, [(o, _get(f"{BUCKET}/{key}", (o, min(o + step, b) - 1))) for o in range(a, b, step)]
-        touched = set()
-        with cf.ThreadPoolExecutor(6) as pool:
-            for local, blocks in pool.map(pull, hits):
-                _sparse(local, local.stat().st_size, blocks)
-                touched.add(str(local))
-        if not touched:
+        hits = con.execute(f"""SELECT key, size, tail, a, b FROM read_parquet({_sql(index(kind, release, cache))})
+                               WHERE xmin <= ? AND xmax >= ? AND ymin <= ? AND ymax >= ?""", [e, w, n, s]).fetchall()
+        if not hits:
             return []
-        lst = "[" + ",".join("'" + t.replace("'", "''") + "'" for t in sorted(touched)) + "]"
-        con.execute(
-            f"""COPY (SELECT * FROM read_parquet({lst}) WHERE bbox.xmin<={e} AND bbox.xmax>={w}
-                AND bbox.ymin<={n} AND bbox.ymax>={s}) TO '{str(result).replace("'", "''")}' (FORMAT parquet)""")
-        for t in touched:  # drop heavy blocks; footers are refetched if needed
-            Path(t).unlink()
+
+        def pull(h):
+            key, _, _, a, b = h
+            step = 8 << 20
+            return [(o, _get(f"{BUCKET}/{key}", (o, min(o + step, b) - 1))) for o in range(a, b, step)]
+        with tempfile.TemporaryDirectory(dir=cache) as tmp:
+            blocks: dict[str, tuple] = {}
+            with cf.ThreadPoolExecutor(6) as pool:
+                for (key, size, tail, *_), got in zip(hits, pool.map(pull, hits)):
+                    if key not in blocks:
+                        blocks[key] = size, [(0, b"PAR1"), (size - tail, _get(f"{BUCKET}/{key}", (size - tail, size - 1)))]
+                    blocks[key][1].extend(got)
+            for i, (size, parts) in enumerate(blocks.values()):
+                _sparse(Path(tmp) / f"{i}.parquet", size, parts)
+            files = "[" + ",".join(_sql(Path(tmp) / f"{i}.parquet") for i in range(len(blocks))) + "]"
+            con.execute(
+                f"""COPY (SELECT * FROM read_parquet({files}) WHERE bbox.xmin<={e} AND bbox.xmax>={w}
+                    AND bbox.ymin<={n} AND bbox.ymax>={s}) TO {_sql(Path(tmp) / "result")} (FORMAT parquet)""")
+            con.close()
+            os.replace(Path(tmp) / "result", result)
+        con = duckdb.connect()
     cur = con.execute("SELECT * FROM read_parquet(?)", [str(result)])
     cols = [d[0] for d in cur.description]
     return [dict(zip(cols, r)) for r in cur.fetchall()]
