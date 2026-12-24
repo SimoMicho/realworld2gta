@@ -124,6 +124,9 @@ class Placer:
         play = [a.poly for a in w.areas if a.cls in ("pitch", "playground")]
         if play:                                             # nothing stands on a sports field but its own goals
             self.area = self.area.difference(shapely.union_all(play).buffer(1.0, quad_segs=2))
+        decks = [d.outline.buffer(1.5) for d in getattr(getattr(w, "strata", None), "decks", ())]
+        if decks:                                            # crowns and lamps would come up through a bridge
+            self.area = self.area.difference(shapely.union_all(decks))
         shapely.prepare(self.road)
         shapely.prepare(self.area)
         self.items: list[tuple[str, float, float, float, float]] = []   # model, x, y, yaw, scale

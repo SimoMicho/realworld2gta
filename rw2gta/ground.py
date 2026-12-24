@@ -181,9 +181,11 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
     lots, bays, islands = roads.parking(w, roadway, unary_union([feet, shopping]))
     drives, paths = roads.drives(w, roadway, feet)
     apron = drives.intersection(roadway.buffer(RAMP))
-    walks = roads.sidewalks(w, roadway).difference(roadway)
+    walks = roads.sidewalks(w, roadway, decks).difference(roadway)
     over, dropped = roads.walkovers(w).intersection(roadway), roads.ramps(w, roadway)
     walks = unary_union([walks, roadway]).buffer(0.7, quad_segs=2).buffer(-0.7, quad_segs=2).simplify(0.12)  # no slits along kerbs
+    rings = [r for p in shapely.get_parts(unary_union([walks, roadway])) if p.geom_type == "Polygon" for r in p.interiors]
+    walks = unary_union([walks, *(Polygon(r) for r in rings if Polygon(r).area < 30)]).difference(roadway)      # nor scraps of lawn between them
     lots = _clean([p for p in shapely.get_parts(lots.difference(walks)) if p.area > 45])
     paint, crossings = roads.markings(w, roadway)
     lined = {"grass": [], "forest": [], "dirt": [], "gravel": [], "sand": [], "paving": [], "concrete": []}

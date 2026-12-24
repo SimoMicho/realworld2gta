@@ -93,7 +93,7 @@ WALK = 2.0                   # width of a mapped sidewalk
 SETTLED = 45.0               # a street without houses this close has no pavement unless the data says so
 
 
-def sidewalks(w: World, roadway=None):
+def sidewalks(w: World, roadway=None, decks=()):
     """Mapped sidewalks where the data has them, otherwise a strip along both sides of each street that has houses.
 
     A mapped one that would lie under the carriageway or cling to its kerb is laid along the kerb instead.
@@ -135,8 +135,29 @@ def sidewalks(w: World, roadway=None):
             for p in (r.line[0], r.line[-1]):                # round the corners between strips
                 if not len(tree.query(shapely.Point(p), predicate="dwithin", distance=r.width / 2 + 9)):
                     out.append(shapely.Point(p).buffer(r.width / 2 + SIDEWALK, quad_segs=4))
-    out = unary_union(out)
+    out = unary_union(out + _landings(w, decks))
     return out.buffer(-0.4, join_style="mitre").buffer(0.4, join_style="mitre")      # without slivers
+
+
+def _landings(w: World, decks, reach=14.0):
+    """The pavements of a road bridge go on beside the street it leads to."""
+    ends: dict[str, float] = {}
+    for d in decks:
+        if d.road.drivable and d.walk > 1:
+            for c, f in d.road.connectors:
+                if f < 1e-6 or f > 1 - 1e-6:
+                    ends[c] = max(ends.get(c, 0.0), d.edge)
+    out = []
+    for r in w.roads:
+        if r.cls not in STREETS or r.bridge or r.tunnel or len(r.line) < 2:
+            continue
+        for c, f in r.connectors:
+            if c in ends and (f < 1e-6 or f > 1 - 1e-6) and ends[c] > r.width / 2 + 0.8:
+                long = stations(r.line)[-1]
+                a, b = (0.0, min(reach, long)) if f < 0.5 else (max(0.0, long - reach), long)
+                wide = ends[c] - r.width / 2 + 0.3
+                out += [strip(r.line, a, b, side * (r.width / 2 + wide / 2 - 0.1), wide + 0.2) for side in (1, -1)]
+    return out
 
 
 def section_line(line, a, b) -> LineString:
