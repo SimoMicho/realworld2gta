@@ -55,7 +55,8 @@ def write(w, assets, images: dict, out: Path) -> None:
     groups: dict[str, list] = {}
     for a in assets:
         for mat, _, pos, uv, _, col, tris in (a.mesh if near or a.far is None else a.far).merged():
-            groups.setdefault(mat, []).append((np.column_stack((pos, col[:, 0])), uv, tris))
+            if mat != "x_solid":
+                groups.setdefault(mat, []).append((np.column_stack((pos, col[:, 0])), uv, tris))
     for mat, *part in _placed(w):
         groups.setdefault(mat, []).append((np.column_stack((part[0], np.full(len(part[0]), 0.8))), *part[1:]))
     draws, vertices, indices, nv, ni = [], [], [], 0, 0

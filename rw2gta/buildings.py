@@ -10,7 +10,7 @@ import numpy as np
 import shapely
 from shapely.geometry import Point, Polygon
 
-from . import boats, plans, roofs, special, supports
+from . import boats, plans, roofs, rooms, special, supports
 from .elevations import Elevation, Opening, bay_texture, mouldings
 from .facades import cell, pattern
 from .mesh import MeshBuilder
@@ -341,6 +341,8 @@ def _detailed(sink: Sink, site: Site, plan: Plan):
     if plan.wings or plan.sheet:
         _pitched(sink, plan, True)
     _tower(sink, plan, True)
+    for r in plan.rooms:
+        rooms.draw(sink, plan, r)
     _underside(sink, site.w, plan)
 
 
@@ -356,7 +358,10 @@ def _simple(sink: Sink, site: Site, plan: Plan):
             if ln < 0.05:
                 continue
             f = Frame(sink, e.a, e.b, z)
-            quad = lambda mat, z0, z1, uv=None: f.front(mat, 0, z0, ln, z1, 0.0, uv, "CONCRETE")
+            open_ = k == 0 and rooms.holes(plan, e)
+            quad = lambda mat, z0, z1, uv=None: f.front(mat, 0, z0, ln, z1, 0.0, uv, None if open_ and z1 > 0.01 else "CONCRETE")
+            if open_:
+                rooms.solid_wall(sink, plan, e, lv[-1])
             line = _wall_top(plan, tier, e, last)
             if k == 0 and not plan.raised:
                 below = plan.basements(e)
@@ -370,16 +375,20 @@ def _simple(sink: Sink, site: Site, plan: Plan):
                 f.wall(wall if not glassy else "b_w_concrete_dark", [(0, lv[0]), (ln, lv[0]), *reversed(line)], collide="CONCRETE")
                 continue
             start = lv[0]
-            if k == 0 and plan.level_shops(e) and not glassy and len(lv) > 2:
+            if k == 0 and plan.level_shops(e) and not glassy and (len(lv) > 2 or open_):
                 head = min(2.9, lv[1] - 0.7)
                 for i, (a, c, use) in enumerate(plan.units(e)):
                     if use == "-":
-                        f.front(bay, a, 0, c, head, 0.0, (0, 0, max(1, round((c - a) / look.bay)), 0.94), "CONCRETE")
+                        f.front(bay, a, 0, c, head, 0.0, (0, 0, max(1, round((c - a) / look.bay)), 0.94), None if open_ else "CONCRETE")
                     else:
-                        f.front("b_shop", a, 0, c, head, 0.0, cell("b_shop", (plan.seed + i) % 4, i % 2), "CONCRETE")
+                        f.front("b_shop", a, 0, c, head, 0.0, cell("b_shop", (plan.seed + i) % 4, i % 2), None if open_ else "CONCRETE")
                 quad("b_w_" + (look.base or look.wall), head, lv[1])
                 start = lv[1]
             rows = len([v for v in lv if v >= start]) - 1
+            if not rows:
+                if max(p[1] for p in line) > start + 0.01:
+                    f.wall(wall, [(0, start), (ln, start), *reversed(line)], collide="CONCRETE")
+                continue
             if glassy:
                 quad(wall, start, lv[-1], (0, 0, max(1, round(ln / 1.5)) / 4, rows / 2))
             else:
@@ -396,6 +405,7 @@ def _simple(sink: Sink, site: Site, plan: Plan):
 
 def _per_tile(w, tiles, progress, message, draw) -> list[MeshBuilder]:
     site, made = plans.all_plans(w, progress)
+    rooms.design(site, made)
     sinks = [Sink() for _ in tiles]
     tree = shapely.STRtree(tiles)
     for i, plan in enumerate(made):

@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 from shapely.geometry import box
 
-from . import buildings, chart, decals, facades, ground, life, look, preview, textures, world
+from . import buildings, chart, decals, facades, ground, life, look, preview, rooms, textures, world
 from .export import ORIGIN, Asset, export
 
 TILE = 150.0
@@ -29,6 +29,10 @@ def split(tile, n: int = SPLIT):
 
 
 def make_texture(name: str) -> np.ndarray:
+    if name == "d_glass":
+        return rooms.glass()
+    if name.startswith("i_"):
+        return rooms.texture(name)
     if name.startswith("d_"):
         return decals.texture(name)
     if name.startswith("b_"):
@@ -63,6 +67,7 @@ def _generate(w, out: Path, name: str, progress) -> dict:
     near, far = buildings.build(w, parts, progress), buildings.build_lod(w, parts, progress)
     decals.build(w, tiles, g)
     look.shade(w, g, near, far)
+    rooms.light(near)
     assets, coll = [], {}
     for i, t in enumerate(tiles):
         c = (t.centroid.x, t.centroid.y)
@@ -79,14 +84,15 @@ def _generate(w, out: Path, name: str, progress) -> dict:
     progress("Drawing the town map", 0.0)
     extra |= chart.files(w)
     x0, y0, x1, y1 = chart.extent(w)
-    mats = sorted({m for a in assets for mesh in (a.mesh, a.far) if mesh for m, _ in mesh.parts})
+    mats = sorted({m for a in assets for mesh in (a.mesh, a.far) if mesh for m, _ in mesh.parts if m != rooms.SOLID})
     images = {m: make_texture(m) for m in mats}
     progress("Writing the preview", 0.0)
     preview.write(w, assets, images, out / "preview")
     path = export(name, assets, coll, images, out, extra_files=extra, progress=progress)
     info = {"place": w.place, "lat": w.lat0, "lon": w.lon0, "size_m": [2 * w.half_w, 2 * w.half_h],
             "quality": w.options.name,
-            "spawn": spawn_point(w), "chart": [ORIGIN[0] + x0, ORIGIN[1] + y1, x1 - x0], "buildings": len(w.buildings), "roads": len(w.roads),
+            "spawn": spawn_point(w), "chart": [ORIGIN[0] + x0, ORIGIN[1] + y1, x1 - x0], "buildings": len(w.buildings),
+            "rooms": sum(len(p.rooms) for p in w.building_plans[1]), "roads": len(w.roads),
             "triangles": sum(a.mesh.triangle_count for a in assets),
             "far_triangles": sum((a.far or a.mesh).triangle_count for a in assets), "pack": str(path.relative_to(out)),
             "attribution": "Map data (c) OpenStreetMap contributors, Overture Maps Foundation (ODbL). "

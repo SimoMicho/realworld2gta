@@ -113,9 +113,10 @@ class Options:
     detail: float = 300.0       # metres up to which buildings show their full detail
     plants: int = 9000
     cars: int = 300             # parking places that can hold a car
+    rooms: int = 160            # places one can walk into at most, 0 for none
 
 
-QUALITY = {o.name: o for o in (Options("performance", 180.0, 4000, 150), Options(), Options("high", 450.0, 14000, 600))}
+QUALITY = {o.name: o for o in (Options("performance", 180.0, 4000, 150, 60), Options(), Options("high", 450.0, 14000, 600, 320))}
 
 
 class World:

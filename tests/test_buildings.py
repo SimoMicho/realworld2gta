@@ -13,7 +13,7 @@ from shapely.affinity import rotate, translate
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fivefury import read_ydr, read_ytd  # noqa: E402
 
-from rw2gta import aerial, buildings, facades, lidar, panorama, pipeline, roofs, rsc, styles  # noqa: E402
+from rw2gta import aerial, buildings, facades, lidar, panorama, pipeline, roofs, rooms, rsc, styles  # noqa: E402
 from rw2gta.export import Asset, export  # noqa: E402
 from rw2gta.textures import to_gta  # noqa: E402
 from rw2gta.world import DEFAULT_FLOORS, Area, Building, Road, World  # noqa: E402
@@ -171,6 +171,54 @@ def test_wall_colour_from_street():
         got = panorama.measure(w, photo, img, [fronts[k] for k in chosen[0]])
         assert styles.WALLS[panorama.nearest(got[0][0], ["brick_red", "stucco_cream"])][0] == "brick"
     assert panorama.nearest((120, 126, 134), ["stucco_white", "stucco_grey"]) == "stucco_grey"
+
+
+def _hits(meshes, start, end) -> bool:
+    """Does a straight line run into something solid?"""
+    a, d = np.asarray(start, float), np.asarray(end, float) - start
+    for mb in meshes:
+        for _, collide, pos, _, _, _, tris in mb.merged():
+            if collide:
+                p, u, v = pos[tris[:, 0]], pos[tris[:, 1]] - pos[tris[:, 0]], pos[tris[:, 2]] - pos[tris[:, 0]]
+                n = np.cross(u, v)
+                det = -(n @ d)
+                det = np.where(np.abs(det) < 1e-12, 1e-12, det)
+                t, q = ((a - p) * n).sum(1) / det, np.cross(a - p, d)
+                x, y = (v * q).sum(1) / det, -(u * q).sum(1) / det
+                if ((t > 0) & (t < 1) & (x >= 0) & (y >= 0) & (x + y <= 1)).any():
+                    return True
+    return False
+
+
+def test_rooms():
+    """One can walk through the door of every kind of place, and nowhere else."""
+    w = world()
+    w.dem = np.full_like(w.dem, 5.0)
+    w.places, w.buildings = [1], []
+    for i, use in enumerate(rooms.KINDS):
+        x, y = -330 + 28 * (i % 23), -292 + 80 * (i // 23)
+        shell = Building(use, box(x, y, x + 14, y + 12), 8.0, 2, "civic" if i % 5 == 0 else "commercial", True)
+        shell.use = use
+        if i % 5:
+            shell.shops = [(x + 7, y + 1, use)]
+        w.buildings.append(shell)
+    near, far = buildings.build(w, [w.extent]), buildings.build_lod(w, [w.extent])
+    made = [(p, r) for p in w.building_plans[1] for r in p.rooms]
+    assert len({r.use for _, r in made}) > 0.9 * len(rooms.KINDS), {r.use for _, r in made}
+    for p, r in made:
+        f = rooms.Frame(None, r.edge.a, r.edge.b, p.z + r.floor)
+        mid = (r.door[0] + r.door[1]) / 2
+        for z in (0.35, 1.0, 1.8):
+            assert not _hits(near + far, f.at(mid, z, 1.0), f.at(mid, z, -1.6)), (r.use, "the door is blocked")
+        assert _hits(near + far, f.at(mid, 1.0, -1.6), f.at(mid, -0.3, -1.6)), (r.use, "no floor")
+        assert _hits(near + far, f.at(r.x0 + 0.1, 1.0, 1.0), f.at(r.x0 + 0.1, 1.0, -1.0)), (r.use, "no front wall")
+        assert _hits(near + far, f.at(mid, 2.5, -1), f.at(r.x0 - 1, 2.5, -1)), (r.use, "no side wall")
+    names = {m for mb in near for m, _ in mb.parts}
+    assert {n for n in names if n.startswith("i_") and rooms.texture(n).ndim == 3} and rooms.SOLID in {m for mb in far for m, _ in mb.parts}
+    w = world()
+    w.options = pipeline.world.dataclasses.replace(w.options, rooms=0)
+    near = buildings.build(w, [w.extent])
+    assert not any(m.startswith("i_") for m, _ in near[0].parts)
 
 
 def test_raised_and_special():
