@@ -48,6 +48,8 @@ def _mesh_inputs(mesh: MeshBuilder, c, mats: dict, plain=None):
         key, rich, lean = mat + (plain or ""), None, plain is not None
         if mat == "water":
             made = YdrMaterialInput(name=key, **POOL_WATER)
+        elif mat == "d_glass":                               # a decal would swallow the light of the room behind it
+            made = YdrMaterialInput(name=key, shader="alpha.sps", render_bucket=1, textures={"DiffuseSampler": mat})
         elif mat.startswith("d_"):
             made = YdrMaterialInput(name=key, shader="decal.sps", render_bucket=2, textures={"DiffuseSampler": mat})
         elif night.glow(mat):

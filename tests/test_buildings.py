@@ -54,7 +54,7 @@ def world(place="us", roof_shapes=("",), kinds=tuple(KINDS)) -> World:
 
 def signed_volume(mesh) -> float:
     return sum(float(np.einsum("ij,ij->i", pos[t[:, 0]], np.cross(pos[t[:, 1]], pos[t[:, 2]])).sum()) / 6
-               for _, _, pos, _, _, _, t in mesh.merged())
+               for mat, _, pos, _, _, _, t in mesh.merged() if not mat.startswith("n_"))
 
 
 def test_windows_are_lit_at_night():
@@ -109,7 +109,7 @@ def test_all_places():
         used |= names
         print(f"  every roof shape on {' and '.join(kinds)}: {hd} near, {lod} far")
     for n in used:
-        img = facades.texture(n)
+        img = pipeline.make_texture(n)
         assert img.dtype == np.uint8 and img.ndim == 3 and all(s & s - 1 == 0 for s in img.shape[:2]), n
         assert "." not in n, n
 
@@ -276,7 +276,7 @@ def test_raised_and_special():
     near, far = buildings.build(w, tiles), buildings.build_lod(w, tiles)
     assert w.building_plans[1][0].posts, "nothing holds the building up"
     for b, n, f in zip(w.buildings, near, far):
-        assert n.parts and f.parts and all(c for _, c in f.parts), b.id
+        assert n.parts and f.parts and all(c for m, c in f.parts if not m.startswith("n_")), b.id
 
 
 def test_files():

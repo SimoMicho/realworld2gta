@@ -484,6 +484,8 @@ def _per_tile(w, tiles, progress, message, draw) -> list[MeshBuilder]:
     out = []
     for sink, lit in zip(sinks, w.lit):
         (night.windows if detail else night.distant)(sink, lit)
+        if detail:
+            night.upstairs(sink, lit)
         mb = MeshBuilder()
         sink.flush(mb)
         out.append(mb)

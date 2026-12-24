@@ -159,7 +159,9 @@ def palette(c: Climate, height: float = 0.0) -> dict[str, list[str]]:
     if g in ("desert", "steppe", "colddesert") and america:
         dry = ["prop_tree_mquite_01", "prop_desert_iron_01"]
         p.update(forest=dry + (JOSHUA if 33 < c.lat < 38.5 and -119 < c.lon < -112 else []), yard=p["yard"] + dry, under=CACTUS + ["prop_bush_dead_02", "prop_agave_01"])
-    elif g in ("desert", "colddesert"):
+    elif g == "desert":                                      # where trees grow in the Sahara or Arabia, people planted date palms
+        p.update(under=["prop_bush_dead_02", "prop_bush_med_05"], forest=PALM[3:5] * 3 + ["prop_tree_mquite_01", "prop_tree_olive_01"])
+    elif g == "colddesert":
         p.update(under=["prop_bush_dead_02", "prop_bush_med_05"])
     if g in ("steppe", "savanna") and 61 < c.lon < 110:      # India and its neighbours: neem, fig and mango, palms are rare
         shade = FICUS * 4 + ["prop_tree_eng_oak_01", "prop_tree_eucalip_01", "prop_tree_mquite_01"]
