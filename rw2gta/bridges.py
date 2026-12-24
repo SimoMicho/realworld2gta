@@ -10,7 +10,7 @@ from .roads import SIDEWALK, lane_plan, offset, section, stations, strip, yellow
 from .world import STREETS, Road, World
 
 CURB = 0.14
-THICK = {True: 0.85, False: 0.45}   # deck depth below the kerb top, by drivable
+THICK = {True: 0.85, False: 0.45}   # deck depth below the kerb top, by solid
 PIER_GAP = 22.0
 
 
@@ -24,7 +24,8 @@ class Deck:
         self.edge = self.half + self.walk
         self.line = LineString(r.line)
         self.outline = strip(r.line, 0, self.line.length, 0, 2 * self.edge + 0.5)
-        self.depth = THICK[r.drivable]
+        self.solid = r.drivable or r.width >= 5               # wide footbridges are masonry, narrow ones planks
+        self.depth = THICK[self.solid]
 
     def z(self, x, y):
         at = shapely.line_locate_point(self.line, shapely.points(x, y))
@@ -47,9 +48,14 @@ def decks(w: World) -> list[Deck]:
 def _profile(d: Deck, yellow: bool):
     """Closed cross-section [(offset left, height, material, collision, dashed)], each entry starting an edge."""
     e, h, t = d.edge, d.half, -d.depth
-    if not d.road.drivable:
+    if not d.solid:
         return [(e, t, "bridge", "CONCRETE", False), (e, 0, "planks", "WOOD_SOLID_MEDIUM", False),
                 (-e, 0, "bridge", "CONCRETE", False), (-e, t, "bridge", "CONCRETE", False)]
+    if not d.road.drivable:
+        return [(e + 0.25, t, "bridge", "CONCRETE", False), (e + 0.25, 0.9, "bridge", "CONCRETE", False),
+                (e, 0.9, "bridge", "CONCRETE", False), (e, 0, "paving", "PAVING_SLAB", False),
+                (-e, 0, "bridge", "CONCRETE", False), (-e, 0.9, "bridge", "CONCRETE", False),
+                (-e - 0.25, 0.9, "bridge", "CONCRETE", False), (-e - 0.25, t, "bridge", "CONCRETE", False)]
     top = [(e + 0.25, t, "bridge", "CONCRETE", False), (e + 0.25, 0.9, "bridge", "CONCRETE", False),
            (e, 0.9, "bridge", "CONCRETE", False), (e, 0, "sidewalk", "CONCRETE_PAVEMENT", False),
            (h, 0, "curb", "CONCRETE", False)]
@@ -85,7 +91,7 @@ def build(w: World, found: list[Deck], tiles, out: list[MeshBuilder], blocked) -
                 p, q = rail[n], rail[(n + 1) % len(prof)]
                 for m, use in ((mat, k[k % 3 == 0]), ("road", k[k % 3 != 0])) if dashed else ((mat, k),):
                     _loft(out[tile], m, col, p, q, s, across[n], across[n + 1], use)
-            if not d.road.drivable:
+            if not d.solid:
                 for side in (d.edge - 0.05, 0.05 - d.edge):
                     _railing(out[tile], offset(line, side), z, s, k)
         _pillars(w, d, tree, out, blocked)
@@ -117,7 +123,7 @@ def _railing(mb, line, z, s, k):
 def _pillars(w, d, tree, out, blocked):
     length = d.line.length
     n = int(length // PIER_GAP)
-    wide = d.half * (0.75 if d.road.drivable else 0.5)
+    wide = d.half * (0.75 if d.solid else 0.5)
     for k in range(1, n + 1):
         at = k * length / (n + 1)
         a, b = section(d.road.line, max(at - 1, 0), min(at + 1, length))[[0, -1]]
@@ -128,7 +134,7 @@ def _pillars(w, d, tree, out, blocked):
         if top - low < 2.2 or not len(home) or blocked(mid[:1], mid[1:])[0]:
             continue
         side = np.array((-f[1], f[0]))
-        thick = 0.7 if d.road.drivable else 0.3
+        thick = 0.7 if d.solid else 0.3
         c = [mid + side * wide * i + f * thick * j for i, j in ((-1, -1), (-1, 1), (1, 1), (1, -1))]
         c = c[::-1]
         for p, q in zip(c, c[1:] + c[:1]):

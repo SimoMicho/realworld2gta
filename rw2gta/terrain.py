@@ -14,8 +14,8 @@ from shapely.ops import unary_union
 from .world import STREETS, World, _polys, split_road
 
 STEP = 2.5                   # grid spacing
-VERGE = 2.8                  # level strip beside a carriageway, covers the sidewalk
-BLEND = 10.0                 # distance over which a road embankment fades into the terrain
+VERGE = 5.5                  # level strip beside a street, covers the sidewalk
+BLEND = 8.0                  # distance over which a road embankment fades into the terrain
 SMOOTH = 14.0                # smoothing length of road profiles
 CLEARANCE = 5.6              # deck height above a road below; decks are ~0.8 thick
 CULVERT = 14.0               # narrower water is piped under roads instead of bridged
@@ -30,11 +30,13 @@ def grade(w: World) -> None:
     _cross_water(w)
     x, y = w.grid_points()
     pts = shapely.points(x.ravel(), y.ravel())
-    wet = shapely.contains_xy(w.water, x, y) if not w.water.is_empty else np.zeros(x.shape, bool)
-    shore = _distance(pts, [w.water.boundary] if not w.water.is_empty else [], 50.0)[1].reshape(x.shape)
+    inner = np.clip(x, 0.1 - w.half_w, w.half_w - 0.1), np.clip(y, 0.1 - w.half_h, w.half_h - 0.1)  # off the border
+    coast = lambda g: [g.boundary.difference(w.extent.boundary.buffer(0.2))]
+    wet = shapely.contains_xy(w.water, *inner) if not w.water.is_empty else np.zeros(x.shape, bool)
+    shore = _distance(pts, coast(w.water) if not w.water.is_empty else [], 50.0)[1].reshape(x.shape)
     lakes = shapely.union_all([p for p, _ in w.lakes]) if w.lakes else Polygon()
-    in_lake = shapely.contains_xy(lakes, x, y) if w.lakes else np.zeros(x.shape, bool)
-    lake_shore = _distance(pts, [lakes.boundary] if w.lakes else [], 50.0)[1].reshape(x.shape)
+    in_lake = shapely.contains_xy(lakes, *inner) if w.lakes else np.zeros(x.shape, bool)
+    lake_shore = _distance(pts, coast(lakes) if w.lakes else [], 50.0)[1].reshape(x.shape)
 
     # dry ground never dips below the sea or a lake next to it
     beach = _distance(pts, [a.poly for a in w.areas if a.cls in SOFT_SHORE], 0.01)[1].reshape(x.shape) < 1
@@ -207,6 +209,7 @@ def _lift(w, roads, start, node, z):
     low = [k for k, r in enumerate(roads) if r.drivable and not r.bridge]
     lines = [LineString(r.line) for r in roads]
     tree = shapely.STRtree([lines[k] for k in low])
+    joints = lambda r: {c for c, _ in r.connectors}
     ids = lambda k: node[start[k]:start[k] + len(roads[k].line)]
     for k, r in enumerate(roads):
         if not r.bridge or r.level < 0:
@@ -218,6 +221,8 @@ def _lift(w, roads, start, node, z):
                 here, there = lines[k].project(p.centroid), lines[low[q]].project(p.centroid)
                 if min(here, lines[k].length - here) < 3 or other.level >= r.level:
                     continue
+                if joints(r) & joints(other):                  # they meet on the deck
+                    continue
                 gap = np.interp(here, at, z[ids(k)]) - np.interp(there, _stations(other.line), z[ids(low[q])])
                 over = np.abs(at - here) < max(other.width / 2 + 2, 6)
                 need[over] = np.maximum(need[over], CLEARANCE - gap)
@@ -225,7 +230,7 @@ def _lift(w, roads, start, node, z):
         wet = shapely.contains(w.water, pts)
         if wet.any():
             level = w.sample(w.water_z, *r.line.T)
-            clear = 1.6 + np.minimum(3.0, 0.06 * shapely.distance(w.water.boundary, pts)) + np.nan_to_num(level)
+            clear = 1.6 + np.minimum(2.4, 0.045 * shapely.distance(w.water.boundary, pts)) + np.nan_to_num(level)
             need = np.where(wet, np.maximum(need, clear - z[ids(k)]), need)
         np.maximum.at(lift, ids(k), np.minimum(need, 7.0))
     return lift
@@ -235,7 +240,7 @@ def _stations(line):
     return np.concatenate(([0], np.cumsum(np.hypot(*np.diff(line, axis=0).T))))
 
 
-def _spread(lift, i, j, ln, slope=0.07):
+def _spread(lift, i, j, ln, slope=0.05):
     """Carry a lift into the approach roads as ramps."""
     for _ in range(80):
         before = lift.copy()
@@ -249,15 +254,16 @@ def _spread(lift, i, j, ln, slope=0.07):
 # ---------------------------------------------------------------- grid
 
 def _corridors(w: World, x, y):
-    """Cut and fill the grid to the road profiles. Returns the distance to the nearest carriageway edge."""
+    """Cut and fill the grid to the road profiles. Returns the distance to the nearest road's level strip."""
     roads = [r for r in w.roads if r.z is not None and not r.bridge]
     if not roads:
         return np.full(x.shape, np.inf)
     a, b = (np.concatenate([np.column_stack((r.line, r.z))[s] for r in roads]) for s in (slice(None, -1), slice(1, None)))
-    half = np.concatenate([np.full(len(r.line) - 1, r.width / 2) for r in roads])
+    half, verge = (np.repeat(v, [len(r.line) - 1 for r in roads]) for v in (
+        [r.width / 2 for r in roads], [VERGE if r.cls in STREETS else 2.5 for r in roads]))
     top, bottom, near = np.zeros(x.size), np.zeros(x.size), np.full(x.size, np.inf)
     ny, nx = x.shape
-    reach = half + VERGE + BLEND
+    reach = half + verge + BLEND
     # rasterise each segment's neighbourhood; chunks of equal window size are vectorised
     lo = np.minimum(a[:, :2], b[:, :2]) - reach[:, None]
     i0 = np.floor((lo + (w.half_w, w.half_h)) / w.dem_step).astype(int)
@@ -271,20 +277,21 @@ def _corridors(w: World, x, y):
         t = ((px - a[s, :1]) * d[:, :1] + (py - a[s, 1:2]) * d[:, 1:2]) / np.maximum((d[:, :2] ** 2).sum(1), 1e-9)[:, None]
         t = np.clip(t, 0, 1)
         e = np.hypot(px - a[s, :1] - t * d[:, :1], py - a[s, 1:2] - t * d[:, 1:2]) - half[s, None]
-        ok = (e < VERGE + BLEND) & (col >= 0) & (col < nx) & (row >= 0) & (row < ny)
+        gap = e - verge[s, None]
+        ok = (gap < BLEND) & (col >= 0) & (col < nx) & (row >= 0) & (row < ny)
         cell = (row * nx + col)[ok]
         weight = (np.maximum(e[ok], 0) + 0.5) ** -4.0
         top += np.bincount(cell, weight * (a[s, 2:] + t * d[:, 2:])[ok], x.size)
         bottom += np.bincount(cell, weight, x.size)
-        np.minimum.at(near, cell, e[ok])
-    f = np.clip((near - VERGE) / BLEND, 0, 1)
+        np.minimum.at(near, cell, gap[ok])
+    f = np.clip(near / BLEND, 0, 1)
     alpha = np.where(bottom > 0, 1 - f * f * (3 - 2 * f), 0.0)
     road_z = np.where(bottom > 0, top / np.maximum(bottom, 1e-12), 0)
     w.land = (w.land.ravel() * (1 - alpha) + road_z * alpha).reshape(x.shape)
     return near.reshape(x.shape)
 
 
-def _pads(w: World, pts, kerb) -> None:
+def _pads(w: World, pts, beyond) -> None:
     """Level the ground under and around each building, without touching roads."""
     if not w.buildings:
         return
@@ -293,5 +300,15 @@ def _pads(w: World, pts, kerb) -> None:
     n = len(w.buildings)
     pad = np.bincount(which[on], land[on], n) / np.maximum(np.bincount(which[on], minlength=n), 1)
     f = np.clip((dist - 3.6) / 3.4, 0, 1)
-    f = (1 - f) * np.clip((kerb.ravel() - VERGE) / 3, 0, 1)
-    w.land = (land + np.clip(pad[which] - land, -3.0, 3.0) * f).reshape(w.land.shape)
+    f = (1 - f) * np.clip(beyond.ravel() / 2.5 + 1, 0, 1)
+    land = (land + np.clip(pad[which] - land, -3.0, 3.0) * f).reshape(w.land.shape)
+    _relax(w, land, ((beyond.ravel() < 0) | on).reshape(land.shape))
+
+
+def _relax(w: World, land, fixed) -> None:
+    """Smooth the banks between roads and pads, which stay as they are."""
+    for _ in range(10):
+        p = np.pad(land, 1, mode="edge")
+        mean = (p[:-2, 1:-1] + p[2:, 1:-1] + p[1:-1, :-2] + p[1:-1, 2:]) / 4
+        land = np.where(fixed, land, 0.3 * land + 0.7 * mean)
+    w.land = land

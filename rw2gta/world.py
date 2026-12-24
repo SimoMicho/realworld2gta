@@ -53,6 +53,7 @@ class Road:
     tunnel: bool = False
     level: int = 0
     connectors: list[tuple[str, float]] = dataclasses.field(default_factory=list)
+    surface: str = ""            # paved, paving_stones, gravel, dirt, unpaved or empty
     z: np.ndarray | None = None  # (N,) kerb-top height along `line`, set by terrain.grade; the only height of a bridge
 
     @property
@@ -328,7 +329,7 @@ def load_vectors(w: World, cache: Path, release: str | None = None, progress=lam
             width *= 0.75
         base = Road(r["id"], np.asarray(geom(r).coords)[:, :2], c, float(width), max(1, round(width / 3.6)), oneway,
                     (r["names"] or {}).get("primary") or "", r["subclass"] or "",
-                    connectors=[(x["connector_id"], float(x["at"])) for x in r["connectors"] or []])
+                    surface=_rule(r["road_surface"], "value") or "", connectors=[(x["connector_id"], float(x["at"])) for x in r["connectors"] or []])
         w.roads += _split_by_rules(base, r["road_flags"], r["level_rules"])
 
     use = [a for a in w.areas if a.cls in ("industrial", "commercial", "retail", "residential")]

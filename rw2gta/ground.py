@@ -20,7 +20,7 @@ from .world import World
 
 CURB = 0.14
 CELL = 12.5
-SNAP = 0.005                 # noding precision
+SNAP = 0.02                  # noding precision; borders closer than this merge
 RAMP = 1.3                   # length of the dropped kerb in front of a driveway
 LAND, ROAD, BED, APRON = range(4)
 
@@ -38,7 +38,7 @@ BUSINESS = {"retail", "commercial", "industrial", "military", "railway"}
 MATERIAL = {
     "road": (8.0, "TARMAC"), "lot": (8.0, "TARMAC"), "parking": (2 * roads.AISLE, "TARMAC"), "sidewalk": (4.5, "CONCRETE_PAVEMENT"),
     "mark_white": (2.0, "TARMAC"), "mark_yellow": (2.0, "TARMAC"), "zebra": (1.2, "TARMAC"), "drive": (4.0, "CONCRETE"),
-    "paving": (4.0, "PAVING_SLAB"), "concrete": (6.0, "CONCRETE"), "grass": (8.0, "GRASS"), "forest": (7.0, "SOIL"),
+    "cobble": (4.0, "COBBLESTONE"), "paving": (4.0, "PAVING_SLAB"), "concrete": (6.0, "CONCRETE"), "grass": (8.0, "GRASS"), "forest": (7.0, "SOIL"),
     "dirt": (7.0, "DIRT_TRACK"), "sand": (7.0, "SAND_LOOSE"), "gravel": (5.0, "GRAVEL_SMALL"), "rock": (9.0, "ROCK"),
     "seabed": (10.0, "SAND_UNDERWATER"), "pool": (4.0, "CONCRETE"),
 }
@@ -125,7 +125,7 @@ class Strata:
 
 def _clean(g):
     """Polygonal part of a geometry or array of geometries, snapped to a fine grid."""
-    parts = shapely.get_parts(shapely.get_parts(shapely.set_precision(g, 0.01)))
+    parts = shapely.get_parts(shapely.get_parts(shapely.set_precision(g, SNAP)))
     return shapely.multipolygons(parts[(shapely.get_type_id(parts) == 3) & (shapely.area(parts) > 0.02)])
 
 
@@ -177,7 +177,7 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
     apron = drives.intersection(roadway.buffer(RAMP))
     walks = roads.sidewalks(w).difference(roadway)
     walks = unary_union([walks, roadway]).buffer(0.7, quad_segs=2).buffer(-0.7, quad_segs=2).simplify(0.12)  # no slits along kerbs
-    lots = _clean(lots.difference(walks))
+    lots = _clean([p for p in shapely.get_parts(lots.difference(walks)) if p.area > 45])
     paint, crossings = roads.markings(w, roadway)
     lined = {"grass": [], "forest": [], "dirt": [], "gravel": [], "sand": [], "paving": [], "concrete": [], "pool": []}
     for a in w.areas:
@@ -209,6 +209,9 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
     patches += inner
     cut = unary_union([p.geom for p in inner]) if inner else Polygon()
     left = _each(shapely.difference, left, cut)
+    stone, loose, stone_walks, stony = roads.by_surface(w)
+    claim(stone.intersection(roadway), "cobble", ROAD, angle=None)
+    claim(loose.intersection(roadway), "gravel", ROAD)
     claim(roadway, "road", ROAD)
     layers["road"] = roadway
     claim(feet, "concrete")
@@ -216,11 +219,15 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
     layers["parking"] = lots
     claim(apron, "drive", APRON)
     claim(drives, "drive")
+    layers["sidewalk"] = walks.intersection(land).difference(unary_union([feet, lots, drives]))
+    claim(walks if stony else walks.intersection(stone_walks), "paving", angle=None)
     claim(walks, "sidewalk", angle=None)
     claim(paths, "drive")
     claim(roads.trails(w), "gravel")
     for name, _ in COVER:
         claim(unary_union(lined[name]) if lined[name] else None, name)
+    narrow = _narrow(w, left, stony)
+    claim(narrow, "paving" if stony else "sidewalk", angle=None)
     yards, courts, business = _fill(w, left)
     claim(courts, "paving")
     claim(business, "lot")
@@ -238,6 +245,15 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
     return Strata(w, patches, roadway, decks)
 
 
+def _narrow(w: World, rest, everywhere):
+    """Strips under two metres wide along city buildings, where grass would look odd."""
+    rest = unary_union(rest)
+    thin = rest.difference(rest.buffer(-1.0, quad_segs=2).buffer(1.1, quad_segs=2))
+    walls = shapely.STRtree([b.poly for b in w.buildings if everywhere or b.kind not in ("house", "shed")])
+    parts = [p for p in shapely.get_parts(thin) if p.geom_type == "Polygon" and p.area > 0.3]
+    return unary_union([p for p in parts if len(walls.query(p, predicate="dwithin", distance=0.5))])
+
+
 def _fill(w: World, rest):
     """Split unmapped ground into yards, paved courts of dense blocks and business forecourts."""
     zones = [a.poly for a in w.areas if a.cls in BUSINESS]
@@ -253,7 +269,7 @@ def _fill(w: World, rest):
         inside = shapely.area(shapely.intersection([b.poly for b in built], hull)).sum() if built else 0
         share = inside / hull.area
         homely = sum(b.kind == "house" for b in built) > 0.6 * len(built)
-        if share > 0.42 or (p.area < 60 and share == 0 and not homes):
+        if share > (0.6 if homely else 0.42) or (p.area < 60 and share == 0 and not homes):
             courts.append(p)
         elif built and not homely and shapely.area(p.intersection(business)) > 0.4 * p.area:
             shops.append(p)
@@ -467,23 +483,22 @@ def _skirt(w, mb, p, q, zp, zq):
                            (xy[:, 1] > y1 - 0.01) * 1.0 - (xy[:, 1] < y0 + 0.01)))
     top = w.height(*xy.T) - CURB
     width = 25 + np.clip(top, 0, 90) * 1.6
-    wobble = 1 + 0.12 * np.sin(xy.sum(1) / 23.0) + 0.08 * np.sin(xy @ (0.11, -0.07))
+    wobble = 1 + 0.1 * np.sin(xy.sum(1) / 70.0) + 0.05 * np.sin(xy @ (0.031, -0.023))
     rings = [(xy, np.zeros(len(xy)))]
-    for f in (0.01, 0.15, 0.4, 0.7, 1.0):
-        rings.append((xy + out * (width * f * (wobble if f > 0.01 else 1))[:, None],
+    for f in (0.04, 0.15, 0.4, 0.7, 1.0):
+        rings.append((xy + out * (width * f * (wobble if f > 0.04 else 1))[:, None],
                       top + (-16 - top) * f * f * (3 - 2 * f)))
     m = len(xy)
     pos = np.concatenate([np.column_stack(r) for r in rings])
     ia, ib = inv.ravel()[:n], inv.ravel()[n:]
     for r in range(len(rings) - 1):
         a, b, c, d = ia + r * m, ib + r * m, ib + (r + 1) * m, ia + (r + 1) * m
-        tris = np.concatenate((np.column_stack((a, d, c)), np.column_stack((a, c, b))))
-        mean = pos[tris][:, :, 2].mean(1)
         quads = pos
         if r == 0:                                             # the innermost ring starts at the real edge heights
             quads = np.concatenate((pos, np.column_stack((p, zp)), np.column_stack((q, zq))))
             a, b = len(pos) + np.arange(n), len(pos) + n + np.arange(n)
-            tris = np.concatenate((np.column_stack((a, d, c)), np.column_stack((a, c, b))))
+        tris = np.concatenate((np.column_stack((a, d, c)), np.column_stack((a, c, b))))
+        mean = quads[tris][:, :, 2].mean(1)
         for mat, k in (("grass", mean > 2.5), ("sand", (mean <= 2.5) & (mean > -1.5)), ("seabed", mean <= -1.5)):
             if k.any():
                 idx, t = np.unique(tris[k], return_inverse=True)

@@ -129,15 +129,15 @@ def _zebra(r):
     return _mix(img, (218, 217, 210), (np.abs(y - 128) < 64) * np.clip(0.92 - 0.12 * band(r, 256, 12, 100), 0, 1))
 
 
-def _grass(r, base=(82, 98, 48), size=512):
+def _grass(r, base=(88, 104, 52), size=512):
     img = _paint(base, (band(r, size, 60, 250), 0.17), (band(r, size, 22, 70), 0.07))
     img = _mix(img, (126, 126, 70), np.clip(band(r, size, 50, 220) - 1.0, 0, 1) * 0.45)     # dry blades
     return _mix(img, (44, 58, 28), np.clip(band(r, size, 40, 160) - 1.1, 0, 1) * 0.5)
 
 
 def _forest(r):
-    img = _paint((86, 74, 50), (band(r, 512, 50, 250), 0.18), (band(r, 512, 20, 60), 0.07))
-    img = _mix(img, (128, 96, 54), np.clip(band(r, 512, 40, 130) - 0.9, 0, 1) * 0.6)        # leaf litter
+    img = _paint((80, 78, 48), (band(r, 512, 50, 250), 0.18), (band(r, 512, 20, 60), 0.07))
+    img = _mix(img, (118, 94, 56), np.clip(band(r, 512, 40, 130) - 1.0, 0, 1) * 0.5)        # leaf litter
     return _mix(img, (66, 82, 38), np.clip(band(r, 512, 24, 90) - 0.7, 0, 1) * 0.6)
 
 
@@ -180,6 +180,7 @@ GROUND = {
     "drive": lambda r: _slabs(r, 256, (150, 147, 140), 2, 2, 0.0, 2.5, 0.014, 0.035),
     "concrete": lambda r: _slabs(r, 256, (146, 143, 136), 2, 2, 0.0, 2, 0.016, 0.035),
     "paving": lambda r: _slabs(r, 512, (138, 131, 122), 16, 20, 0.5, 4, 0.07, 0.05, 0.6),
+    "cobble": lambda r: _slabs(r, 512, (112, 107, 102), 24, 24, 0.5, 4, 0.09, 0.06, 0.55),
     "wall": lambda r: _slabs(r, 256, (138, 132, 122), 4, 8, 0.5, 2.5, 0.06, 0.06, 0.6),
     "bridge": lambda r: _paint((152, 149, 142), (band(r, 256, 40, 128), 0.035), (band(r, 256, 12, 40), 0.015)),
     "curb": lambda r: _paint((174, 171, 163), (band(r, 256, 30, 128), 0.045)),

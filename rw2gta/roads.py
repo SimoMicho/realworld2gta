@@ -21,6 +21,8 @@ RANK = {"motorway": 6, "trunk": 5, "primary": 4, "secondary": 3, "tertiary": 2, 
         "living_street": 0}
 FOOT = {"footway", "pedestrian", "cycleway", "steps"}
 TRAIL = {"path", "track", "bridleway"}
+STONE = {"paving_stones", "cobblestone", "sett"}
+LOOSE = {"gravel", "dirt", "unpaved"}
 ZEBRA = 3.0                  # length of a crossing along the road
 AISLE = 8.3                  # half a parking module: half an aisle and one bay
 EMPTY = Polygon()
@@ -67,13 +69,20 @@ def _corridor(r: Road, extra=0.0):
     return LineString(r.line).buffer(r.width / 2 + extra, quad_segs=4)
 
 
+def by_surface(w: World):
+    """(stone, unpaved) carriageways and (stone) footways, and whether stone is the local habit for sidewalks."""
+    own = [r for r in w.roads if not r.tunnel and not r.bridge]
+    pick = lambda drivable, kinds: unary_union([_corridor(r, CORNER / 2 if drivable else 0.0) for r in own
+                                                if r.drivable == drivable and r.surface in kinds])
+    known = [r.surface in STONE for r in own if r.cls in STREETS and r.surface]
+    return pick(True, STONE), pick(True, LOOSE), pick(False, STONE), len(known) > 5 and sum(known) > 0.4 * len(known)
+
+
 def carriageways(w: World):
-    """(main streets, minor service roads) as polygons with rounded corners."""
+    """All carriageways as one polygon with rounded corners."""
     own = [r for r in w.roads if r.drivable and not r.tunnel and not r.bridge]
-    main = unary_union([_corridor(r) for r in own if r.cls != "service"])
-    minor = unary_union([_corridor(r) for r in own if r.cls == "service" and not _aisle(r) and r.subclass != "driveway"])
-    both = unary_union([main, minor]).buffer(CORNER, quad_segs=3).buffer(-CORNER, quad_segs=3)
-    return both.intersection(w.extent).simplify(0.12)
+    streets = unary_union([_corridor(r) for r in own if not _aisle(r) and r.subclass != "driveway"])
+    return streets.buffer(CORNER, quad_segs=3).buffer(-CORNER, quad_segs=3).intersection(w.extent).simplify(0.12)
 
 
 def sidewalks(w: World):
@@ -147,7 +156,7 @@ def markings(w: World, roadway) -> tuple[dict, list]:
     zebra = {k: [] for k in main}
     lines = {k: LineString(w.roads[k].line) for k in main}
     tree = shapely.STRtree([lines[k] for k in main])
-    signs = {c: shapely.points([(f.x, f.y) for f in w.features if f.cls == c]) for c in ("stop", "traffic_signals")}
+    signs = {c: np.array([shapely.Point(f.x, f.y) for f in w.features if f.cls == c], object) for c in ("stop", "traffic_signals")}
     near = lambda c, p, d: len(signs[c]) and shapely.dwithin(signs[c], p, d).any()
     busy = shapely.STRtree([a.poly for a in w.areas if a.cls in ("retail", "commercial")])
     for f in w.roads:
@@ -317,7 +326,7 @@ def driveways(w: World, roadway, footprints):
         if not len(near):
             continue
         k = int(near[0])
-        wall, kerb = shapely.get_coordinates(b.poly.centroid)[0], None
+        wall = shapely.get_coordinates(b.poly.centroid)[0]
         kerb = shapely.get_coordinates(streets[k].interpolate(streets[k].project(b.poly.centroid)))[0]
         d = kerb - wall
         reach = np.hypot(*d)
@@ -335,8 +344,10 @@ def driveways(w: World, roadway, footprints):
             clear = not any(j != i for j in houses.query(band.buffer(0.3), predicate="intersects"))
             return band.difference(b.poly) if clear else None
 
-        paths.append(lane(0.0, 1.3))
-        if gap > 4.5 and hi - lo > 6.5:
+        climb = abs(float(w.height(*(wall + d * (reach - gap - half[k])))) - float(w.height(*kerb))) / gap
+        if climb < 0.5:
+            paths.append(lane(0.0, 1.3))
+        if gap > 4.5 and hi - lo > 6.5 and climb < 0.25:
             first = hi - 1.7 if (i * 7919) % 2 else lo + 1.7
             drives.append(lane(first, 3.0) or lane(lo + hi - first, 3.0))
     drives, paths = (unary_union([g for g in v if g is not None]) for v in (drives, paths))
