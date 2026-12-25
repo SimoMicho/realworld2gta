@@ -125,6 +125,8 @@ def _generate(w, out: Path, name: str, progress) -> dict:
         santos.hide(stream, hidden)
     progress("Packing dlc.rpf", 0.9)
     path = write_pack(name, stream, out, hidden)
+    if hidden:
+        shutil.rmtree(hidden, ignore_errors=True)            # 17,000 small copies of what is inside the pack
     info = {"place": w.place, "lat": w.lat0, "lon": w.lon0, "size_m": [2 * w.half_w, 2 * w.half_h],
             "quality": w.options.name, "blocks": len(made), "reach": round(min(m.reach for m in made)),
             "spawn": spawn_point(w), "chart": [w.origin[0] + x0, w.origin[1] + y1, x1 - x0], "buildings": len(w.buildings),

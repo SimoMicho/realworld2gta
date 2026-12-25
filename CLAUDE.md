@@ -157,13 +157,15 @@ flicker, at about 450 to 900 m? (3) Frames per second and memory in the middle a
 west and south edge)? (5) Does the F10 map show (its picture is 4096 points wide above 2.1 km)? (6) The name signs, which have their own texture files per block.
 If models are missing, suspect the number of models in the one .ytyp (about 7000 files at 3.6 km).
 
-**In the place of Los Santos (`santos.py`, after 0.7.0, not seen in the game):** VLAD chose this on 25 December for a square about as large as GTA's own map (given as
+**In the place of Los Santos (`santos.py`, after 0.7.0, seen in the game once with a 900 m map on 25 December: city and mountains gone, the stadium left):** VLAD chose this on 25 December for a square about as large as GTA's own map (given as
 75.8 km2 with its water), knowing that it is risky and may not work. The sea east of Los Santos holds 3.6 km at most (`santos.BESIDE`): the traffic grid ends at 8192 and the city begins
 at about 4300 (from memory). Larger maps, up to 8.4 km (`blocks.LARGEST`), lie around (1500, 1500) instead: `w.origin`, `w.alone`; the option `alone` does the same for a small map, for tests.
 
-- `santos.hide` adds 17,500 empty files (8 MB, 6 s) to the pack of the map, named like the placements, collision, walking mesh and paths of Los Santos in story mode. The last
-  pack should win, as it does with Rockstar's own patches; assumed for ours. No file of the game changes. Only the names ship (`assets/index/santos.txt.xz`, 21 KB,
-  `tools/index_santos.py` makes it from the output of `devtools/vanilla/map_files.py`). Files of GTA Online are left out on purpose: they would be new names for story mode.
+- `santos.hide` adds 17,500 empty files (8 MB, 6 s) to the pack of the map, named like the placements, collision, walking mesh and paths of Los Santos in story mode. The game
+  takes ours only if the archive is marked `overlay` and the pack has a lower `order` than Rockstar's patches (0; with 90 every patched district stayed). `loadCompletely`,
+  `locked`, `$level` conditions and `filesToInvalidate` changed nothing. A pack with sets in GROUP_EARLY_ON, GROUP_STARTUP and GROUP_POST_DLC_PATCH hung before the menu. No file of the game changes. Only the names ship (`assets/index/santos.txt.xz`, 21 KB,
+  `tools/index_santos.py` makes it from the output of `devtools/vanilla/map_files.py`). The stadium stayed because `map_files.py` skipped
+  names with "ped" (sanpedro); fixed, not seen yet. Files of GTA Online are left out on purpose: they would be new names for story mode.
 - `game._water` puts a copy of common.rpf into `mods`, whose water.xml is nothing but sea at z = 0. Removing the map, or installing a small one, deletes the copy, or puts the old
   list back if another mod had its own common.rpf. Alternative without that copy: native `LOAD_GLOBAL_WATER_FILE(1)`, the sea of Cayo Perico; not tried.
 - The plugin reads the line `alone`: it holds the player in the air at the start, takes them to the map by itself, and again after a death, an arrest or a fall below z = -40. F9 leads
