@@ -35,7 +35,7 @@ Generated maps are stored in `%LocalAppData%\RealWorld2GTA`.
 |---|---|
 | Map data | `overture.py`, `osm.py`, `world.py` |
 | Ground, streets, water, bridges | `terrain.py`, `ground.py`, `lanes.py`, `junctions.py`, `roads.py`, `signs.py`, `bridges.py`, `textures.py` |
-| Climate, plants, yards | `raster.py` (satellite rasters), `climate.py`, `nature.py`, `gardens.py`, `grass.py` |
+| Climate, plants, yards | `raster.py` (satellite rasters), `climate.py`, `nature.py`, `drylands.py` (deserts, steppes, scrub), `satellite.py` (ground colours), `gardens.py`, `grass.py` |
 | Buildings | `styles.py`, `plans.py`, `elevations.py`, `roofs.py`, `facades.py`, `buildings.py`, `supports.py` |
 | Real building data | `places.py` (businesses), `special.py` (gas stations, tanks and more), `lidar.py`, `measured.py`, `openbuildings.py`, `aerial.py`, `panorama.py`, `streets.py` |
 | Rooms one can enter | `rooms.py` |
@@ -57,6 +57,7 @@ Vlaanderen, basemap.at, GSI Japan, Geoportal Berlin, Bayerische Vermessungsverwa
 street photos of the Panoramax contributors (CC BY-SA 4.0 and Licence Ouverte 2.0). No photo becomes part of a map. Elevation: Terrain Tiles (Mapzen/Tilezen)
 and, where those are coarse, Copernicus DEM GLO-30 (© DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by
 the European Union and ESA; all rights reserved). Tree heights: Meta and World Resources Institute (CC BY 4.0). Land cover: © ESA WorldCover project 2021,
-contains modified Copernicus Sentinel data (2021) processed by the ESA WorldCover consortium (CC BY 4.0). Climate zones: Rubel et al. 2017.
+contains modified Copernicus Sentinel data (2021) processed by the ESA WorldCover consortium (CC BY 4.0). Ground colours of dry places: contains
+modified Copernicus Sentinel data (2023, 2024). Climate zones: Rubel et al. 2017.
 Place search: Nominatim. If you share a map, keep this attribution. Bundled software is listed in [LICENSES.md](LICENSES.md).
 No Rockstar files are included or copied; trees and street furniture are placed by name and come from your own game.

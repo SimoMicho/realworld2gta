@@ -270,7 +270,7 @@ def _crown(base, dark):
 
 
 GROUND = {
-    "y_leaves": _crown((60, 76, 36), (24, 33, 16)), "y_needles": _crown((36, 50, 30), (15, 23, 14)), "y_snowy": _crown((190, 200, 208), (52, 66, 58)),
+    "y_leaves": _crown((52, 68, 32), (15, 22, 11)), "y_shrub": _crown((84, 88, 52), (40, 42, 26)), "y_needles": _crown((36, 50, 30), (15, 23, 14)), "y_snowy": _crown((190, 200, 208), (52, 66, 58)),
     "y_fence": _fence, "y_hedge": _hedge,
     "road": _road, "lot": _lot, "parking": _bays, "zebra": _zebra,
     "mark_white": _mark((216, 215, 208)), "mark_yellow": _mark((206, 160, 44)),

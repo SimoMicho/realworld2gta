@@ -128,6 +128,7 @@ def _generate(w, out: Path, name: str, progress) -> dict:
                               "by the European Union and ESA; all rights reserved. " if w.copernicus else "")
                            + ("Tree heights: Meta and World Resources Institute (CC BY 4.0). " if w.canopy else "")
                            + ("Land cover: ESA WorldCover 2021, contains modified Copernicus Sentinel data (CC BY 4.0). " if w.landcover else "")
+                           + ("Ground colours: contains modified Copernicus Sentinel data. " if getattr(w, "tones", None) else "")
                            + "Climate zones: Rubel et al. 2017."
                            + (" Colours measured in: " + "; ".join(dict.fromkeys(w.credits)) + "." if w.credits else "")}
     if -125 < w.lon0 < -66 and 24 < w.lat0 < 50 or -8 < w.lon0 < 2 and 50 < w.lat0 < 61:           # USA, Great Britain

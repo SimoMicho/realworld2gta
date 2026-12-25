@@ -11,7 +11,7 @@ from shapely.geometry import box
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from rw2gta import climate, gardens, ground, nature, pipeline, props, raster, traffic, world  # noqa: E402
+from rw2gta import climate, drylands, gardens, grass, ground, nature, pipeline, props, raster, satellite, traffic, world  # noqa: E402
 import test_ground as base  # noqa: E402
 
 TOWNS = {"Chicago": (42.06, -87.98, "cold"), "Paris": (48.85, 2.35, "mild"), "Abu Dhabi": (24.47, 54.37, "desert"), "Manaus": (-3.1, -60.02, "jungle"),
@@ -210,13 +210,52 @@ def test_no_trees_in_the_arctic():
     assert not [i for i in props.place(w, traffic.Graph(w)).items if props.MODELS[i[0]].kind == "tree"]
 
 
-def test_far_trees_are_ragged():
-    for make in (nature._fir, nature._crown):
-        v, t, n = make(np.random.default_rng(1))
-        assert len(t) <= 48 and 0.85 < v[:, 2].max() <= 1.1 and t.max() < len(v) == len(n)
-        a, b, c = v[t].transpose(1, 0, 2)
-        side = np.cross(b - a, c - a)
-        assert (np.einsum("ij,ij->i", side, n[t].mean(1)) > 0).mean() > 0.95      # faces look outwards
+def test_far_shapes():
+    for name, (_, make) in nature.SHAPES.items():
+        for seed in range(5):
+            v, t, n = make(np.random.default_rng(seed))
+            assert len(t) <= 100 and 0.8 < v[:, 2].max() <= 1.2 and t.max() < len(v) == len(n), name
+            if name in ("fir", "snowy", "shrub", "cactus"):  # closed shapes: faces look outwards
+                a, b, c = v[t].transpose(1, 0, 2)
+                assert (np.einsum("ij,ij->i", np.cross(b - a, c - a), n[t].mean(1)) > 0).mean() > 0.93, name
+    known = {"prop_palm_fan_03_c": "fan", "prop_palm_med_01b": "palm", "prop_tree_oak_01": "crown", "prop_tree_pine_01": "fir", "prop_cactus_01e": "cactus"}
+    assert all(nature._shape(props.MODELS[m].kind, m) == k for m, k in known.items())
+
+
+REGIONS = {(32.29, -111.03): "Sonoran desert", (35.01, -115.47): "Mojave desert", (30.31, -104.02): "Chihuahuan desert", (39.5, -117.07): "sagebrush steppe",
+           (-22.91, -68.2): "Atacama and Altiplano", (31.08, -4.01): "Sahara and Arabia", (13.51, 2.11): "Sahel", (-25.24, 130.98): "Australian outback",
+           (-24.0, 21.9): "Kalahari and Karoo", (37.02, -2.43): "Mediterranean scrub", (43.57, 104.43): "deserts of Central Asia", (26.91, 70.91): "Thar desert",
+           (34.08, -118.7): "chaparral", (-2.33, 34.83): "savanna", (48.85, 2.35): None, (13.75, 100.5): None, (25.77, -80.19): None, (42.06, -87.98): None}
+
+
+def test_every_dry_region_has_its_plants():
+    for (lat, lon), name in REGIONS.items():
+        kind = drylands.community(climate.at(lat, lon))
+        assert (kind and kind.name) == name, (lat, lon, kind)
+        if kind:
+            assert all(m in props.MODELS for models, *_ in kind.big for m in models) and all(m in grass.SCRUB for m, _ in kind.small)
+    assert drylands.community(climate.at(39.5, -117.07, 1500, "winter")) is None
+
+
+def test_desert_lives_where_the_satellite_sees_it():
+    found = {}
+    for name, cover in (("scrub", 20), ("dunes", 60)):
+        w = town(lat=32.29, lon=-111.03)
+        w.canopy, w.landcover = None, raster.Picture(np.full((400, 400), cover, "u1"), lambda x: x + 200, lambda y: 200 - y)
+        ground.build(w, pipeline.tiles_for(w))
+        p = props.place(w, traffic.Graph(w))
+        found[name] = sum("creosote" in i[0] or "cactus" in i[0] for i in p.items), sum(map(len, drylands.small(w, np.random.default_rng(1)).values()))
+        for i in p.items:
+            if "creosote" in i[0]:
+                assert not w.layers["road"].contains(shapely.Point(i[1], i[2]))
+    assert found["scrub"][0] > 150 and found["scrub"][1] > 500 and found["dunes"][0] < found["scrub"][0] / 15, found
+
+
+def test_grid_squares():
+    assert [satellite.square(*q) for q in ((32.29, -111.03), (31.08, -4.01), (-25.24, 130.98), (60.39, 5.32))] == [
+        (12, "S", "VA"), (30, "R", "VV"), (52, "J", "FT"), (32, "V", "KN")]
+    east, north = satellite.utm(48.8584, 2.2945, 31)
+    assert abs(east - 448252) < 3 and abs(north - 5411955) < 3    # the Eiffel Tower
 
 
 def test_wilderness_without_roads():

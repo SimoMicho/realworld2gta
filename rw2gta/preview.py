@@ -7,6 +7,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from . import nature
+
 MAX_TRIANGLES = 2_500_000       # beyond this the distant version of the buildings is shown
 GREEN, DARK, SNOWY, METAL = "_leaves", "_needles", "_snowy", "_metal"
 COLOURS = {GREEN: (74, 104, 48), DARK: (44, 72, 44), SNOWY: (206, 214, 218), METAL: (86, 88, 90)}
@@ -27,13 +29,17 @@ def _solid(sections):
 ROUND = _solid([(0, .025), (.3, .025), (.32, .2), (.55, .32), (.8, .24), (1, .02)])
 CONE = _solid([(0, .02), (.12, .02), (.13, .2), (1, .005)])
 POLE = _solid([(0, .015), (1, .01)])
+SHAPES: dict = {}               # palms, shrubs and cacti as nature.far_trees draws them
 
 
 def _placed(w):
     """Simple stand-ins for the game's own trees and lamp posts."""
     groups: dict[str, list] = {}
     for kind, model, x, y, yaw, scale, height in getattr(w, "placed", ()):
-        if kind in ("tree", "bush"):
+        shape = nature._shape(kind, model)
+        if shape in ("palm", "fan", "shrub", "cactus"):
+            groups.setdefault(DARK if shape == "cactus" else GREEN, []).append((SHAPES.setdefault(shape, nature.SHAPES[shape][1](np.random.default_rng(1))[:2]), x, y, height * scale))
+        elif kind in ("tree", "bush"):
             conifer = any(k in model for k in ("cedar", "pine", "cypress", "snow"))
             groups.setdefault(SNOWY if "snow" in model else DARK if conifer else GREEN, []).append((CONE if conifer else ROUND, x, y, height * scale))
         elif kind in ("light", "signal", "pole"):

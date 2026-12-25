@@ -12,7 +12,7 @@ import numpy as np
 import shapely
 from shapely.geometry import Polygon
 
-from . import climate, raster
+from . import climate, drylands, raster, satellite
 from .world import _blur
 
 BUILT, TREES, SHRUBS, GRASS, CROPS, BARE, SNOW, WET, MANGROVE, MOSS = 50, 10, 20, 30, 40, 60, 70, 90, 95, 100
@@ -29,6 +29,14 @@ def fill(w, cache: Path) -> None:
             setattr(w, name, read(w, cache))
         except (OSError, ValueError) as error:               # nice to have, never a reason to fail
             print(f"no {name}:", error)
+    w.tones = {}
+    if drylands.community(climate.at(w.lat0, w.lon0)) is not None:          # open ground is most of the view there
+        try:
+            w.tones = satellite.tones(w, cache)
+            if climate.at(w.lat0, w.lon0).group == "savanna":              # green, golden or burnt black, as the season has it
+                w.tones.pop("low", None)
+        except (OSError, ValueError, raster.Missing) as error:
+            print("no satellite picture:", error)
 
 
 def _cells(mask, xs, ys, step):
@@ -214,6 +222,8 @@ def litter(w, p, rng, most=1600) -> int:
     low = climate.palette(c)["under"]
     rules = (("rock", 13.0, 0.35, BOULDERS + STONES), ("gravel", 15.0, 0.25, STONES + BOULDERS[2:3]), ("moss", 15.0, 0.25, STONES), ("snow", 40.0, 0.25, BOULDERS),
              ("scrub", 11.0, 0.35, low * 3 + STONES), ("desert", 14.0, 0.33, low * 3 + STONES), ("forest", 24.0, 0.2, WOOD))
+    if drylands.community(c) is not None:                    # there `drylands` has put down plants and stones
+        rules = [r for r in rules if r[0] in ("rock", "forest", "snow", "moss")]
     spots = []
     for name, step, share, models in rules:
         area = w.layers.get(name)
@@ -253,27 +263,100 @@ def _fir(rng):
     return v, np.array(t), way / np.maximum(np.hypot(*way.T[:2])[:, None], 0.02) * (1, 1, 0) + (0, 0, 0.45)
 
 
+def _both(v, t, n):
+    """Faces for both sides, for leaves without thickness."""
+    return np.concatenate((v, v)), np.concatenate((t, t[:, ::-1] + len(v))), np.concatenate((n, n))
+
+
+def _join(parts):
+    at = np.cumsum([0] + [len(v) for v, _, _ in parts])
+    return np.concatenate([p[0] for p in parts]), np.concatenate([p[1] + k for p, k in zip(parts, at)]), np.concatenate([p[2] for p in parts])
+
+
+def _lump(rng, centre, wide, high, sides=5):
+    """A dented ball of leaves."""
+    rows, a = ((-0.9, 0.35), (-0.25, 1.0), (0.45, 0.85)), np.arange(sides) * 2 * np.pi / sides
+    v = [(math.cos(k + rng.uniform(-0.25, 0.25)) * r * f, math.sin(k + rng.uniform(-0.25, 0.25)) * r * f, z + rng.uniform(-0.16, 0.16))
+         for z, r in rows for k, f in zip(a, rng.uniform(0.75, 1.25, sides))] + [(rng.uniform(-0.2, 0.2), rng.uniform(-0.2, 0.2), 1.0)]
+    v = np.array(v) * (wide, wide, high)
+    t = [q for row in (0, sides) for i in range(sides) for q in ((row + i, row + (i + 1) % sides, row + sides + i),
+                                                                 (row + (i + 1) % sides, row + sides + (i + 1) % sides, row + sides + i))]
+    t += [(2 * sides + i, 2 * sides + (i + 1) % sides, 3 * sides) for i in range(sides)]
+    n = v / (wide, wide, high)
+    return v + centre, np.array(t), n
+
+
 def _crown(rng):
-    """The same for a broad-leaved tree: a lumpy crown on nothing."""
-    rows = np.array([(0.2, 0.08), (0.36, 0.3), (0.6, 0.36), (0.83, 0.24), (1.0, 0.05)])
-    a = np.arange(6) * 2 * np.pi / 6
-    r = rows[:, 1:] * rng.uniform(0.7, 1.25, (5, 6)) * rng.uniform(0.85, 1.1)
-    z = rows[:, :1] + rng.uniform(-0.06, 0.06, (5, 6)) * [[0.5], [1], [1], [1], [0.3]]
-    turn = a + rng.uniform(-0.25, 0.25, (5, 6))
-    v = np.stack((np.cos(turn) * r, np.sin(turn) * r, z), -1).reshape(-1, 3)
-    t = [q for row in range(0, 24, 6) for i in range(6) for q in ((row + i, row + (i + 1) % 6, row + 6 + i), (row + (i + 1) % 6, row + 6 + (i + 1) % 6, row + 6 + i))]
-    return v, np.array(t), v * (1, 1, 0.8) - (0, 0, 0.42)
+    """A broad-leaved tree from afar: some lumps of leaves beside and above each other, with twigs sticking out."""
+    turn, parts = rng.uniform(0, 6), [_lump(rng, (0, 0, 0.7), 0.27, 0.3)]
+    for k in range(2):
+        a = turn + k * math.pi + rng.uniform(-0.6, 0.6)
+        parts.append(_lump(rng, (math.cos(a) * 0.2, math.sin(a) * 0.2, rng.uniform(0.46, 0.6)), rng.uniform(0.2, 0.27), rng.uniform(0.17, 0.23)))
+    a, up = rng.uniform(0, 2 * np.pi, 9), rng.uniform(-0.3, 1.2, 9)
+    way = np.column_stack((np.cos(a) * np.cos(up), np.sin(a) * np.cos(up), np.sin(up)))
+    base, side = np.array((0, 0, 0.62)) + way * (0.27, 0.27, 0.24), np.column_stack((-np.sin(a), np.cos(a), np.zeros(9))) * 0.07
+    v = np.stack((base - side, base + side + (0, 0, 0.03), base + way * rng.uniform(0.09, 0.17, (9, 1)) + rng.uniform(-0.03, 0.03, (9, 3))), 1)
+    parts.append(_both(v.reshape(-1, 3), np.arange(27).reshape(9, 3), np.repeat(way, 3, 0)))
+    return _join(parts)
+
+
+def _palm(rng, wide=0.42, sag=0.2):
+    """A bare trunk and a tuft of hanging leaves."""
+    lean, top = rng.uniform(-0.05, 0.05, 2), 0.86
+    a = np.arange(3) * 2 * np.pi / 3
+    ring = np.column_stack((np.cos(a), np.sin(a), np.zeros(3)))
+    trunk = (np.concatenate((ring * 0.022, ring * 0.015 + (*lean, top))), np.array([q for i in range(3) for q in ((i, (i + 1) % 3, i + 3), ((i + 1) % 3, (i + 1) % 3 + 3, i + 3))]),
+             np.concatenate((ring, ring)))
+    a = np.arange(9) * 2 * np.pi / 9 + rng.uniform(-0.25, 0.25, 9)
+    rise, far = rng.uniform(-0.05, 0.14, 9), wide * rng.uniform(0.8, 1.15, 9)
+    out, side = np.column_stack((np.cos(a), np.sin(a), np.zeros(9))), np.column_stack((-np.sin(a), np.cos(a), np.zeros(9))) * wide * 0.17
+    start = np.tile((*lean, top), (9, 1))
+    middle = start + out * far[:, None] * 0.55 + np.column_stack((np.zeros((9, 2)), rise + 0.03))
+    tip = start + out * far[:, None] + np.column_stack((np.zeros((9, 2)), rise - sag))
+    v = np.stack((start, middle - side, middle + side, tip), 1).reshape(-1, 3)
+    t = np.array([q for i in range(0, 36, 4) for q in ((i, i + 1, i + 2), (i + 1, i + 3, i + 2))])
+    return _join([trunk, _both(v, t, np.repeat(out * 0.5 + (0, 0, 0.8), 4, 0))])
+
+
+def _shrub(rng):
+    v, t, n = _lump(rng, (0, 0, 0.45), 0.8, 0.55)
+    return v, t, n * (1, 1, 0.8) + (0, 0, 0.3)
+
+
+def _cactus(rng):
+    """A column with two arms."""
+    def post(x, y, low, high, r):
+        a = np.arange(4) * np.pi / 2
+        ring = np.column_stack((np.cos(a), np.sin(a), np.zeros(4)))
+        return (np.concatenate((ring * r + (x, y, low), ring * r * 0.8 + (x, y, high))), np.array([q for i in range(4) for q in ((i, (i + 1) % 4, i + 4), ((i + 1) % 4, (i + 1) % 4 + 4, i + 4))]
+                                                                                             + [(4, 5, 6), (4, 6, 7)]), np.concatenate((ring, ring + (0, 0, 0.5))))
+    a = rng.uniform(0, 6)
+    c, s = math.cos(a) * 0.15, math.sin(a) * 0.15
+    return _join([post(0, 0, 0, 1, 0.045), post(c, s, rng.uniform(0.35, 0.5), rng.uniform(0.65, 0.9), 0.035), post(-c, -s, rng.uniform(0.3, 0.45), rng.uniform(0.55, 0.8), 0.035)])
+
+
+SHAPES = {"fir": ("y_needles", _fir), "snowy": ("y_snowy", _fir), "crown": ("y_leaves", _crown), "palm": ("y_leaves", _palm),
+          "fan": ("y_leaves", lambda rng: _palm(rng, 0.17, 0.1)), "shrub": ("y_shrub", _shrub), "cactus": ("y_needles", _cactus)}
+
+
+def _shape(kind: str, model: str) -> str | None:
+    """Which simple shape stands for a model beyond the distance at which the game stops drawing it."""
+    if kind == "bush":
+        return "shrub" if "creosote" in model else "cactus" if "cactus_01" in model else None
+    if kind != "tree" or "dead" in model:
+        return None
+    return ("snowy" if "snow" in model else "fan" if "palm_fan" in model else "palm" if "palm" in model
+            else "fir" if any(k in model for k in NEEDLES) else "crown")
 
 
 def far_trees(w, tiles) -> list:
     """Simple crowns for each tile. The game stops drawing its own trees at about 200 m, which would leave mountains bald."""
     from .mesh import MeshBuilder
     out = [MeshBuilder() for _ in tiles]
-    trees = [(x, y, h * s, yaw, "y_snowy" if "snow" in m else "y_needles" if any(k in m for k in NEEDLES) else "y_leaves")
-             for kind, m, x, y, yaw, s, h in getattr(w, "placed", ()) if kind == "tree" and "dead" not in m]
+    trees = [(x, y, h * s, yaw, _shape(kind, m)) for kind, m, x, y, yaw, s, h in getattr(w, "placed", ()) if _shape(kind, m)]
     if not trees:
         return out
-    shapes = {mat: [(_fir if mat != "y_leaves" else _crown)(np.random.default_rng(n)) for n in range(5)] for mat in ("y_leaves", "y_needles", "y_snowy")}
+    shapes = {k: [make(np.random.default_rng(n)) for n in range(5)] for k, (_, make) in SHAPES.items()}
     xy = np.array([t[:2] for t in trees])
     z = w.surface(xy[:, 0], xy[:, 1])
     hit = shapely.STRtree(tiles).query(shapely.points(xy), predicate="intersects")
@@ -282,11 +365,11 @@ def far_trees(w, tiles) -> list:
     kinds = np.array([t[4] for t in trees])
     kind_of = np.arange(len(xy)) * 7 % 5
     for k in np.unique(tile[tile >= 0]):
-        for mat, one in ((mat, n) for mat in shapes for n in range(5)):
-            m = np.flatnonzero((tile == k) & (kinds == mat) & (kind_of == one))
+        for shape, one in ((k, n) for k in shapes for n in range(5)):
+            m = np.flatnonzero((tile == k) & (kinds == shape) & (kind_of == one))
             if not len(m):
                 continue
-            v, t, n = shapes[mat][one]
+            v, t, n = shapes[shape][one]
             high, turn = np.array([trees[i][2] for i in m]), np.array([trees[i][3] for i in m])
             c, s = np.cos(turn)[:, None], np.sin(turn)[:, None]
             spin = lambda q: np.stack((q[:, 0] * c - q[:, 1] * s, q[:, 0] * s + q[:, 1] * c, np.broadcast_to(q[:, 2], (len(m), len(q)))), -1)
@@ -294,5 +377,5 @@ def far_trees(w, tiles) -> list:
             round_ = np.arctan2(v[:, 1], v[:, 0]) / 3
             uv = np.dstack((round_ + turn[:, None], -v[None, :, 2] * high[:, None] / 5))
             tris = (t[None] + np.arange(len(m))[:, None, None] * len(v)).reshape(-1, 3)
-            out[k].add(mat, pos.reshape(-1, 3), uv.reshape(-1, 2), tris, normals=spin(n).reshape(-1, 3), color=(0.8, 0.02, 0.47, 1.0), collide=None)
+            out[k].add(SHAPES[shape][0], pos.reshape(-1, 3), uv.reshape(-1, 2), tris, normals=spin(n).reshape(-1, 3), color=(0.8, 0.02, 0.47, 1.0), collide=None)
     return out

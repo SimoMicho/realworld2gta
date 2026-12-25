@@ -83,7 +83,7 @@ windows, shops and signs, the F10 map with waypoint, route, directions, a new wa
 **Not seen in the game yet:** extra street lamps in narrow streets, date palms of oases, mapped signs in Helsinki, arctic, Shanghai,
 Istanbul, deep forests (Hallstatt `47.562 13.649`), mosques and temples, sports fields and pools close up.
 
-Known weak spots: Tucson is too bare (few cacti and bushes); far trees in the tropics are smooth cones; bridges are nearly black from below; a short yellow
+Known weak spots: bridges are nearly black from below; a short yellow
 stub is left where a turn lane begins.
 
 **Light at night (`night.py`):** lit windows, shop windows, signs and offices are pictures 3 cm before the dark ones with the shader
@@ -150,6 +150,14 @@ Rules for every place, nothing drawn by hand:
 - Places without streets, houses or trees work. Business areas out of reach of cars get no car park (Namche Bazaar once was one).
 
 Seen in the game: the Chicago suburb (summer and winter), Zermatt, Delhi, Merzouga, Ubud, Tucson. Not yet: arctic.
+
+**Dry places (`drylands.py`, `satellite.py`; after 0.6.5, only seen in the preview):** sixteen plant communities from Sonora to the Gobi, chosen by climate and place
+(`community`). Each lists big plants one by one and small ones for the grass batches, in plants per hectare of closed scrub. The land cover thins them: `life` is the
+share of green around, so dunes stay empty. The numbers come from general descriptions of these landscapes, not from counts. `satellite.tones` measures the colour of
+open ground in one clear Sentinel-2 day (red at Uluru, white pans in Botswana) and `climate.dress` applies it; without network the climate's colours stay. In savannas only
+bare soil is measured, because grass is green, golden or burnt there. Checked in the preview: Tucson `32.29 -111.03`, Mojave `35.01 -115.47`, Nevada, Marfa, Atacama, Merzouga,
+Uluru `-25.24 130.98`, Alice Springs, Kalahari `-26.8 20.7`, Gobi, Niamey, Serengeti, Almeria. Grass batches and the far shapes (`nature.SHAPES`: lumpy crowns, palms, shrubs,
+cacti) do not show in the preview, so look at them in the game first, with frames per second at Uluru (93,000 tufts on 600 m).
 `world._without_towers` finds the ground under downtowns: a stiff sheet over the map and 1200 m around it that holds on to open land and to rises
 which the buildings cannot explain. Compared with laser ground, using only the coarse survey: nine US downtowns 24 m off before, 2 m after (the Loop of
 Chicago 61 m, now 2 m); six cities it was not tuned on 4 m before, 2 m after. Scatter 3 to 4 m, single spots up to 20 m. Montmartre, Nob Hill and the

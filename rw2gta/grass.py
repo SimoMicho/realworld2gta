@@ -13,7 +13,7 @@ import shapely
 from fivefury import Vector3, Ymap
 from fivefury.ymap.grass import Aabb, GrassInstance
 
-from . import climate
+from . import climate, drylands
 from .traffic import cover
 
 # model: (share of the plants, size range, drawn up to, fades from)
@@ -22,6 +22,10 @@ LAWN = {"urbangrngrass_01": (0.86, (0.6, 1.2, 0.3), 50, 15.0), "urbangrnfrnds_01
 MOST_PLANTS = {"performance": 150_000, "balanced": 350_000, "high": 600_000}
 WILD = {"proc_grasses01": (0.55, (0.4, 0.8, 0.2), 100, 18.0), "urbanweeds01": (0.2, (0.5, 1.2, 0.3), 45, 15.0),
         "proc_grassfronds01": (0.25, (0.4, 0.8, 0.2), 30, 12.0)}
+# low plants of dry country: size range, drawn up to, fades from
+SCRUB = {**{n: (1.0, (0.6, 1.25, 0.3), 100, 60.0) for n in (drylands.BRITTLE, drylands.SAGE, drylands.BIGSAGE, drylands.BRUSH, drylands.LOW, drylands.DRYPLANT,
+                                                            drylands.LEAFY, drylands.LUPIN, drylands.LIZARD)},
+         **{n: (1.0, (0.45, 1.0, 0.3), 40, 22.0) for n in (drylands.STRAW, drylands.STRAW2)}, **{n: (1.0, (0.6, 1.6, 0.3), 40, 22.0) for n in drylands.PEBBLE}}
 DRY = {"proc_grasses01": (0.5, (0.3, 0.7, 0.2), 80, 18.0), "urbanweeds01": (0.5, (0.4, 0.9, 0.3), 45, 15.0)}
 STEP = {"performance": 1.6, "balanced": 1.15, "high": 0.95}      # metres between plants
 CELL, TILE = 160.0, 32.0        # size of a file and of a batch
@@ -50,6 +54,20 @@ def plant(w, surface):
              (WILD, "marsh", step * 1.3))
     if climate.of(w).winter:                                 # snow lies on it
         return []
+    if drylands.community(climate.of(w)) is not None:        # its own plants instead of green weeds
+        kinds = tuple(k for k in kinds if k[1] != "scrub")
+        found = drylands.small(w, rng)
+        most = MOST_PLANTS.get(w.options.name, 350_000) / 2
+        few = min(1.0, most / max(sum(map(len, found.values())), 1))
+        for model, q in found.items():
+            q = q[rng.random(len(q)) < few]
+            z = surface(q[:, 0], q[:, 1])
+            dx, dy = (surface(q[:, 0] + a, q[:, 1] + b) - z for a, b in ((0.4, 0), (0, 0.4)))
+            n = np.column_stack((-dx / 0.4, -dy / 0.4, np.ones(len(q))))
+            n /= np.linalg.norm(n, axis=1, keepdims=True)
+            k = np.maximum(np.abs(dx), np.abs(dy)) < 0.4
+            if k.any():
+                out.append((model, q[k], z[k], n[k], rng.random(k.sum()), 1 + rng.normal(0, 0.07, k.sum())))
     total = sum(cover(w, layer).area / apart ** 2 for _, layer, apart in kinds)
     thin = max(1.0, math.sqrt(total / MOST_PLANTS.get(w.options.name, 350_000)))        # whole valleys of meadow get fewer blades
     for names, layer, apart in kinds:
@@ -83,7 +101,7 @@ def plant(w, surface):
 
 def build(w, surface, origin, name: str) -> dict[str, bytes]:
     """Files `<name>_grass_XX.ymap`."""
-    groups, rules, cells = plant(w, surface), LAWN | DRY | WILD, {}
+    groups, rules, cells = plant(w, surface), LAWN | DRY | WILD | SCRUB, {}
     c = climate.of(w)
     tint = np.array(TINT) * (np.array(c.look[0]) / climate.BASE["grass"])          # yellower where summers are dry
     for model, q, z, n, size, tone in groups:
