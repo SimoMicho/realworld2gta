@@ -229,7 +229,7 @@ def write_pack(name: str, stream: Path, out: Path, hidden: Path | None = None) -
                 inner.file_path(f.name, RpfFileSource(f, kind))
             made.append(path.with_name(f"{title}.part"))
             inner.save(made[-1])
-            pack.platform_rpf(f"levels/gta5/{title}.rpf", RpfFileSource(made[-1], RpfSourceKind.RPF7), map_data=True, overlay=over)
+            pack.platform_rpf(f"levels/gta5/{title}.rpf", RpfFileSource(made[-1], RpfSourceKind.RPF7), map_data=True, overlay=bool(hidden))
         pack.ityp(f"%PLATFORM%/levels/gta5/{name}_types.ityp")  # loaded for good, so no _manifest.ymf is needed
         # Registered like Rockstar's own map patches (patchday27ng, dt_additions). A pack enabled in
         # GROUP_STARTUP loads its models, but the game never adds its placements and collision to the world.
