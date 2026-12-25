@@ -55,6 +55,8 @@ How it fits together:
   estimated from one screenshot: if plates float below the arm or cut through it, measure `prop_traffic_01a` and `01d` (`devtools/vanilla/model_sizes.py`).
 - `junctions._groups`: divided streets make two or four places in the map that are one crossing for a driver (`Junction.group`, `Arm.inner`). `middles` paves the square
   between four carriageways: it used to become a round slab of sidewalk (Arlington Heights Road and Central Road, `42.0665 -87.9799`), with stop lines around it.
+- A street that runs into a divided one at a slant (Kirchhoff into Central Road, `42.0666 -87.9836`) crosses its near half on a piece that is far from square to it. `_halves` now knows the halves
+  by the direction of their traffic, so both places are one crossing (up to 50 m apart), and every way in has its light; before, two of three were skipped as "between the halves". Not seen in the game yet.
 - `access.py`: the map data calls hospital ring roads and house drives alike "driveway". Only drives of houses stay slabs with the pavement running on; the others are roads
   (`tags["entrance"]`), named or signalled ones streets (`unclassified`), so their lights belong to a real crossing and work. Example: hospital on Central Road, `42.0668 -87.9912`.
 - `world._at_joints`: a street cut less than 1.5 m beside a junction lost an arm there: no stop line, broken lines, dead lights and cars that could not go on. Cuts now move onto the junction.
@@ -85,8 +87,8 @@ or in the Chicago suburb, where all signs come from Overture or from the rules.
 
 **Where to pick up (25 December, 17:10 UTC):** `claude/project-thread-pnsap4` holds everything: yards on property lines, access roads and street names on lights, large maps, Los Santos hidden.
 It is **not on `main`** (0.7.0); that needs VLAD's yes. VLAD generated 8.4 km with `APP 0.8.2-test` and the game crashed while loading: **more models than the game has room for** (see "How many models fit").
-Instead of generating again, `devtools/cut_map.py` cut the middle 6 km out of the finished map. It is installed in the game, both versions are in `MAPS` in the project folder. **Not started in the game yet.**
-Next: does 6 km load? If yes, `blocks.LARGEST` and the slider to 6000 and a proper 0.8.0. `APP 0.8.2-test` still offers 8.4 km (it differs from the branch in version, `LARGEST`, slider and the suburb preset in `app.js`).
+Instead of generating again, `devtools/cut_map.py` cut the middle 6 km out of the finished map. It is installed in the game, both versions are in `MAPS` in the project folder. **6 km loads, VLAD walked around it (25 December).**
+Version 0.8.3-test offers 6 km at most (`blocks.LARGEST`) and refuses to install older, larger maps. `APP 0.8.2-test` still offers 8.4 km (it differs from the branch in version, `LARGEST`, slider and the suburb preset in `app.js`).
 Nothing else of 0.8 but the hiding of Los Santos has been seen in the game.
 
 Version 0.7.0 (24 December 2026, evening) on `claude/project-thread-pnsap4`: large maps and room to turn. Also on `main`.
@@ -176,7 +178,7 @@ If models are missing, suspect the number of models in the one .ytyp (about 7000
 
 **In the place of Los Santos (`santos.py`, after 0.7.0, seen in the game once with a 900 m map on 25 December: city and mountains gone, the stadium left):** VLAD chose this on 25 December for a square about as large as GTA's own map (given as
 75.8 km2 with its water), knowing that it is risky and may not work. The sea east of Los Santos holds 3.6 km at most (`santos.BESIDE`): the traffic grid ends at 8192 and the city begins
-at about 4300 (from memory). Larger maps, up to 6 km (the app stops at `blocks.LARGEST` = 3.6 km until one was seen in the game), lie around (1500, 1500) instead: `w.origin`, `w.alone`; the option `alone` does the same for a small map, for tests.
+at about 4300 (from memory). Larger maps, up to 6 km (`blocks.LARGEST`), lie around (1500, 1500) instead: `w.origin`, `w.alone`; the option `alone` does the same for a small map, for tests.
 
 - `santos.hide` adds 17,500 empty files (8 MB, 6 s) to the pack of the map, named like the placements, collision, walking mesh and paths of Los Santos in story mode. The game
   takes ours only if the archive is marked `overlay` and the pack has a lower `order` than Rockstar's patches (0; with 90 every patched district stayed). `loadCompletely`,
@@ -185,6 +187,9 @@ at about 4300 (from memory). Larger maps, up to 6 km (the app stops at `blocks.L
   names with "ped" (sanpedro); fixed, not seen yet. Files of GTA Online are left out on purpose: they would be new names for story mode.
 - `game._water` puts a copy of common.rpf into `mods`, whose water.xml is nothing but sea at z = 0. Removing the map, or installing a small one, deletes the copy, or puts the old
   list back if another mod had its own common.rpf. Alternative without that copy: native `LOAD_GLOBAL_WATER_FILE(1)`, the sea of Cayo Perico; not tried.
+- `game._heights` writes the heights of the map into heightmap.dat, in the `mods` copies of update.rpf and common.rpf (`santos.heights`), and removing the map puts the old one back. Reason: VLAD's pictures of
+  25 December (ice cream shop near Kirchoff Road and Wilke Road) show the same wall once with all shadows and once with none, depending on the camera. The game most likely asks this file where shadows are needed, and it
+  still had the hills of Los Santos above a low map (cells of 50 m, x -4050 to 5100, y -4050 to 8400, z 0 to 816). **Not proven and not seen in the game.** It works with finished maps: install them again. If it does not help, the shader change at 300 m below was not the cause either.
 - The plugin reads the line `alone`: it holds the player in the air at the start, takes them to the map by itself, and again after a death, an arrest or a fall below z = -40. F9 leads
   to the starting point. Old trains, distant car lights and scenario people are off.
 
@@ -198,7 +203,7 @@ several packs, or a smaller size). Room in the game (gameconfig.xml): 10,020 .ym
 
 **How many models fit (25 December):** the table `DrawableStore` holds 81,000 `.ydr`. The game's own files had filled 56,284 of it when it opened the props of the online pack mpheist, our 25,076 came on
 top, and there the log ends. Story mode opens the parts of all online packs outside `GROUP_MAP`, about 64,700 models in the end, so about 16,000 are left for a map. A suburb has 130 per block: 6 km = 13,446.
-`blocks.FITS` (6000) and `MOST_MODELS` stop larger maps. Counted, not proven: the crash itself gives no message. Story mode uses 9775 `.ybn` of 14,700 and 7369 `.ymap` of 10,020 (6 km adds 1600 and 974).
+`blocks.LARGEST` (6000) and `MOST_MODELS` stop larger maps. 6 km then loaded in the game, which fits the count; the crash itself gives no message. Story mode uses 9775 `.ybn` of 14,700 and 7369 `.ymap` of 10,020 (6 km adds 1600 and 974).
 For more than 6 km: fewer files per block (one model of far trees per tile instead of four would save a third), or a larger `DrawableStore` in gameconfig.xml of our own copy of update.rpf. Neither was tried.
 `devtools/vanilla/stream_files.py` counts the files; OpenIV.log in the game folder shows in which order archives are opened and where it ended.
 
@@ -206,7 +211,7 @@ For more than 6 km: fewer files per block (one model of far trees per tile inste
 the game start? (2) Is Los Santos gone: models, distant models, invisible walls, lakes, street lights at night? Write down names of what is left. (3) Does the player arrive without
 pressing F9? (4) People and cars on the map? (5) After `game.uninstall`: is everything back? Then 4.5 km, then larger. `devtools/vanilla/pools.py` prints how many files the game has room for:
 compare DrawableStore, TxdStore, StaticBounds, MapDataStore and the archetypes with the counts of a large map.
-Not hidden, because no way was found yet: the names of the old districts and their gangs, sounds, scenario points (only switched off), heightmap.dat, the pause map.
+Not hidden, because no way was found yet: the names of the old districts and their gangs, sounds, scenario points (only switched off), the pause map.
 
 A script that generates maps above 800 m needs `if __name__ == "__main__":`, because each new process reads it again.
 

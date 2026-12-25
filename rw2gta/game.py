@@ -11,11 +11,13 @@ import subprocess
 from pathlib import Path
 
 from . import santos
+from .blocks import LARGEST
 from .rpfedit import Rpf
 
 NAME = "rw2gta"
 DLCLIST = "common/data/dlclist.xml"
 WATER = "data/levels/gta5/water.xml"
+HEIGHTS = "data/levels/gta5/heightmap.dat"      # in common.rpf, and a newer one in update.rpf below "common"
 ITEM = f"<Item>dlcpacks:/{NAME}/</Item>"
 NEEDS = {"ScriptHookV.dll": "ScriptHookV by Alexander Blade (dev-c.com)",
          "dinput8.dll": "the ASI Loader (OpenIV > Tools > ASI Manager)",
@@ -99,7 +101,7 @@ def _register(game: Path, on: bool, progress=lambda *_: None) -> None:
     rpf.replace(DLCLIST, text.encode("utf-8"))
 
 
-def _water(game: Path, on: bool, progress=lambda *_: None) -> None:
+def _water(game: Path, on: bool, progress=lambda *_: None, info: dict | None = None) -> None:
     """Sea instead of the game's lakes while a map lies in the place of Los Santos. The list of water is in common.rpf: a copy in "mods"
     gets the new one. Beside it lies what is needed to undo this: nothing but a note if the copy is ours, else the list it held before."""
     archive = game / "mods/common.rpf"
@@ -121,6 +123,26 @@ def _water(game: Path, on: bool, progress=lambda *_: None) -> None:
         _copy(game / "common.rpf", archive, progress, "Copying common.rpf into the mods folder")
     rpf = Rpf(archive)
     rpf.replace(WATER, santos.water(rpf.read(WATER).decode("utf-8-sig")).encode("utf-8"))
+    if ours.exists() and HEIGHTS in rpf.files():
+        rpf.replace(HEIGHTS, santos.heights(rpf.read(HEIGHTS), info or {}))
+
+
+def _heights(game: Path, info: dict | None) -> None:
+    """The heights of the map instead of the hills of Los Santos, see `santos.heights`. `None` brings back what was there before."""
+    archive, before = game / "mods/update/update.rpf", game / "mods/heightmap before RealWorld2GTA.dat"
+    if not archive.exists():
+        before.unlink(missing_ok=True)
+        return
+    rpf, path = Rpf(archive), "common/" + HEIGHTS
+    if before.exists():
+        if path in rpf.files():
+            rpf.replace(path, before.read_bytes())
+        before.unlink()
+    if info is not None and path in rpf.files():
+        old = rpf.read(path)
+        new = santos.heights(old, info)                      # first, so that a file of unknown form stops nothing halfway
+        before.write_bytes(old)
+        rpf.replace(path, new)
 
 
 def plugin_text(pack: Path, info: dict) -> str:
@@ -138,9 +160,12 @@ def plugin_text(pack: Path, info: dict) -> str:
 def install(game: Path, pack: Path, info: dict, progress=lambda *_: None) -> None:
     if running():
         raise RuntimeError("GTA V is running. Close the game first.")
+    if max(info.get("size_m", [0])) > LARGEST:
+        raise RuntimeError(f"This map is too large for the game, which would stop while loading. Generate it again with {LARGEST / 1000:g} km or less.")
     _copy(pack, game / f"mods/update/x64/dlcpacks/{NAME}/dlc.rpf", progress, "Copying the map")
     _register(game, True, progress)
-    _water(game, bool(info.get("alone")), progress)
+    _water(game, bool(info.get("alone")), progress, info)
+    _heights(game, info if info.get("alone") else None)
     shutil.copyfile(Path(__file__).parent / "assets/rw2gta.asi", game / "rw2gta.asi")
     (game / "rw2gta.txt").write_text(plugin_text(pack, info), "ascii", newline="\n")
     progress("Installed", 1.0)
@@ -151,5 +176,6 @@ def uninstall(game: Path) -> None:
         raise RuntimeError("GTA V is running. Close the game first.")
     _register(game, False)
     _water(game, False)
+    _heights(game, None)
     for f in (f"mods/update/x64/dlcpacks/{NAME}/dlc.rpf", "rw2gta.asi", "rw2gta.txt"):
         (game / f).unlink(missing_ok=True)

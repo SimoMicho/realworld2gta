@@ -49,7 +49,7 @@ def _private(w, group, joints, houses) -> bool:
     if any(r.oneway or r.name for r in group) or sum(LineString(r.line).length for r in group if len(r.line) > 1) > SLAB:
         return False
     own = {id(r) for r in group}
-    if len({key for r in group for key, _ in r.connectors if any(id(o) not in own for o in joints[key])}) > 1:
+    if len({key for r in group for key, _ in r.connectors if any(id(o) not in own for o in joints.get(key, ()))}) > 1:
         return False                                         # it leads from one road to another
     if not len(houses.geometries):
         return True

@@ -322,6 +322,29 @@ def test_divided_streets_cross():
     assert len({s[:2] for s in signs.plan(planned(w)) if isinstance(s[3], tuple)}) == 1      # one pole for all four
 
 
+def _slanted():
+    """A street that comes in at a slant and runs into a divided one, crossing its near half (Central and Kirchhoff Road)."""
+    w = crossing()
+    kind = dict(cls="secondary", oneway=True)
+    w.roads = [Road("w", np.array([(200.0, 6), (-15, 6), (-200, 6)]), width=8.2, lanes=2, name="Central Road", connectors=[("w0", 0.0), ("a", 215 / 400), ("w1", 1.0)], **kind),
+               Road("e", np.array([(-200.0, -6), (12, -6), (200, -6)]), width=8.2, lanes=2, name="Central Road", connectors=[("e0", 0.0), ("b", 0.53), ("e1", 1.0)], **kind),
+               Road("k", np.array([(-115.0, 100), (-15, 6)]), width=8.2, lanes=2, name="Kirchhoff Road", connectors=[("k0", 0.0), ("a", 1.0)], **kind),
+               Road("l", np.array([(-15.0, 6), (12, -6)]), width=6.2, lanes=1, name="Kirchhoff Road", connectors=[("a", 0.0), ("b", 1.0)], **kind)]
+    w.buildings, w.features = [], [Feature(-15, 6, "traffic_signals"), Feature(12, -6, "traffic_signals")]
+    lanes.assign(w)
+    return w
+
+
+def test_slanted_street_into_divided_one():
+    w = planned(_slanted())
+    found = junctions.find(w)
+    assert len(found) == 2 and len({j.group for j in found}) == 1 and all(j.signals for j in found)
+    assert {a.road.id for j in found for a in j.arms if a.inner} == {"l"}
+    lit = sorted(tuple(np.round(travel, 1)) for _, _, travel, _, _ in props.lights(w))
+    assert lit == [(-1.0, 0.0), (0.7, -0.7), (1.0, 0.0)], lit                              # a light for each way in, none for the piece between
+    assert roads.markings(w, w.layers["road"])[0]["mark_white"].intersection(shapely.box(-6, -4, 6, 3.5)).area < 0.1
+
+
 def test_roundabout_keeps_its_island():
     w = _divided()
     for r in w.roads:
@@ -374,6 +397,12 @@ def test_entrances_are_roads():
     w, r = _entrance(short, kind="civic", features=[Feature(100.5, 1, "traffic_signals")])
     assert r.cls == "unclassified" and [j.signals for j in junctions.find(w) if j.key == "gate"] == [True] and not w.midblock
     assert _entrance(short, kind="civic", features=[Feature(1, 1, "traffic_signals")])[1].cls == "service"        # those of the next crossing
+
+
+def test_driveway_in_a_tunnel():
+    w = crossing()
+    w.roads.append(Road("t", np.array([(60.0, 0), (60, 30)]), "service", 3.0, 1, False, subclass="driveway", tunnel=True, connectors=[("t0", 0.0), ("t1", 1.0)]))
+    access.settle(w)                                         # used to end the whole generation (London, Westminster)
 
 
 def test_cut_beside_a_junction():

@@ -8,7 +8,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fivefury import RpfArchive, Ymap, read_ybn, read_ynd, read_ynv  # noqa: E402
-from test_app import archive  # noqa: E402
+from fivefury.heightmap import build_heightmap_bytes, create_heightmap, read_heightmap  # noqa: E402
+from test_app import XML, archive  # noqa: E402
 from rw2gta import blocks, game, navmesh, santos, world  # noqa: E402
 from rw2gta.export import write_pack  # noqa: E402
 from rw2gta.rpfedit import Rpf  # noqa: E402
@@ -77,6 +78,45 @@ def test_water(_):
         raise AssertionError
     except ValueError:
         pass
+
+
+HILLS = build_heightmap_bytes(create_heightmap([[150.0] * 41] * 61, [[700.0] * 41] * 61, bounds=(-4000, -4000, 0, 4200, 8200, 816)))
+
+
+def test_heights(_):
+    info = {"chart": [-1500.0, 4500.0, 6000.0], "spawn": (1500, 1500, 20.0)}
+    for more, top in (({}, 140), ({"heights": [-4.0, 61.0]}, 61)):
+        old, new = read_heightmap(HILLS), read_heightmap(santos.heights(HILLS, info | more))
+        assert (new.columns, new.rows, new.bounds) == (old.columns, old.rows, old.bounds)
+        z = lambda v: old.bounds.min_z + v / 255 * (old.bounds.max_z - old.bounds.min_z)
+        at = lambda x, y: int((y + 4000) // 200) * 41 + int((x + 4000) // 200)
+        for x, y in ((-1450, -1450), (1500, 1500), (4100, 4450)):                 # down to the sea, just above the highest roof
+            assert new.minimum_cells[at(x, y)] == 0 and top <= z(new.maximum_cells[at(x, y)]) < top + 15
+        for x, y in ((-2100, 0), (0, 4900), (0, -3900)):
+            assert new.minimum_cells[at(x, y)] == new.maximum_cells[at(x, y)] == 0
+
+
+def test_heights_in_the_game(tmp):
+    root, pack, path = tmp / "gta", tmp / "dlc.rpf", "common/" + game.HEIGHTS
+    for file, inside in (("update/update.rpf", {game.DLCLIST: XML, path: HILLS}), ("common.rpf", {game.WATER: WATER.encode(), game.HEIGHTS: HILLS})):
+        a = RpfArchive.empty(Path(file).name)
+        for name, data in inside.items():
+            a.file(name, data)
+        (root / file).parent.mkdir(parents=True, exist_ok=True)
+        a.save(root / file)
+    (root / "GTA5.exe").write_bytes(b"")
+    pack.write_bytes(b"map")
+    game.running = lambda: False
+    big = {"spawn": (1, 2, 3), "alone": True, "chart": [-1500.0, 4500.0, 6000.0]}
+    now = lambda: Rpf(root / "mods/update/update.rpf").read(path)
+    for _ in range(2):
+        game.install(root, pack, big)
+        assert now() == Rpf(root / "mods/common.rpf").read(game.HEIGHTS) == santos.heights(HILLS, big)
+    game.install(root, pack, {"spawn": (1, 2, 3)})
+    assert now() == HILLS and not (root / "mods/common.rpf").exists()
+    game.install(root, pack, big)
+    game.uninstall(root)
+    assert now() == HILLS and not list((root / "mods").glob("*RealWorld2GTA*"))
 
 
 def test_install_and_remove(tmp):
