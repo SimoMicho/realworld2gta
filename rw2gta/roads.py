@@ -323,6 +323,7 @@ def markings(w: World, roadway) -> tuple[dict, list]:
     yellow = yellow_centre(w)
     number = {id(w.roads[k]): k for k in main}
     blocked = {k: [] for k in main}
+    left = {k: [] for k in main}                             # the same for the line on the left of one-way carriageways
     lines = {k: LineString(w.roads[k].line) for k in main}
     tree = shapely.STRtree([lines[k] for k in main])
     zebra, surveyed = _crossings(w, main, lines, tree)
@@ -340,7 +341,8 @@ def markings(w: World, roadway) -> tuple[dict, list]:
             shown = [d for d in own if any(abs(arm.at + arm.way * d - at) < 0.1 and style for at, style in zebra[k])]
             line_at = max(edge, max(shown) + ZEBRA / 2 + 1.0) if shown else edge
             plan = r.layout or lanes.Layout(*traffic_lanes(r)[:2], lane=(r.width - 2 * lanes.GUTTER) / max(1, sum(traffic_lanes(r)[:2])))
-            if arm.inbound and room > 8 and not (arm.inner and j.signals) and (j.signals or arm.control or shown) and not r.bridge:
+            stops = False
+            if arm.inbound and room > 8 and not (arm.inner and j.signals) and (stops := j.signals or arm.control not in ("", "wait") or shown) and not r.bridge:
                 lo, hi = (plan.right, plan.divide[0]) if arm.way < 0 else (plan.divide[1], plan.divide[1] + plan.backward * plan.lane)
                 a, b = sorted((arm.at + arm.way * line_at, arm.at + arm.way * (line_at + (0.4 if arm.control != "give_way" else 0.3))))
                 bar = strip(r.line, a, b, (lo + hi) / 2, hi - lo - 0.25)
@@ -352,6 +354,8 @@ def markings(w: World, roadway) -> tuple[dict, list]:
             if arm.inbound and arm.free - line_at > 9 and not r.bridge:
                 white += _arrows(r, plan, arm, line_at)
             blocked[k].append(tuple(sorted((arm.at, arm.at + arm.way * line_at))))
+            if r.oneway and (beside := junctions.left_of(arm, j)):      # streets on the right leave the median closed
+                left[k].append(tuple(sorted((arm.at, arm.at + arm.way * (line_at if stops else junctions.trim(arm, j, beside))))))
     bends = []
     for k, at, way, long, _, shift in tapers(w):             # only the line between the directions runs through
         a, b = sorted((at, at + way * long))
@@ -374,6 +378,7 @@ def markings(w: World, roadway) -> tuple[dict, list]:
             if not style:
                 continue
             blocked[k].append((at - ZEBRA / 2 - 1, at + ZEBRA / 2 + 1))
+            left[k].append(blocked[k][-1])
             a, b = max(0.0, at - ZEBRA / 2), min(length, at + ZEBRA / 2)
             if b - a < 1.5:
                 continue
@@ -397,7 +402,7 @@ def markings(w: World, roadway) -> tuple[dict, list]:
             if polys:
                 painted[colour].append(unary_union(polys).difference(shape))
     for k, seam, opposed in _dividers(w, main):
-        lane = _lane_lines(w.roads[k], blocked[k], yellow, [(seam, False, "mark_yellow" if yellow and opposed else "mark_white")])
+        lane = _lane_lines(w.roads[k], left[k], yellow, [(seam, False, "mark_yellow" if yellow and opposed else "mark_white")])
         across = [strip(w.roads[j].line, 0, lines[j].length, 0, w.roads[j].width) for j in (main[q] for q in tree.query(lines[k], predicate="dwithin", distance=12))
                   if j != k and _crosses(lines[k], lines[j])]
         across = unary_union([o for o in across if o.is_valid]) if across else EMPTY
@@ -435,14 +440,20 @@ def _dividers(w: World, main):
     own = [k for k in main if w.roads[k].oneway and not w.roads[k].bridge]
     lines = [LineString(w.roads[k].line) for k in own]
     tree = shapely.STRtree(lines)
-    out = []
+    out, widened = [], {}
+    for k, at, way, long, wide, _ in tapers(w):
+        widened.setdefault(k, []).append((at, long, wide))
     for k, line in zip(own, lines):
         r = w.roads[k]
         at = np.linspace(0, line.length, max(2, round(line.length / 3)) + 1)
         p = shapely.get_coordinates(shapely.line_interpolate_point(line, at))
         t = np.gradient(p, axis=0)
         t /= np.maximum(np.hypot(*t.T), 1e-9)[:, None]
-        gap, lane = np.full(len(p), np.nan), np.full(len(p), np.nan)
+        half = np.full(len(p), r.width / 2)
+        for a, long, wide in widened.get(k, ()):
+            u = np.minimum(np.abs(at - a) / long, 1.0)
+            half = np.maximum(half, (wide + (r.width - wide) * u * u * (3 - 2 * u)) / 2)
+        gap, lane, other = (np.full(len(p), np.nan) for _ in range(3))
         between = np.zeros(len(p), bool)                     # the next lane on the left goes the same way
         for q in tree.query(line, predicate="dwithin", distance=30.0):
             o = w.roads[own[q]]
@@ -456,18 +467,28 @@ def _dividers(w: World, main):
             left = t[:, 0] * to[:, 1] - t[:, 1] * to[:, 0]
             along = np.abs((t * to).sum(1))
             turn = (t * way).sum(1) / np.maximum(np.hypot(*way.T), 1e-9)
-            beside, half = along < 0.3 * np.maximum(left, 0) + 0.5, (r.width + o.width) / 2
+            beside = along < 0.3 * np.maximum(left, 0) + 0.5
             share = left * r.width / (r.width + o.width)     # touching halves share the space
             ok = (turn < np.where(left < 8, -0.6, -0.8)) & (left > -0.05) & (beside | (left < 8) & (along < left + 0.5))
-            gap = np.where(ok, np.fmin(gap, np.minimum(share - 0.12, r.width / 2 - 0.2)), gap)
-            same = (turn > 0.8) & (left > 0.5) & (left < half + 1.0) & beside
+            new = np.minimum(share - 0.12, half - 0.2)
+            if o.name == r.name:                             # its own other half counts, not a street that joins there
+                gap = np.where(ok, np.fmin(gap, new), gap)
+            else:
+                other = np.where(ok, np.fmin(other, new), other)
+            apart = (r.width + o.width) / 2
+            same = (turn > 0.8) & (left > 0.5) & (left < apart + 1.0) & beside
             between |= same
-            lane = np.where(same & (left > 0.6 * half), np.fmin(lane, np.minimum(share, r.width / 2)), lane)
+            lane = np.where(same & (left > 0.6 * apart), np.fmin(lane, np.minimum(share, r.width / 2)), lane)
+        gap = np.where(np.isnan(gap), other, gap)
+        if (~np.isnan(gap)).sum() > 2:                       # the edge goes on where the halves draw apart
+            gap = np.where(np.isnan(gap), half - 0.2, gap)
         gap[between] = np.nan
         for seam, opposed in ((gap, True), (lane, False)):
             for run in np.split(np.arange(len(p)), np.flatnonzero(np.diff(np.isnan(seam))) + 1):
                 if len(run) > 2 and not np.isnan(seam[run[0]]):
                     out.append((k, (at[run], seam[run], np.zeros(len(run))), opposed))
+    within = {id(a.road) for j in junctions.find(w) for a in j.arms if a.inner and a.gap > 0.8 * stations(a.road.line)[-1]}
+    out = [s for s in out if id(w.roads[s[0]]) not in within]        # nothing in the middle of a crossing
     _join(w, out)
     return out
 

@@ -57,6 +57,8 @@ How it fits together:
   between four carriageways: it used to become a round slab of sidewalk (Arlington Heights Road and Central Road, `42.0665 -87.9799`), with stop lines around it.
 - A street that runs into a divided one at a slant (Kirchhoff into Central Road, `42.0666 -87.9836`) crosses its near half on a piece that is far from square to it. `_halves` now knows the halves
   by the direction of their traffic, so both places are one crossing (up to 50 m apart), and every way in has its light; before, two of three were skipped as "between the halves". Not seen in the game yet.
+- Lines along a median (`roads._dividers`): they run on past streets that join on the other side (`junctions.left_of`), where the halves draw apart and where a carriageway widens; they used to
+  break off up to 27 m before a crossing. Stop lines and signs inside the opening of a median under 20 m are gone (`control == "wait"`, traffic still gives way there). Looked at in plans only.
 - `access.py`: the map data calls hospital ring roads and house drives alike "driveway". Only drives of houses stay slabs with the pavement running on; the others are roads
   (`tags["entrance"]`), named or signalled ones streets (`unclassified`), so their lights belong to a real crossing and work. Example: hospital on Central Road, `42.0668 -87.9912`.
 - `world._at_joints`: a street cut less than 1.5 m beside a junction lost an arm there: no stop line, broken lines, dead lights and cars that could not go on. Cuts now move onto the junction.

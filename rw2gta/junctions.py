@@ -29,6 +29,7 @@ class Arm:
     control: str = ""        # "", "stop", "give_way" for traffic arriving here
     sign_at: float | None = None      # mapped place of its sign, metres from the junction
     inner: bool = False      # short piece between the two halves of a divided street
+    gap: float = 0.0                 # and how long that piece is
 
     @property
     def inbound(self) -> bool:
@@ -224,6 +225,7 @@ def _groups(found) -> None:
                 if a.way > 0 > b.way and a.at < b.at and _halves(j, k, a.road, b.at - a.at) \
                         and not any(a.at < c.at < b.at for c, _ in own):
                     a.inner = b.inner = True
+                    a.gap = b.gap = b.at - a.at
                     old, new = j.group, k.group
                     for q in found:
                         if q.group == old:
@@ -277,7 +279,9 @@ def _usual(w, found) -> None:
             if len({o.road.name for o in j.arms}) == 1 and len(j.arms) == 3 and a.road.name:
                 continue                                     # a loop at the end of a street
             minor = MAIN[a.road.cls] < j.top
-            if america:
+            if a.inner and a.gap < 20:                       # the opening of a median: one lets the others go, without line or sign
+                a.control = "wait"
+            elif america:
                 stem = len(j.arms) == 3 and (minor or len({MAIN[o.road.cls] for o in j.arms}) == 1) and max((-(a.direction @ o.direction) for o in j.arms if o is not a), default=0) < 0.75
                 shorter = len(j.arms) > 3 and len({MAIN[o.road.cls] for o in j.arms}) == 1 and _lesser(a, j, names)
                 if minor or stem or shorter:
@@ -293,10 +297,16 @@ def _lesser(arm, j, names) -> bool:
     return arm.road.name != max({a.road.name for a in j.arms}, key=lambda n: (names.get(n, 0), n))
 
 
-def trim(arm: Arm, j: Junction) -> float:
-    """Distance along an arm from the junction to where the kerbs of the crossing streets end."""
+def left_of(arm: Arm, j: Junction) -> list[Arm]:
+    """The arms on the left of a one-way arm, seen in the direction of its traffic."""
+    t = arm.direction * arm.way
+    return [o for o in j.arms if o is not arm and t[0] * o.direction[1] - t[1] * o.direction[0] > 0.25]
+
+
+def trim(arm: Arm, j: Junction, among=None) -> float:
+    """Distance along an arm from the junction to where the kerbs of the crossing streets end (those `among` its arms)."""
     hw, out = arm.road.width / 2, 0.0
-    for o in j.arms:
+    for o in j.arms if among is None else among:
         cos = float(np.clip(arm.direction @ o.direction, -1, 1))
         if o is arm or cos < -0.87:
             continue
