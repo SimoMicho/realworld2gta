@@ -544,9 +544,11 @@ static void arrive() {
 static void stay_on_map() {
     static bool gone = false;
     call(0x7A556143A1C03898, 0.0f, 0.0f);                           // SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME: benches of the old city
+    call(0xC9F98AC1884E73A2, 1);                                    // DISABLE_VEHICLE_DISTANTLIGHTS: red and white dots along the old roads at night
     static int frame = 0;
     if (frame++ % 300 == 0) {
-        call(0xF796359A959DF65D, 0);                                // SET_DISTANT_CARS_ENABLED: lights on the roads of the old city
+        call(0xF796359A959DF65D, 0);                                // SET_DISTANT_CARS_ENABLED
+        call(0x9133955F1A2DA957, 1);                                // SET_MINIMAP_IN_PROLOGUE: the game's map shows North Yankton far away instead of Los Santos
         call(0x80D9F74197EA47D9, 0);                                // SET_RANDOM_TRAINS
         call(0x736A718577F39C7D);                                   // DELETE_ALL_TRAINS
     }

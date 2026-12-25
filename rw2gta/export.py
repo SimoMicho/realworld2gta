@@ -37,14 +37,15 @@ def _v3(a):
     return [Vector3(*p) for p in np.asarray(a, float).tolist()]
 
 
-def _mesh_inputs(mesh: MeshBuilder, c, mats: dict, plain=None):
+def _mesh_inputs(mesh: MeshBuilder, c, mats: dict, far: bool = False):
+    """`far` versions have materials of their own, but the same shaders as the near ones: with plain ones, walls and windows flashed at the change."""
     out, lo, hi = [], np.full(3, np.inf), np.full(3, -np.inf)
     for mat, _, pos, uv, nrm, col, tris in mesh.merged():
         if mat == "x_solid":                                 # collision only
             continue
         p = pos - c
         lo, hi = np.minimum(lo, p.min(0)), np.maximum(hi, p.max(0))
-        key, rich, lean = mat + (plain or ""), None, plain is not None
+        key, rich = mat + ("~" if far else ""), None
         if mat == "water":
             made = YdrMaterialInput(name=key, **POOL_WATER)
         elif mat == "d_glass":                               # a decal would swallow the light of the room behind it
@@ -54,10 +55,10 @@ def _mesh_inputs(mesh: MeshBuilder, c, mats: dict, plain=None):
         elif night.glow(mat):
             made = YdrMaterialInput(name=key, shader="emissivenight_geomnightonly.sps" if mat.startswith("n_") else "emissivenight.sps",
                                     textures={"DiffuseSampler": mat}, parameters={"emissiveMultiplier": night.glow(mat)})
-        elif not lean and look.relief_of(mat):
+        elif look.relief_of(mat):
             made = YdrMaterialInput(name=key, shader="normal.sps", textures={"DiffuseSampler": mat, "BumpSampler": mat + "_n"}, parameters=look.MATTE)
             rich = [Vector4(*q) for q in look.tangents(p, uv, nrm, tris).tolist()]
-        elif not lean and look.shiny(mat):
+        elif look.shiny(mat):
             made = YdrMaterialInput(name=key, shader="spec.sps", textures={"DiffuseSampler": mat, "SpecSampler": mat + "_s"}, parameters=look.GLASS)
         else:
             made = YdrMaterialInput(name=key, shader=SHADER, textures={"DiffuseSampler": mat})
@@ -71,7 +72,7 @@ def make_drawable(asset: Asset):
     """Drawable with the asset's mesh, and its far version as a second detail level."""
     c, mats = np.array((*asset.centre, 0.0)), {}
     near, lo, hi = _mesh_inputs(asset.mesh, c, mats)
-    far = _mesh_inputs(asset.far, c, mats, "~") if asset.far is not None and asset.far.parts else None
+    far = _mesh_inputs(asset.far, c, mats, True) if asset.far is not None and asset.far.parts else None
     ydr = create_ydr(meshes=near, materials=list(mats.values()), name=asset.name, lod_distance=asset.switch if far else 9998.0)
     if far:
         ydr.model(far[0], lod=YdrLod.MEDIUM, lod_distance=9998.0)
