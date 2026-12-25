@@ -345,6 +345,27 @@ def test_slanted_street_into_divided_one():
     assert roads.markings(w, w.layers["road"])[0]["mark_white"].intersection(shapely.box(-6, -4, 6, 3.5)).area < 0.1
 
 
+def test_median_lines():
+    """A side street on the right leaves the line along the median whole, a street through the median opens it, and nobody stops inside."""
+    w = crossing()
+    kind = dict(cls="secondary", oneway=True, name="Main Street", width=8.2, lanes=2)
+    ends = lambda n, *f: [(f"{n}{i}", v) if isinstance(v, float) else v for i, v in enumerate(f)]
+    w.roads = [Road("e", np.array([(-200.0, -7), (200, -7)]), connectors=ends("e", 0.0, ("t", 0.25), ("x", 0.75), 1.0), **kind),
+               Road("w", np.array([(200.0, 7), (-200, 7)]), connectors=ends("w", 0.0, ("y", 0.25), 1.0), **kind),
+               Road("t", np.array([(-100.0, -200), (-100, -7)]), "residential", 8.0, 2, False, "First Street", connectors=ends("t", 0.0, ("t", 1.0))),
+               Road("x", np.array([(100.0, -200), (100, -7), (100, 7), (100, 200)]), "residential", 8.0, 2, False, "Second Street",
+                    connectors=ends("x", 0.0, ("x", 193 / 400), ("y", 207 / 400), 1.0))]
+    w.buildings = []
+    lanes.assign(w)
+    w = planned(w)
+    paint = roads.markings(w, w.layers["road"])[0]
+    line = lambda x: paint["mark_yellow"].intersection(LineString([(x, -10), (x, 0)])).length > 0.05
+    assert all(line(x) for x in (*range(-180, -110, 3), -102, -100, -98, *range(-90, 90, 3))) and not line(100)        # only crosswalks interrupt it
+    assert paint["mark_white"].intersection(box(96, -2.5, 104, 2.5)).area < 0.01
+    assert {a.control for j in junctions.find(w) for a in j.arms if a.inner} == {"wait"}
+    assert sum(i[0] == "prop_sign_road_01a" for i in props.place(w, traffic.Graph(w)).items) == 3
+
+
 def test_roundabout_keeps_its_island():
     w = _divided()
     for r in w.roads:
