@@ -122,11 +122,10 @@ static bool load() {
 // A mission would fail as soon as its player disappears, so its scripts end first. Nothing is saved by this.
 static void pause_story() {
     static const char* scripts[] = {"replay_controller", "flow_controller", "mission_triggerer_a", "mission_triggerer_b",
-                                    "mission_triggerer_c", "mission_triggerer_d", "armenian1", "respawn_controller", "comms_controller", "cellphone_controller"};
+                                    "mission_triggerer_c", "mission_triggerer_d", "armenian1", "respawn_controller", "comms_controller"};
     if (*call(0xD3C2E180A40F031E) & 1) call(0xD220BDD222AC4A1E);    // STOP_CUTSCENE_IMMEDIATELY
     for (const char* s : scripts) call(0x9DC711BC69C548DF, s);      // TERMINATE_ALL_SCRIPTS_WITH_THIS_NAME
     scriptWait(1500);
-    call(0x3BC861DF703E5097);                                       // DESTROY_MOBILE_PHONE: story characters kept calling
     tell("Story missions and the phone are off until you restart the game. Do not save now.");
 }
 
@@ -475,6 +474,14 @@ static void calm_water() {
     float x = real(q[0]), y = real(q[1]);
     bool here = x > chart[0] - margin && x < chart[0] + chart[2] + margin && y < chart[1] + margin && y > chart[1] - chart[2] - margin;
     if (here) call(0xB96B00E976BE977F, 0.0f);                                   // SET_DEEP_OCEAN_SCALER
+    static int frame = 0;
+    if (here && ++frame % 60 == 0) {                                            // the story starts its phone again and again, and Simeon calls
+        const char* phone = "cellphone_controller";
+        if ((int)*call(0x2C83A9DA6BFFC4F9, (int)4069707824u) > 0) {                           // GET_NUMBER_OF_THREADS_RUNNING_THE_SCRIPT_WITH_THIS_HASH
+            call(0x9DC711BC69C548DF, phone);                                    // TERMINATE_ALL_SCRIPTS_WITH_THIS_NAME
+            call(0x3BC861DF703E5097);                                           // DESTROY_MOBILE_PHONE
+        }
+    }
     if (here == still) return;
     still = here;
     if (here) {
