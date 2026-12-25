@@ -312,6 +312,13 @@ On the PC: the game folder holds the `mods` folder with the last installed map, 
 
 ## Other open feedback and next steps
 
+**Paused (25 December): the ice cream shop with an awning at chest height.** Nothing is changed yet. Cause, read from the code: laser heights make flat shops
+of one storey low. `plans` takes a parapet of 0.9 m off (4.35 m leaves 3.45), `elevations._shopfront` another 0.5 m for the bracket cornice and 0.75 m for the sign,
+so glass and door end at about 2.2 m and `_awning` hangs 0.74 m lower, at about 1.5 m. Plan: a smaller parapet and a thinner sign when the total is low, no awning whose
+lower edge would be under 2.1 m, and a door that keeps 2.1 m. The shop is probably Comet's at `42.07752 -88.01751` (4.35 m, flat, a fuel and an ice business in
+one building; the other candidate, `42.07359 -87.98144`, is 7.5 m high with a hip roof). Not looked into: the front that faces grass without a path to it
+(`_front`, `_settle` in `plans.py`, paths in `yards.py`).
+
 1. Ask VLAD about the unconfirmed list above, people and grass first.
 2. Large villas get flat roofs (Florida). Better roof shapes, perhaps from LiDAR where it is open data.
 3. No people, props or navmesh on bridge decks. Cars sometimes take shortcuts through courtyards.
