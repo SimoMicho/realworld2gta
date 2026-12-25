@@ -60,7 +60,9 @@ def grade(w: World) -> None:
         built = w.city[1] > 0.5 if w.city else np.zeros(x.shape, bool)
         land = np.where(near.reshape(x.shape) & ~built, np.minimum(land, bank), land)
     piers = [a.poly.buffer(3) for a in w.areas if a.cls == "pier"]
-    piers += [b.poly.buffer(4) for b in w.buildings] if wet.any() else []
+    if wet.any() and w.buildings:
+        near = shapely.dwithin(np.array([b.poly for b in w.buildings], object), w.water, 9.0)
+        piers += [b.poly.buffer(4) for b, n in zip(w.buildings, near) if n]
     if piers and wet.any():
         on = np.isfinite(_distance(pts, piers, 0.01)[1]).reshape(x.shape) & (shore < 1e9) & (wet | (shore < 4)) & ~in_lake
         land = np.where(on, np.maximum(land, 2.0), land)
@@ -96,18 +98,28 @@ def _refine(w: World) -> None:
 def _distance(pts, geoms, reach):
     """Nearest geometry per point: (index, distance), distance inf beyond reach."""
     idx, dist = np.zeros(len(pts), int), np.full(len(pts), np.inf)
-    parts, owner = [], []
+    parts, owner, large = [], [], []
     for i, g in enumerate(geoms):
         for p in shapely.get_parts(g):
-            if p.geom_type in ("Polygon", "Point"):
+            if p.geom_type == "Point" or p.geom_type == "Polygon" and shapely.get_num_coordinates(p) < 60:
                 parts.append(p)
             else:  # short pieces keep the tree selective
-                c = shapely.get_coordinates(p)
-                parts += [LineString(c[k:k + 9]) for k in range(0, len(c) - 1, 8)]
+                if p.geom_type == "Polygon":
+                    large.append((i, p))
+                for ring in shapely.get_parts(p.boundary) if p.geom_type == "Polygon" else [p]:
+                    c = shapely.get_coordinates(ring)
+                    parts += [LineString(c[k:k + 9]) for k in range(0, len(c) - 1, 8)]
             owner += [i] * (len(parts) - len(owner))
     if parts:
         (p, g), d = shapely.STRtree(parts).query_nearest(pts, max_distance=reach, return_distance=True, all_matches=False)
         idx[p], dist[p] = np.array(owner)[g], d
+    if large:                                                # and whoever stands inside of them
+        p, g = shapely.STRtree([q for _, q in large]).query(pts)
+        x, y, order = shapely.get_x(pts[p]), shapely.get_y(pts[p]), np.argsort(g, kind="stable")
+        for k, some in enumerate(np.split(order, np.searchsorted(g[order], np.arange(1, len(large))))):
+            shapely.prepare(large[k][1])
+            some = p[some[shapely.contains_xy(large[k][1], x[some], y[some])]]
+            idx[some], dist[some] = large[k][0], 0.0
     return idx, dist
 
 

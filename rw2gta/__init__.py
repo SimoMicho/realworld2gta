@@ -25,6 +25,11 @@ def _forgiving() -> None:
                         return plain(a, b, grid_size=grid, **kw)
                     except shapely.errors.GEOSException:
                         continue
+                for swell in (1e-3, 7e-3, 3e-2):             # an outline a little larger has no corners in common with the other
+                    try:
+                        return plain(a, shapely.buffer(b, swell, join_style="mitre"), grid_size=grid_size, **kw)
+                    except shapely.errors.GEOSException:
+                        continue
                 raise
 
         def method(self, other, grid_size=None):             # geometries take a short cut past the functions

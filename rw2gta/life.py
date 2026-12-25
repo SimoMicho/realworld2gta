@@ -5,6 +5,8 @@ The files are independent of each other. Put a type into `DISABLED` to leave it 
 """
 from __future__ import annotations
 
+import sys
+
 import numpy as np
 import shapely
 
@@ -33,7 +35,10 @@ def block(w, name: str, progress=lambda *_: None) -> dict[str, bytes]:
                              props="props" not in DISABLED, cars="cars" not in DISABLED)
     if "grass" not in DISABLED:
         progress("Growing grass", 0.0)
-        files |= grass.build(w, surface, w.origin, name)
+        try:
+            files |= grass.build(w, surface, w.origin, name)
+        except shapely.errors.GEOSException as e:            # better a block without grass than no map after an hour
+            print(f"{name}: no grass, {e}", file=sys.stderr)
     return files
 
 
