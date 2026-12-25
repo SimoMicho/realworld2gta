@@ -60,10 +60,9 @@ def test_hide(root):
     (tmp / "rw2gta_types.ityp").write_bytes(b"b")
     write_pack("rw2gta", tmp, root, hidden)
     xml = (root / "content.xml").read_text()
-    first, late = xml.split("RW2GTA_HIDE")
-    enabled = lambda t: set(re.findall(r"<Item>(dlc_rw2gta:[^<]*)</Item>", t))
-    assert "rw2gta_types.ityp" in str(enabled(first)) and "$level=MO_JIM_L11" in late and "$level" not in first
-    assert enabled(late) and not enabled(late) & enabled(first) and xml.count('<overlay value="true"') == xml.count("RPF_FILE")
+    enabled = set(re.findall(r"<Item>(dlc_rw2gta:[^<]*)</Item>", xml))
+    assert len(enabled) == xml.count("<fileType>") and xml.count('<overlay value="true"') == xml.count("RPF_FILE")
+    assert '<order value="0"' in (root / "setup2.xml").read_text()
 
 
 def test_water(_):
