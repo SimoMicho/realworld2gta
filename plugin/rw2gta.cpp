@@ -3,7 +3,7 @@
 // While the player is there, a minimap of the town covers the game's empty radar. F10 opens a map over the whole screen, where a
 // click sets a waypoint; the fastest way there is drawn on both maps, with directions at every turn.
 // Reads <GTA>\rw2gta.txt: "x y z heading", the name of the place, "west north size" of the map picture, then optional lines
-// ("miles", "weather NAME", "room X Y Z REACH", "person ..." as in people.h) and the streets as rw2gta/routes.py writes them.
+// ("miles", "alone" for a map in the place of Los Santos, "weather NAME", "room X Y Z REACH", "person ..." as in people.h) and the streets as rw2gta/routes.py writes them.
 // Built without a Windows SDK: see plugin/build.sh.
 typedef unsigned long long u64;
 typedef unsigned long DWORD;
@@ -38,6 +38,7 @@ static char dir[600], text[8 << 20];
 static const char* place = "the generated map";
 static float target[4], home[4], chart[3];      // chart: west and north edge of the picture, its size in metres
 static bool miles = false;
+static bool alone = false;                      // the map lies where Los Santos was: there is nothing to go back to
 static float room[256][4];                      // lamps in rooms one can walk into: position and reach
 static int rooms = 0;
 static const char* weather = 0;                 // of the climate, or 0 for the game's own
@@ -115,6 +116,7 @@ static bool load() {
         char* line = q;
         q = route::cut(q);
         if (starts(line, "miles")) miles = true;
+        if (starts(line, "alone")) alone = true;
         if (starts(line, "weather ")) weather = line + 8;
         if (starts(line, "person ")) people::add(line + 7);
         if (starts(line, "room ") && rooms < 256) numbers(line + 5, room[rooms++], 4);
@@ -521,11 +523,44 @@ static void light_rooms() {
     }
 }
 
+static bool playing() {
+    return !(*call(0xD9D2CFFF49FAB35F) & 1) && (*call(0x5A859503B0C08678) & 1)              // IS_PLAYER_SWITCH_IN_PROGRESS, IS_SCREEN_FADED_IN
+        && (*call(0x5E9564D8246B909A, *call(0x4F8644AF03D0E0D6)) & 1);                      // IS_PLAYER_PLAYING, PLAYER_ID
+}
+
+// The story puts its people into houses that are not there any more: held in the air until the game has started, then taken to the map.
+static void arrive() {
+    for (int i = 0; i < 1200; i++) {
+        call(0x428CA6DBD1094446, *call(0xD80958FC74E988A6), 1);     // FREEZE_ENTITY_POSITION
+        if (i > 50 && playing()) break;
+        scriptWait(100);
+    }
+    u64 ped = *call(0xD80958FC74E988A6);
+    go(target);
+    call(0x428CA6DBD1094446, ped, 0);
+}
+
+// Every frame on a map in the place of Los Santos. After a death or an arrest the game wakes the player at a hospital that is gone.
+static void stay_on_map() {
+    static bool gone = false;
+    call(0x7A556143A1C03898, 0.0f, 0.0f);                           // SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME: benches of the old city
+    static int frame = 0;
+    if (frame++ % 300 == 0) {
+        call(0xF796359A959DF65D, 0);                                // SET_DISTANT_CARS_ENABLED: lights on the roads of the old city
+        call(0x80D9F74197EA47D9, 0);                                // SET_RANDOM_TRAINS
+        call(0x736A718577F39C7D);                                   // DELETE_ALL_TRAINS
+    }
+    if (!playing()) { gone = true; return; }
+    u64 ped = *call(0xD80958FC74E988A6);
+    if (gone || real(call(0x3FEF770D40960D5A, ped, 1)[2]) < -40) { gone = false; go(target); }                    // fell through the ground
+}
+
 static void main_loop() {
     if (!load()) return;
-    scriptWait(8000);
+    if (alone) arrive();
+    else scriptWait(8000);
     char hello[300]; int n = 0;
-    for (const char* p = "RealWorld2GTA: press F9 to visit "; *p; p++) hello[n++] = *p;
+    for (const char* p = (alone ? "RealWorld2GTA: welcome to " : "RealWorld2GTA: press F9 to visit "); *p; p++) hello[n++] = *p;
     for (const char* p = place; *p && n < 280; p++) hello[n++] = *p;
     hello[n] = 0;
     tell(hello);
@@ -537,7 +572,9 @@ static void main_loop() {
         calm_water();
         light_rooms();
         people::update();
+        if (alone) stay_on_map();
         if (!key(0x78)) continue;
+        if (alone) { go(target); continue; }
         if (!away) {
             u64* p = call(0x3FEF770D40960D5A, *call(0xD80958FC74E988A6), 1);         // GET_ENTITY_COORDS
             for (int i = 0; i < 3; i++) home[i] = real(p[i]);

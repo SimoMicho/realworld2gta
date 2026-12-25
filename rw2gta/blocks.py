@@ -23,7 +23,7 @@ import shapely
 from shapely.geometry import box
 
 from . import buildings, climate, decals, export, ground, life, look, navmesh, nature, night, people, preview, rooms, signs, skyline
-from .export import ORIGIN, Asset
+from .export import Asset
 from .mesh import MeshBuilder
 
 TILE = 150.0
@@ -33,7 +33,7 @@ WHOLE = 800.0         # maps up to this size are built in one piece
 UNIT = 300.0          # larger ones have sides that are a multiple of this
 SIDE = 600.0
 MARGIN = 75.0
-LARGEST = 3600.0      # room in the sea east of Los Santos, inside the game's grid for traffic
+LARGEST = 8400.0      # about as large as the game's own map; what does not fit beside Los Santos takes its place (santos.py)
 DISTANT = 1500.0      # from this size on, far blocks are drawn as simple models
 WEIGHT = 130.0        # megabytes of models to keep loaded around the player
 LAMPS = 250           # the plugin holds 256 lamps
@@ -147,7 +147,7 @@ def build(job: Job, progress=lambda *_: None) -> Made:
                 assets.append(Asset(f"{prefix}_b{k:04d}", near[k], (p.x, p.y), 1200.0, far[k], w.options.detail))
         # the far version is the collision shape; near ones add what one can stand on
         coll[f"{prefix}_c{i:03d}"] = [g[i], *(m for k in mine for m in (near[k], far[k]))]
-    export.write_collision(coll, stream, progress)
+    export.write_collision(coll, stream, progress, w.origin)
     if not alone:                                            # name signs have pictures of their own in every block
         for a in [a for a in assets if any(m in w.sheets for m, _ in a.mesh.parts)]:
             own = MeshBuilder()
@@ -186,7 +186,7 @@ def build(job: Job, progress=lambda *_: None) -> Made:
     preview.save_part(w, scene, images, work / f"{prefix}.preview", job.tris)
     made = Made(prefix, placed, {m for a in plain for mesh in (a.mesh, a.far) if mesh for m, _ in mesh.parts} - {rooms.SOLID},
                 w.layers if alone else {k: w.layers[k].intersection(w.core) for k in ("sidewalk", "drive", "parking") if k in w.layers},
-                rooms.lamps(w, ORIGIN) + people.lines(w, ORIGIN), sum(len(p.rooms) for p in w.building_plans[1]),
+                rooms.lamps(w, w.origin) + people.lines(w, w.origin), sum(len(p.rooms) for p in w.building_plans[1]),
                 sum(a.mesh.triangle_count for a in plain), sum((a.far or a.mesh).triangle_count for a in plain), reach, [])
     if nav is not None:
         made.nav, made.rim = work / f"{prefix}.nav", nav.rim

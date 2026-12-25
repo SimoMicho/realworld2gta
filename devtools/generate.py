@@ -1,4 +1,4 @@
-"""usage: python devtools/generate.py LAT LON SIZE_M OUT_DIR [CACHE_DIR [winter]]     run the whole pipeline from the command line"""
+"""usage: python devtools/generate.py LAT LON SIZE_M OUT_DIR [CACHE_DIR [winter] [alone]]     run the whole pipeline from the command line"""
 import dataclasses
 import sys
 import time
@@ -20,7 +20,9 @@ def main():
 
 
     if "winter" in sys.argv[6:]:
-        world.World.options = dataclasses.replace(world.Options(), season="winter")
+        world.World.options = dataclasses.replace(world.World.options, season="winter")
+    if "alone" in sys.argv[6:]:                              # in the place of Los Santos, which large maps do by themselves
+        world.World.options = dataclasses.replace(world.World.options, alone=True)
     w = world.load(lat, lon, size, Path(sys.argv[5] if len(sys.argv) > 5 else "cache"), progress)
     out = Path(sys.argv[4])
     info = pipeline.generate(w, out, progress=progress)

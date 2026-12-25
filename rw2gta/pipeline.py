@@ -11,8 +11,8 @@ import numpy as np
 import shapely
 import shapely.ops
 
-from . import blocks, bridges, chart, climate, decals, facades, life, night, preview, rooms, routes, textures, world
-from .export import ORIGIN, clear, save, write_lists, write_pack, write_textures
+from . import blocks, bridges, chart, climate, decals, facades, life, night, preview, rooms, routes, santos, textures, world
+from .export import clear, save, write_lists, write_pack, write_textures
 
 split = blocks.split
 
@@ -49,7 +49,7 @@ def spawn_point(w) -> tuple[float, float, float]:
     else:
         free = w.extent.buffer(-20).difference(shapely.union_all([b.poly.buffer(2) for b in w.buildings] + [w.water]))
         x, y = shapely.ops.nearest_points(free, shapely.Point(0, 0))[0].coords[0] if not free.is_empty else (0.0, 0.0)
-    return ORIGIN[0] + float(x), ORIGIN[1] + float(y), float(w.height(x, y)) + 1.0
+    return w.origin[0] + float(x), w.origin[1] + float(y), float(w.height(x, y)) + 1.0
 
 
 def generate(w, out: Path, name: str = "rw2gta", progress=lambda *_: None) -> dict:
@@ -114,16 +114,19 @@ def _generate(w, out: Path, name: str, progress) -> dict:
     sheets = w.sheets if len(made) == 1 else {}
     images = {m: sheets[m] if m in sheets else make_texture(m, climate.of(w)) for m in mats}
     write_textures(f"{name}_tex", images, stream)
-    write_lists(name, {f"{name}_map" if len(made) == 1 else f"{m.prefix}_map": m.placed for m in made}, stream)
+    write_lists(name, {f"{name}_map" if len(made) == 1 else f"{m.prefix}_map": m.placed for m in made}, stream, w.origin)
     progress("Writing the preview", 0.0)
     preview.write(w, [out / "work" / f"{m.prefix}.preview" for m in made], images, out / "preview")
     shutil.rmtree(out / "work", ignore_errors=True)
+    if w.alone:
+        progress("Making room for the map", 0.0)
+        santos.hide(stream)
     progress("Packing dlc.rpf", 0.9)
     path = write_pack(name, stream, out)
     info = {"place": w.place, "lat": w.lat0, "lon": w.lon0, "size_m": [2 * w.half_w, 2 * w.half_h],
             "quality": w.options.name, "blocks": len(made), "reach": round(min(m.reach for m in made)),
-            "spawn": spawn_point(w), "chart": [ORIGIN[0] + x0, ORIGIN[1] + y1, x1 - x0], "buildings": len(w.buildings),
-            "rooms": sum(m.rooms for m in made), "roads": len(w.roads),
+            "spawn": spawn_point(w), "chart": [w.origin[0] + x0, w.origin[1] + y1, x1 - x0], "buildings": len(w.buildings),
+            "alone": w.alone, "rooms": sum(m.rooms for m in made), "roads": len(w.roads),
             "triangles": sum(m.triangles for m in made),
             "far_triangles": sum(m.far_triangles for m in made), "pack": str(path.relative_to(out)),
             "attribution": "Map data (c) OpenStreetMap contributors, Overture Maps Foundation (ODbL). "
@@ -137,12 +140,14 @@ def _generate(w, out: Path, name: str, progress) -> dict:
                            + (" Colours measured in: " + "; ".join(dict.fromkeys(w.credits)) + "." if w.credits else "")}
     if -125 < w.lon0 < -66 and 24 < w.lat0 < 50 or -8 < w.lon0 < 2 and 50 < w.lat0 < 61:           # USA, Great Britain
         info["plugin"] = ["miles"]
+    if w.alone:
+        info["plugin"] = info.get("plugin", []) + ["alone"]
     c = climate.of(w)
     info["climate"] = {"zone": c.zone, "kind": c.group, "weather": c.weather, "snow": c.winter}
     if c.weather:
         info["plugin"] = info.get("plugin", []) + ["weather " + c.weather]
     info["plugin"] = info.get("plugin", []) + [line for m in made for line in m.lines]
-    (out / "streets.txt").write_text(routes.text(w, ORIGIN), "ascii")
+    (out / "streets.txt").write_text(routes.text(w, w.origin), "ascii")
     (out / "map.json").write_text(json.dumps(info, indent=2))
     progress("Done", 1.0)
     return info

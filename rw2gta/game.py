@@ -10,10 +10,12 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from . import santos
 from .rpfedit import Rpf
 
 NAME = "rw2gta"
 DLCLIST = "common/data/dlclist.xml"
+WATER = "data/levels/gta5/water.xml"
 ITEM = f"<Item>dlcpacks:/{NAME}/</Item>"
 NEEDS = {"ScriptHookV.dll": "ScriptHookV by Alexander Blade (dev-c.com)",
          "dinput8.dll": "the ASI Loader (OpenIV > Tools > ASI Manager)",
@@ -97,6 +99,30 @@ def _register(game: Path, on: bool, progress=lambda *_: None) -> None:
     rpf.replace(DLCLIST, text.encode("utf-8"))
 
 
+def _water(game: Path, on: bool, progress=lambda *_: None) -> None:
+    """Sea instead of the game's lakes while a map lies in the place of Los Santos. The list of water is in common.rpf: a copy in "mods"
+    gets the new one. Beside it lies what is needed to undo this: nothing but a note if the copy is ours, else the list it held before."""
+    archive = game / "mods/common.rpf"
+    ours, before = game / "mods/common.rpf is from RealWorld2GTA.txt", game / "mods/water before RealWorld2GTA.xml"
+    if ours.exists():                                        # always from the present game, never from an outdated copy
+        archive.unlink(missing_ok=True)
+        ours.unlink()
+    elif before.exists():
+        if archive.exists():
+            Rpf(archive).replace(WATER, before.read_bytes())
+        before.unlink()
+    if not on:
+        return
+    if archive.exists():
+        before.write_bytes(Rpf(archive).read(WATER))
+    else:
+        archive.parent.mkdir(parents=True, exist_ok=True)
+        ours.write_text("RealWorld2GTA made the copy of common.rpf and deletes it with its map.", "ascii")
+        _copy(game / "common.rpf", archive, progress, "Copying common.rpf into the mods folder")
+    rpf = Rpf(archive)
+    rpf.replace(WATER, santos.water(rpf.read(WATER).decode("utf-8-sig")).encode("utf-8"))
+
+
 def plugin_text(pack: Path, info: dict) -> str:
     """What the plugin in the game reads: where the map lies, its name, its picture, settings and streets."""
     x, y, z = info["spawn"]
@@ -114,6 +140,7 @@ def install(game: Path, pack: Path, info: dict, progress=lambda *_: None) -> Non
         raise RuntimeError("GTA V is running. Close the game first.")
     _copy(pack, game / f"mods/update/x64/dlcpacks/{NAME}/dlc.rpf", progress, "Copying the map")
     _register(game, True, progress)
+    _water(game, bool(info.get("alone")), progress)
     shutil.copyfile(Path(__file__).parent / "assets/rw2gta.asi", game / "rw2gta.asi")
     (game / "rw2gta.txt").write_text(plugin_text(pack, info), "ascii", newline="\n")
     progress("Installed", 1.0)
@@ -123,5 +150,6 @@ def uninstall(game: Path) -> None:
     if running():
         raise RuntimeError("GTA V is running. Close the game first.")
     _register(game, False)
+    _water(game, False)
     for f in (f"mods/update/x64/dlcpacks/{NAME}/dlc.rpf", "rw2gta.asi", "rw2gta.txt"):
         (game / f).unlink(missing_ok=True)

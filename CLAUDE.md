@@ -17,7 +17,7 @@ things stand and what cost time. Keep it current: change it in the same commit a
 ## Get going (Linux, a fresh container)
 
     python3.13 -m venv /tmp/venv && /tmp/venv/bin/pip install -r requirements.txt
-    for t in ground roads buildings life look app nature route people blocks; do /tmp/venv/bin/python tests/test_$t.py; done       # no network needed
+    for t in ground roads buildings life look app nature route people blocks santos; do /tmp/venv/bin/python tests/test_$t.py; done       # no network needed
     /tmp/venv/bin/python devtools/generate.py 42.0623567 -87.9777002 600 /tmp/out /tmp/geo         # about 45 s
 
 Two test places: VLAD's Chicago suburb `42.06235670106840 -87.97770023345947` (houses, parks, a pond, a school) and
@@ -157,14 +157,23 @@ flicker, at about 450 to 900 m? (3) Frames per second and memory in the middle a
 west and south edge)? (5) Does the F10 map show (its picture is 4096 points wide above 2.1 km)? (6) The name signs, which have their own texture files per block.
 If models are missing, suspect the number of models in the one .ytyp (about 7000 files at 3.6 km).
 
-**Where the size ends:** the map sits in the sea at x = 6300. The game's traffic grid ends at 8192 and Los Santos begins at about 4300, so 3.6 km is the widest. North to south the walking grid
-goes from -6000 to 9000, so a strip of 3.6 x 12 km (43 km2) would fit. GTA's own map is given as 75.8 km2 with its water. A square of that size needs Los Santos
-to be hidden. **VLAD chose that square on 25 December** (option "Square that replaces Los Santos"), knowing that it is risky and may not work. The east coast of Los Santos is from memory, not measured.
+**In the place of Los Santos (`santos.py`, after 0.7.0, not seen in the game):** VLAD chose this on 25 December for a square about as large as GTA's own map (given as
+75.8 km2 with its water), knowing that it is risky and may not work. The sea east of Los Santos holds 3.6 km at most (`santos.BESIDE`): the traffic grid ends at 8192 and the city begins
+at about 4300 (from memory). Larger maps, up to 8.4 km (`blocks.LARGEST`), lie around (1500, 1500) instead: `w.origin`, `w.alone`; the option `alone` does the same for a small map, for tests.
 
-**Next: hide Los Santos** while a map is installed. Original files stay untouched and removing the map brings everything back; that was promised. Nothing is built or tested yet.
-Idea: a second pack in `mods` that overrides the game's own placements (.ymap), collision (.ybn), walking mesh and path nodes with empty files of the same name, made at
-installation from the names in the player's own archives. `devtools/vanilla/map_files.py` listed them on 24 December: 18,813 .ymap, 13,237 .ybn, 9687 .ynv, 1027 .ynd (`/mnt/project-files/build/map_files.json`). Open: does a later pack win for .ybn as
-well, water.xml, interiors, where story mode puts the player, and `ORIGIN` (then about 1500, 1500; both grids allow about 14 km).
+- `santos.hide` adds 17,500 empty files (8 MB, 6 s) to the pack of the map, named like the placements, collision, walking mesh and paths of Los Santos in story mode. The last
+  pack should win, as it does with Rockstar's own patches; assumed for ours. No file of the game changes. Only the names ship (`assets/index/santos.txt.xz`, 21 KB,
+  `tools/index_santos.py` makes it from the output of `devtools/vanilla/map_files.py`). Files of GTA Online are left out on purpose: they would be new names for story mode.
+- `game._water` puts a copy of common.rpf into `mods`, whose water.xml is nothing but sea at z = 0. Removing the map, or installing a small one, deletes the copy, or puts the old
+  list back if another mod had its own common.rpf. Alternative without that copy: native `LOAD_GLOBAL_WATER_FILE(1)`, the sea of Cayo Perico; not tried.
+- The plugin reads the line `alone`: it holds the player in the air at the start, takes them to the map by itself, and again after a death, an arrest or a fall below z = -40. F9 leads
+  to the starting point. Old trains, distant car lights and scenario people are off.
+
+**Check in the game**, first with a small map: `generate.py 42.0623567 -87.9777002 900 OUT CACHE alone`, installed with `game.install` (it needs the water, not only the pack and the plugin). (1) Does
+the game start? (2) Is Los Santos gone: models, distant models, invisible walls, lakes, street lights at night? Write down names of what is left. (3) Does the player arrive without
+pressing F9? (4) People and cars on the map? (5) After `game.uninstall`: is everything back? Then 4.5 km, then larger. `devtools/vanilla/pools.py` prints how many files the game has room for:
+compare DrawableStore, TxdStore, StaticBounds, MapDataStore and the archetypes with the counts of a large map.
+Not hidden, because no way was found yet: the names of the old districts and their gangs, sounds, scenario points (only switched off), heightmap.dat, the pause map.
 
 A script that generates maps above 800 m needs `if __name__ == "__main__":`, because each new process reads it again.
 

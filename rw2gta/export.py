@@ -13,12 +13,10 @@ from fivefury import (ArchetypeAssetType, BoundMaterial, BoundMaterialType, DlcP
 from fivefury.rpf.sources import RpfFileSource, RpfSourceKind
 from fivefury.ydr.defs import YdrLod
 
-from . import look, night, rsc
+from . import look, night, rsc, santos
 from .mesh import MeshBuilder
 
-# Map centre in GTA world space. Empty ocean east of San Andreas, inside both the
-# navmesh grid (-6000..9000) and the path-node grid (-8192..8192).
-ORIGIN = (6300.0, -1500.0, 0.0)
+ORIGIN = santos.SEA
 SHADER = "default.sps"
 # The clear water of the game's own swimming pools, with the values of its files. It has no texture and is drawn after solid things.
 POOL_WATER = dict(shader="water_poolenv.sps", render_bucket=6, parameters={
@@ -85,9 +83,9 @@ def make_drawable(asset: Asset):
 PLANTS = {"GRASS": 148, "SOIL": 159}                         # MED_AM_Grass_Lush_SHORT, Forest_Grass
 
 
-def make_collision(meshes: list[MeshBuilder]):
+def make_collision(meshes: list[MeshBuilder], origin=ORIGIN):
     tris, idx, mats, lookup = [], [], [], {}
-    off = np.array(ORIGIN)
+    off = np.array(origin)
     for mb in meshes:
         for _, collide, pos, _, _, _, t in mb.merged():
             if collide is None:
@@ -130,16 +128,16 @@ def write_models(assets: list[Asset], textures: str, stream: Path, progress=lamb
     return out
 
 
-def write_collision(collisions: dict[str, list[MeshBuilder]], stream: Path, progress=lambda *_: None) -> None:
+def write_collision(collisions: dict[str, list[MeshBuilder]], stream: Path, progress=lambda *_: None, origin=ORIGIN) -> None:
     for i, (key, meshes) in enumerate(collisions.items()):
         progress("Writing collision", i / len(collisions))
-        ybn = make_collision(meshes)
+        ybn = make_collision(meshes, origin)
         if ybn is not None:
             ybn.validate().raise_for_errors()
             save(stream, {f"{key}.ybn": ybn.to_bytes()})
 
 
-def write_lists(name: str, groups: dict[str, list[Placed]], stream: Path) -> None:
+def write_lists(name: str, groups: dict[str, list[Placed]], stream: Path, origin=ORIGIN) -> None:
     """One .ytyp with all models, and a .ymap for each group of them."""
     ytyp, count = Ytyp(name=f"{name}_types"), 0
     for title, placed in groups.items():
@@ -152,7 +150,7 @@ def write_lists(name: str, groups: dict[str, list[Placed]], stream: Path) -> Non
             ytyp.archetype(a.name, lod_dist=a.lod_dist, flags=32, bb_min=Vector3(*lo), bb_max=Vector3(*hi),
                            bs_centre=Vector3(*mid), bs_radius=float(np.linalg.norm(hi - mid)), hd_texture_dist=a.lod_dist,
                            texture_dictionary=a.textures, asset_type=ArchetypeAssetType.DRAWABLE)
-            pos = np.array(ORIGIN) + (*a.centre, 0.0)
+            pos = np.array(origin) + (*a.centre, 0.0)
             ymap.entity(a.name, position=Vector3(*map(float, pos)), lod_dist=a.lod_dist, guid=count,
                         flags=YmapEntityFlags.IS_FIXED, lod_level=YmapLodLevel.DEPTH_ORPHANHD)
             lo_all, hi_all = np.minimum(lo_all, lo + pos), np.maximum(hi_all, hi + pos)

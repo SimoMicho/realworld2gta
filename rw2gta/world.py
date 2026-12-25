@@ -25,7 +25,7 @@ from shapely import wkb
 from shapely.geometry import Point, Polygon, box
 from shapely.ops import unary_union
 
-from . import lanes, osm, overture
+from . import lanes, osm, overture, santos
 
 M_LAT = 111_320.0
 # carriageway width in metres by Overture road class
@@ -126,6 +126,7 @@ class Options:
     rooms: int = 160            # places one can walk into at most, 0 for none
     share: float = 1.0          # square kilometres these numbers have to do for; blocks of a large map get their part
     season: str = "auto"        # or "winter": snow where winters have it
+    alone: bool = False         # lies where Los Santos is and hides it, see santos.py; always so above blocks.BESIDE
 
 
 QUALITY = {o.name: o for o in (Options("performance", 180.0, 4000, 150, 60), Options(), Options("high", 450.0, 14000, 600, 320))}
@@ -162,6 +163,8 @@ class World:
         self.x0, self.y0, self.x1, self.y1 = -half_w, -half_h, half_w, half_h
         self.extent = box(-half_w, -half_h, half_w, half_h)
         self.core = self.extent                 # the part of `extent` that is built, see `view`
+        self.alone = self.options.alone or 2 * max(half_w, half_h) > santos.BESIDE
+        self.origin = santos.MIDDLE if self.alone else santos.SEA     # where the middle of the map lies in the game
 
     @classmethod
     def around(cls, lat: float, lon: float, width: float, height: float | None = None) -> "World":

@@ -47,7 +47,7 @@ function drawArea(fit) {
   area.setBounds([[centre.lat - dy, centre.lng - dx], [centre.lat + dy, centre.lng + dx]]);
   pin.setLatLng(centre);
   $("sizeText").textContent = `${(size / 1000).toFixed(1)} × ${(size / 1000).toFixed(1)} km`;
-  $("sizeHint").textContent = size > 2100 ? "Areas this large are new and take 10 minutes or more. Try a smaller one first in dense cities. The preview shows simple buildings, the game shows the full ones around you." : size > 1200 ? "Takes several minutes. The preview shows simple buildings, the game shows the full ones around you." : "";
+  $("sizeHint").textContent = size > 3600 ? "Experimental. The map takes the place of Los Santos, which is gone until you remove the map; your game files stay as they are. Generating takes an hour or more, and several gigabytes of disk space." : size > 2100 ? "Areas this large are new and take 10 minutes or more. Try a smaller one first in dense cities. The preview shows simple buildings, the game shows the full ones around you." : size > 1200 ? "Takes several minutes. The preview shows simple buildings, the game shows the full ones around you." : "";
   if (fit) map.fitBounds(area.getBounds(), { padding: [60, 60] });
 }
 function pick(lat, lng, name = "", fit = false) {
