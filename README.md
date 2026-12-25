@@ -36,7 +36,7 @@ Generated maps are stored in `%LocalAppData%\RealWorld2GTA`.
 |---|---|
 | Map data | `overture.py`, `osm.py`, `world.py` |
 | Ground, streets, water, bridges | `terrain.py`, `ground.py`, `lanes.py`, `junctions.py`, `roads.py`, `signs.py`, `bridges.py`, `textures.py` |
-| Climate, plants, yards | `raster.py` (satellite rasters), `climate.py`, `nature.py`, `drylands.py` (deserts, steppes, scrub), `satellite.py` (ground colours), `gardens.py`, `grass.py` |
+| Climate, plants, yards | `raster.py` (satellite rasters), `climate.py`, `nature.py`, `drylands.py` (deserts, steppes, scrub), `satellite.py` (ground colours), `gardens.py`, `parcels.py` (property lines), `grass.py` |
 | Buildings | `styles.py`, `plans.py`, `elevations.py`, `roofs.py`, `facades.py`, `buildings.py`, `supports.py` |
 | Real building data | `places.py` (businesses), `special.py` (gas stations, tanks and more), `lidar.py`, `measured.py`, `openbuildings.py`, `aerial.py`, `panorama.py`, `streets.py` |
 | Rooms one can enter | `rooms.py`, `people.py` |

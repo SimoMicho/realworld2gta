@@ -1,9 +1,10 @@
 """Back yards: which land belongs to which house, and the fences, hedges, walls, patios and beds on it.
 
-Parcels are not in any worldwide data, but houses, streets, drives and walks are. Every house gets the land that is nearer to
-it than to its neighbours; the part behind the line of its front wall is the back yard. Fences follow the borders between back
-yards, leave drives, paths and one gate free, and look as is usual in the region. Mapped fences, hedges and walls
-(`World.barriers`) are built where they really are, and nothing is invented beside them.
+Where a land register is open (`parcels.py`), a lot is what it says. Elsewhere every house gets a lot as a surveyor would draw it: straight
+lines square to the house, halfway to the neighbours beside and behind, clear of streets, walks and drives. The part behind the house is the
+back yard; if the plan leaves no room there, as on many corners, it lies beside the house. Fences follow the lot lines, end at walls, leave a
+gate free, and look as is usual in the region. Mapped fences, hedges and walls (`World.barriers`) are built where they really are, and
+nothing is invented beside them.
 """
 from __future__ import annotations
 
@@ -12,17 +13,20 @@ import zlib
 
 import numpy as np
 import shapely
-from shapely.geometry import LineString, MultiPoint, Point, Polygon, box
+from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
-from . import climate
+from . import climate, parcels
 from .shapes import Sink
 from .sports import _bar, _mesh
 from .styles import region
 from .world import World
 
-DEEP = 34.0                  # land this far from a house is nobody's
-OFF_WALK = 0.9               # a fence keeps this distance from pavements
+OFF_WALK, OFF_DRIVE = 0.9, 0.5        # a fence keeps this distance from pavements and drives
+SIDE, REAR = 8.0, 20.0       # an invented yard goes on this far beside and behind a house at most
+FRONT = 25.0                 # a front garden is no deeper
+ESTATE = 2500.0              # square metres; of larger lots only the land near the house is fenced
+SHED = 70.0                  # smaller buildings may stand in a yard
 # region: (share of back yards with a fence, kinds by weight, share of front gardens with one, kinds by weight)
 CUSTOM = {
     "us": (0.6, "wood wood wood chain chain rail", 0.0, ""), "us_midwest": (0.5, "wood wood chain chain rail", 0.0, ""),
@@ -49,77 +53,233 @@ def _front(plan):
     return next((e for e in plan.tiers[0].edges[0] if e.front), None)
 
 
-def _parcels(plans, land, extent) -> list:
-    """The land nearest to each house."""
-    pts, owner, houses = [], [], np.array([p.b.poly for p in plans], object)
-    tree = shapely.STRtree(houses)
-    for i, p in enumerate(plans):
-        c = np.concatenate((shapely.get_coordinates(shapely.segmentize(p.b.poly.exterior, 2.5))[:-1], _strip(p, i, tree)))
-        c = np.unique(np.round(c, 1), axis=0)                # points of touching houses must not almost coincide
-        pts.append(c)
-        owner.append(np.full(len(c), i))
-    pts, owner = np.concatenate(pts), np.concatenate(owner)
-    _, first = np.unique(pts, axis=0, return_index=True)
-    first.sort()
-    pts, owner = pts[first], owner[first]
-    cells = shapely.get_parts(shapely.voronoi_polygons(MultiPoint(pts), extend_to=extent))
-    a, b = shapely.STRtree(cells).query(shapely.points(pts), predicate="intersects")
-    of = np.full(len(cells), -1)
-    of[b] = owner[a]
-    order = np.argsort(of, kind="stable")
-    cells, of = cells[order], of[order]
-    cells = shapely.make_valid(cells)
+class Site:
+    """A house in its own directions: s runs along the front wall, d from that wall to the back."""
 
-    def join(parts):
-        try:
-            return shapely.union_all(parts)
-        except shapely.errors.GEOSException:
-            return shapely.union_all(shapely.buffer(parts, 0.01)).buffer(0)
+    def __init__(self, house, a, b, turn: float = 0.0):
+        u = (b - a) / max(np.hypot(*(b - a)), 0.1)
+        c, s = np.cos(turn), np.sin(turn)
+        self.u = np.array((c * u[0] - s * u[1], s * u[0] + c * u[1]))
+        self.n, self.m = np.array((self.u[1], -self.u[0])), (a + b) / 2
+        q = self.local(shapely.get_coordinates(house))
+        self.s0, self.s1, self.depth = float(q[:, 0].min()), float(q[:, 0].max()), float(max(q[:, 1].max(), 1.0))
+        self.house, self.start = house, 0.0
+        self.box = None                                      # (s from, s to, d to) of the lot
 
-    merged = [join(cells[of == i]) for i in range(len(plans))]
-    try:                                                     # straight borders that still fit together
-        merged = shapely.coverage_simplify(np.array(merged, object), 3.0, simplify_boundary=False)
-    except (shapely.errors.GEOSException, TypeError):
-        pass
-    shapely.prepare(land)
-    return [shapely.intersection(m, p.b.poly.buffer(DEEP, quad_segs=3)).intersection(land) for m, p in zip(merged, plans)]
+    def local(self, xy):
+        q = np.asarray(xy) - self.m
+        return np.column_stack((q @ self.u, -(q @ self.n)))
+
+    def rect(self, s0, d0, s1, d1) -> Polygon:
+        return Polygon([self.m + self.u * s - self.n * d for s, d in ((s0, d0), (s1, d0), (s1, d1), (s0, d1))])
+
+    def beside(self, way: int) -> "Site":
+        """The same house seen from its left or right wall, for lots that are wide and not deep."""
+        s = self.s0 if way < 0 else self.s1
+        u = -self.n * way
+        p = self.m + self.u * s - self.n * self.depth / 2
+        front = p - self.u * way * (self.s1 - self.s0)       # the opposite wall is the front now
+        t = Site(self.house, front - u, front + u)
+        if (t.n @ self.u) * way > 0:
+            t = Site(self.house, front + u, front - u)
+        return t
 
 
-def _strip(p, i, tree) -> np.ndarray:
-    """Points behind and in front of a house as if it went on there, so that borders between neighbours run straight back."""
-    e = _front(p)
-    u = (e.b - e.a) / max(e.length, 0.1)
-    n = np.array((u[1], -u[0]))
-    m = (e.a + e.b) / 2
-    c = shapely.get_coordinates(p.b.poly) - m
-    s, d, out = c @ u, c @ n, []
-    for way, start, most in ((-1, -d.min(), 16.0), (1, d.max(), 6.0)):
-        a = m + u * (s.min() + s.max()) / 2 + n * way * start
-        ray = LineString((a + n * way * 0.3, a + n * way * 40))
-        hits = [ray.intersection(tree.geometries[k]).distance(Point(a)) for k in tree.query(ray, predicate="intersects") if k != i]
-        reach = min(most, 0.42 * min(hits, default=40.0))
-        for t in np.arange(2.5, reach, 2.5):
-            for v in np.linspace(s.min() + 0.5, s.max() - 0.5, max(2, int(np.ptp(s) / 2.5))):
-                out.append(m + u * v + n * way * (start + t))
-    if not out:
-        return np.zeros((0, 2))
-    out = np.array(out)
-    near = tree.query_nearest(shapely.points(out), all_matches=False)[1]
-    return out[near == i]
+class Near:
+    """The part of a large shape around a house. Cutting a yard out of all streets of a large map takes far too long."""
+
+    STEPS = 1000.0, 200.0, 50.0                              # squares cut one out of the other, metres
+    AROUND = 100.0
+
+    def __init__(self, shape):
+        self.shape, self.known = shape, {}
+
+    def __call__(self, house):
+        x, y = house.bounds[:2]
+        shape = self.shape
+        for step in self.STEPS:
+            i, j = int(x // step), int(y // step)
+            if (step, i, j) not in self.known:
+                box = i * step - self.AROUND, j * step - self.AROUND, (i + 1) * step + self.AROUND, (j + 1) * step + self.AROUND
+                try:
+                    cut = shapely.make_valid(shapely.clip_by_rect(shape, *box))
+                except shapely.errors.GEOSException:         # quick but easily upset
+                    cut = shapely.intersection(shape, shapely.box(*box))
+                self.known[step, i, j] = cut
+                shapely.prepare(cut)
+            shape = self.known[step, i, j]
+        return shape
+
+
+def _turns(homes) -> np.ndarray:
+    """Small turns that make houses of one street exactly parallel: maps draw them a few degrees off, and lot lines are not."""
+    e = [_front(p) for p in homes]
+    at = np.array([(q.a + q.b) / 2 for q in e])
+    angle = np.array([np.arctan2(*(q.b - q.a)[::-1]) for q in e])
+    i, j = shapely.STRtree(shapely.points(at)).query(shapely.points(at), predicate="dwithin", distance=60.0)
+    off = lambda a: (angle[j] - angle[i] - a + np.pi / 4) % (np.pi / 2) - np.pi / 4
+    turn = np.zeros(len(e))
+    for _ in range(3):
+        gap = off(turn[i] - turn[j])
+        near = np.abs(gap) < np.radians(6)
+        turn += np.bincount(i[near], gap[near], len(e)) / np.bincount(i[near], minlength=len(e))
+    return np.clip(turn, -np.radians(7), np.radians(7))
+
+
+def _largest(site: Site, fixed, shared, side: float, rear: float, slack: float = 0.0):
+    """The best rectangle behind a house that holds no obstacle: (s from, s to, d to), or None.
+
+    `fixed` are points nobody may cross. Up to `shared` points, walls of neighbours, the land is divided: each side gets half."""
+    s0, s1, back = site.s0, site.s1, site.depth
+    parts = [site.local(fixed)] if len(fixed) else []
+    if len(shared):
+        q = site.local(shared)
+        q[:, 0] = np.where(q[:, 0] > s1, (q[:, 0] + s1) / 2, np.where(q[:, 0] < s0, (q[:, 0] + s0) / 2, q[:, 0]))
+        q[:, 1] = np.where(q[:, 1] > back, (q[:, 1] + back) / 2 + slack, q[:, 1])
+        parts.append(q)
+    q = np.concatenate(parts) if parts else np.zeros((0, 2))
+    q = q[(q[:, 1] > site.start) & (q[:, 1] < back + rear) & (q[:, 0] > s0 - side) & (q[:, 0] < s1 + side)]
+    q = q[(q[:, 1] > back - 0.3) | (q[:, 0] <= s0 + 0.6) | (q[:, 0] >= s1 - 0.6)]        # not what overlaps the house itself
+    q = q[np.argsort(q[:, 1], kind="stable")]
+    best, box, left, right = 0.0, None, s0 - side, s1 + side
+    for s, d in (*q.tolist(), (None, back + rear)):
+        size = (right - left) * (d - back)
+        if d > back and size > best:
+            best, box = size, (left, right, d)
+        if s is None:
+            break
+        if s <= s0 + 0.6:
+            left = max(left, min(s, s0))
+        elif s >= s1 - 0.6:
+            right = min(right, max(s, s1))
+        else:                                                # right behind the house: here it ends
+            break
+    return box
+
+
+def _lay_out(w, homes, blocked, us: bool) -> list:
+    """A `Site` with its lot for every home, None where there is no room."""
+    edge = shapely.get_coordinates(shapely.segmentize(blocked.boundary, 1.0)) if not blocked.is_empty else np.zeros((0, 2))
+    stones = shapely.STRtree(shapely.points(edge)) if len(edge) else None
+    own = {id(p.b): i for i, p in enumerate(homes)}
+    polys = np.array([p.b.poly for p in homes], object)
+    tree = shapely.STRtree(polys)
+    walls = [np.round(shapely.get_coordinates(shapely.segmentize(g.exterior, 1.0)), 2) for g in polys]
+    others = [b.poly for b in w.buildings if id(b) not in own]
+    keeper = tree.query_nearest(np.array(others, object), all_matches=False)[1] if others else ()
+    keeper = [k if g.area < SHED else -1 for g, k in zip(others, keeper)]
+    rest = shapely.STRtree(others) if others else None
+    outline = [shapely.get_coordinates(shapely.segmentize(g.buffer(0.6, join_style="mitre").exterior, 1.0)) for g in others]
+    turns, sites = _turns(homes), []
+    nothing = np.zeros((0, 2))
+
+    def solve(site, i, side, rear, placed, slack=0.0):
+        reach = site.rect(site.s0 - 2 * side, site.start, site.s1 + 2 * side, site.depth + 2 * rear)
+        near = [j for j in tree.query(reach, predicate="intersects") if j != i]
+        fixed = [edge[stones.query(reach, predicate="intersects")]] if stones else []
+        fixed += [outline[k] for k in rest.query(reach, predicate="intersects") if keeper[k] != i] if rest else []
+        fixed += [placed[j] for j in tree.query(reach.buffer(REAR), predicate="intersects") if j != i and j in placed]
+        return _largest(site, np.concatenate(fixed) if fixed else nothing, np.concatenate([walls[j] for j in near]) if near else nothing, side, rear, slack)
+
+    placed: dict = {}
+    for i, p in enumerate(homes):
+        e = _front(p)
+        site = Site(p.b.poly, e.a, e.b, turns[i])
+        site.start = max(0.5 * site.depth, site.depth - 2.5) if us else min(0.35 * site.depth, 4.0)
+        site.box = solve(site, i, SIDE, REAR, {})
+        sites.append(site)
+    _align(sites, tree)
+    for i, site in enumerate(sites):                         # who comes later takes what is left
+        if site.box is not None:
+            free = solve(site, i, SIDE, REAR, placed, 1.8)
+            site.box = None if free is None else (max(free[0], site.box[0]), min(free[1], site.box[1]), min(free[2], site.box[2]))
+        if site.box is None or site.box[2] - site.depth < 4.0 or (site.box[1] - site.box[0]) * (site.box[2] - site.depth) < 40:
+            tries = []
+            for way in (-1, 1):
+                t = site.beside(way)
+                t.start = max(0.5 * t.depth, t.depth - 3.0)
+                t.box = solve(t, i, 2.0, 12.0, placed)
+                if t.box and t.box[2] - t.depth >= 5.0 and (t.box[1] - t.box[0]) * (t.box[2] - t.depth) >= 40:
+                    tries.append(t)
+            sites[i] = site = max(tries, key=lambda t: (t.box[1] - t.box[0]) * (t.box[2] - t.depth), default=None)
+        if site is not None:
+            ring = shapely.segmentize(site.rect(site.box[0], site.start, site.box[1], site.box[2]).exterior, 1.0)
+            placed[i] = shapely.get_coordinates(ring)
+    return sites
+
+
+def _align(sites, tree) -> None:
+    """Yards side by side end on one line where they nearly do."""
+    for _ in range(4):
+        for i, a in enumerate(sites):
+            if a.box is None:
+                continue
+            for j in tree.query(a.rect(a.box[0] - 2, 0, a.box[1] + 2, a.depth), predicate="intersects"):
+                b = sites[j]
+                if j == i or b.box is None or a.n @ b.n < 0.995:
+                    continue
+                shift = float((a.m - b.m) @ a.n)             # b's front wall in a's depths
+                if abs(b.box[2] + shift - a.box[2]) < 3.5:
+                    end = max((a.box[2] + b.box[2] + shift) / 2, a.depth + 1, b.depth + shift + 1)
+                    a.box, b.box = (*a.box[:2], end), (*b.box[:2], end - shift)
 
 
 def _beside(geom, house):
-    """The pieces of a parcel that touch its house."""
+    """The pieces of a lot that touch its house."""
     near = house.buffer(1.0)
     return unary_union([g for g in shapely.get_parts(geom) if g.geom_type == "Polygon" and g.area > 6 and g.intersects(near)])
 
 
-def _behind(e, deep) -> Polygon:
-    """Everything further back than `deep` metres behind a front wall."""
-    u = (e.b - e.a) / max(e.length, 0.1)
-    n, m = np.array((u[1], -u[0])), (e.a + e.b) / 2
-    p = m - n * deep
-    return Polygon([p + u * 80, p - u * 80, p - u * 80 - n * 90, p + u * 80 - n * 90])
+def _open(geom, wide: float):
+    """Without strips narrower than `wide`, where nobody could stand between the fences."""
+    return geom.buffer(-wide / 2, join_style="mitre").buffer(wide / 2, join_style="mitre", mitre_limit=2.0).intersection(geom)
+
+
+def yards(w: World, homes, open_land, hard, walks, us: bool = True) -> list:
+    """(site, back yard, front garden) of every home; None instead of a yard where there is no room for one."""
+    blocked = unary_union([hard.buffer(OFF_DRIVE, quad_segs=2), walks.buffer(OFF_WALK, quad_segs=2)]).intersection(w.extent)
+    real = parcels.lots(getattr(w, "parcels", None), [p.b.poly for p in homes], hard)
+    sites, out = _lay_out(w, homes, blocked, us), []
+    turns = _turns(homes)
+    big = np.array([b.poly for b in w.buildings if b.poly.area >= SHED], object)
+    solid = shapely.STRtree(big) if len(big) else None
+    stop, green = Near(blocked), Near(open_land)
+
+    def one(i, p, site, lot, sharing):
+        e, house = _front(p), p.b.poly
+        plain = Site(house, e.a, e.b, turns[i])
+        plain.start = max(0.5 * plain.depth, plain.depth - 2.5) if us else min(0.35 * plain.depth, 4.0)
+        square = site.rect(site.box[0], site.start, site.box[1], site.box[2]) if site is not None else Polygon()
+        use = site or plain
+        if lot is not None and lot.area > 1.15 * house.area:
+            back = lot.intersection(plain.rect(-90, plain.start, 90, 120))
+            if sharing > 1 or lot.area > ESTATE:             # a shared or huge lot: the invented yard, but only on this land
+                back = square.intersection(lot)
+            else:
+                use = plain
+                deep = _beside(_open(back.difference(stop(house)).difference(house), 4.0), house)
+                if deep.is_empty or deep.difference(plain.rect(-90, 0, 90, plain.depth)).area < 30 and not square.is_empty:
+                    use, back = site or plain, square.intersection(lot)
+            front = lot.difference(back).intersection(plain.rect(-60, -FRONT, 60, plain.start))
+        else:
+            back = square
+            s0, s1 = (site.box[0], site.box[1]) if site is not None and site.n @ plain.n > 0.9 else (plain.s0 - 1.5, plain.s1 + 1.5)
+            front = plain.rect(s0, -FRONT, s1, plain.start).difference(back)
+        back = back.difference(stop(house))
+        for k in solid.query(back, predicate="intersects") if solid is not None and not back.is_empty else ():
+            if big[k] is not house:
+                back = back.difference(big[k].buffer(0.6, join_style="mitre"))
+        back = _beside(_open(back, 4.0 if lot is not None and sharing == 1 else 2.4), house)
+        front = _beside(front.intersection(green(house)), house)
+        return use, None if back.is_empty or back.difference(house).area < 40 else back, front
+
+    for i, (p, site, (lot, sharing)) in enumerate(zip(homes, sites, real)):
+        try:
+            out.append(one(i, p, site, lot, sharing))
+        except shapely.errors.GEOSException:                 # a hopeless outline costs one yard, not the map
+            e = _front(p)
+            out.append((Site(p.b.poly, e.a, e.b), None, Polygon()))
+    return out
 
 
 def plan(w: World, open_land, hard, walks) -> dict[str, list]:
@@ -135,78 +295,70 @@ def plan(w: World, open_land, hard, walks) -> dict[str, list]:
     if c.group in ("tundra", "ice", "taiga"):
         share, share_front = share * 0.4, share_front * 0.3
     kinds, kinds_front = kinds.split(), kinds_front.split()
-    around = unary_union([hard, *(b.poly for b in w.buildings)])
     walls = shapely.STRtree([b.poly for b in w.buildings])
-    blocked, away = hard.buffer(0.35), walks.buffer(OFF_WALK)
-    shapely.prepare(blocked)
-    known = real.buffer(2.5) if real is not None else Polygon()
-    parcels = _parcels(homes, open_land, w.extent)
+    stops, streets, greens = Near(hard.buffer(0.35)), Near(walks.buffer(1.5)), Near(open_land)
+    mapped = Near(real.buffer(2.5) if real is not None else Polygon())
     lines: list = []
-    tree_of: list = []
-    for p, land in zip(homes, parcels):
-        rnd, e, house = _dice(p), _front(p), p.b.poly
-        land = _beside(land, house)
-        if land.is_empty or land.area < 25:
-            continue
+    for p, (site, back, front) in zip(homes, yards(w, homes, open_land, hard, walks, where.startswith("us") or where == "oceania")):
+        rnd, house = _dice(p), p.b.poly
+        blocked, street, known = stops(house), streets(house), mapped(house)
         if rnd.random() < c.look[4] and c.look[4] < 1:       # a watered lawn in a dry place
-            out.setdefault("grass", []).append((land.buffer(-0.5), 0.0))
-        depth = _depth(house, e)
-        back = land.intersection(_behind(e, min(0.35 * depth, 4.0))).difference(away)
-        back = _beside(back.buffer(-0.6).buffer(0.6, join_style="mitre", mitre_limit=1.5), house)
-        fenced = back.area > 45 and rnd.random() < share
+            for g in (back, front):
+                if g is not None and not g.is_empty:
+                    out.setdefault("grass", []).append((g.intersection(greens(house)).buffer(-0.5), 0.0))
+        fenced = back is not None and rnd.random() < share
         kind = rnd.choice(kinds)
         tone = p.look.wall if hasattr(p.look, "wall") else ""
         if fenced:
-            ring = back.boundary.difference(known) if not known.is_empty else back.boundary
             near = [house, *(walls.geometries[k] for k in walls.query(back, predicate="intersects"))]
-            ring = ring.difference(unary_union(near).buffer(0.25, join_style="mitre")).difference(blocked)
-            ring = ring.simplify(0.35)
-            gate = _gate(ring, e, back, min(0.35 * depth, 4.0))
+            ring = back.boundary.difference(known) if not known.is_empty else back.boundary
+            ring = ring.simplify(0.3).difference(unary_union(near).buffer(0.12, join_style="mitre"))
+            gate = _gate(ring, site)
             if gate is not None:
                 ring = ring.difference(gate.buffer(0.6, quad_segs=2))
-            tree_of.append((ring, kind, tone))
-        if share_front and rnd.random() < share_front:
-            lawn = land.difference(back.buffer(0.1))
-            edge = lawn.buffer(-0.3, join_style="mitre").boundary.intersection(walks.buffer(1.1))
-            edge = edge.difference(blocked).difference(known)
-            lines.append((edge, rnd.choice(kinds_front), tone))
-        if back.area > 60:
-            _furnish(w, p, e, back, depth, c, where, rnd, out, blocked)
+            lines.append((ring, kind, tone, 0.3))
+        if share_front and rnd.random() < share_front and not front.is_empty:
+            edge = _front_line(front, back, walls, site, blocked, street)
+            if edge is not None:
+                lines.append((edge.difference(known), rnd.choice(kinds_front), tone, 1.8))
+        if back is not None and back.area > 60:
+            _furnish(w, p, site, back, c, where, rnd, out, blocked)
     # neighbours share one fence: the first one built wins
     done: list = []
-    index = shapely.STRtree([r for r, *_ in tree_of]) if tree_of else None
-    for i, (ring, kind, tone) in enumerate(tree_of):
-        others = [done[j] for j in index.query(ring, predicate="dwithin", distance=0.6) if j < i]
-        ring = ring.difference(unary_union(others).buffer(0.55, cap_style="flat")) if others else ring
-        done.append(ring)
-        lines.append((ring, kind, tone))
-    shapely.prepare(around)
-    for g, kind, tone in lines:
-        whole = [p for p in shapely.get_parts(g) if p.geom_type == "LineString" and p.length > 0.05]
+    index = shapely.STRtree([r for r, *_ in lines]) if lines else None
+    for i, (ring, kind, tone, least) in enumerate(lines):
+        others = [done[j] for j in index.query(ring, predicate="dwithin", distance=0.7) if j < i]
+        ring = ring.difference(unary_union(others).buffer(0.7, cap_style="flat")) if others else ring
+        whole = [q for q in shapely.get_parts(ring) if q.geom_type == "LineString" and q.length > 0.05]
         merged = shapely.line_merge(shapely.multilinestrings(whole)) if whole else shapely.LineString()
-        for p in shapely.get_parts(merged):
-            if p.geom_type == "LineString" and p.length > 1.4:
-                w.fences.append((p, kind, tone))
-    if getattr(w, "turns", None):                             # no fence where cars cut the corner
-        ways = unary_union(w.turns)
-        w.fences = [(p, *rest) for g, *rest in w.fences for p in (shapely.get_parts(g.difference(ways)) if g.intersects(ways) else (g,)) if p.length > 0.8]
+        kept = [q for q in shapely.get_parts(merged) if q.geom_type == "LineString" and q.length > least]
+        done.append(unary_union(kept) if kept else shapely.LineString())
+        w.fences += [(q, kind, tone) for q in kept]
     return out
 
 
-def _depth(house, e) -> float:
-    u = (e.b - e.a) / max(e.length, 0.1)
-    n = np.array((u[1], -u[0]))
-    d = shapely.get_coordinates(house) @ n
-    return float(np.ptp(d))
+def _front_line(front, back, walls, site, blocked, street):
+    """The line around a front garden, open at paths and drives. None where the garden does not reach a pavement or street."""
+    lawn = front.buffer(-0.3, join_style="mitre")
+    if lawn.is_empty or not lawn.intersects(street):
+        return None
+    ring = lawn.boundary
+    hide = [walls.geometries[k].buffer(1.3) for k in walls.query(lawn, predicate="dwithin", distance=1.3)]          # not along the walls of a house
+    if back is not None:
+        hide.append(back.buffer(0.7))
+    ring = ring.difference(unary_union(hide) if hide else Polygon()).difference(site.rect(-90, site.start - 0.8, 90, site.start + 0.8))
+    before = ring.intersection(street)
+    ring = ring.difference(blocked)
+    if before.length - ring.intersection(street).length < 1.0 and before.length > 2.5:       # no path leads through: a gate before the door
+        gap = shapely.shortest_line(before, Point(site.m)).coords[0]
+        ring = ring.difference(Point(gap).buffer(0.6, quad_segs=2))
+    return ring
 
 
-def _gate(ring, e, back, deep):
+def _gate(ring, site):
     """The middle of the stretch that closes the gap beside the house."""
-    u = (e.b - e.a) / max(e.length, 0.1)
-    n, m = np.array((u[1], -u[0])), (e.a + e.b) / 2
-    p = m - n * deep
-    line = LineString((p - u * 60, p + u * 60)).buffer(0.4)
-    parts = [g for g in shapely.get_parts(ring.intersection(line)) if g.length > 1.5]
+    line = site.rect(-60, site.start - 0.4, 60, site.start + 0.4)
+    parts = [g for g in shapely.get_parts(ring.intersection(line)) if g.length > 2.0]
     return max(parts, key=lambda g: g.length).interpolate(0.5, normalized=True) if parts else None
 
 
@@ -234,11 +386,10 @@ def _mapped(w: World, hard):
     return unary_union(all_) if all_ else None
 
 
-def _furnish(w, p, e, back, depth, c, where, rnd, out, blocked):
+def _furnish(w, p, site, back, c, where, rnd, out, blocked):
     """A patio at the back wall with something on it, sometimes a bed of vegetables."""
-    u = (e.b - e.a) / max(e.length, 0.1)
-    n = np.array((u[1], -u[0]))
-    middle = (e.a + e.b) / 2 - n * depth
+    u, n, depth, length = site.u, site.n, site.depth, site.s1 - site.s0
+    middle = site.m + u * (site.s0 + site.s1) / 2 - n * depth
     turn = float(np.arctan2(u[1], u[0]))
     at = lambda s, d: middle + u * s - n * d
     rect = lambda s0, d0, s1, d1: Polygon([at(s0, d0), at(s1, d0), at(s1, d1), at(s0, d1)])
@@ -246,7 +397,7 @@ def _furnish(w, p, e, back, depth, c, where, rnd, out, blocked):
     if inner.is_empty:
         return
     wide, deep = rnd.uniform(3.6, 5.6), rnd.uniform(2.8, 3.8)
-    reach = max(e.length / 2 - wide / 2, 0.5)
+    reach = max(length / 2 - wide / 2, 0.5)
     for s in (rnd.uniform(-reach, reach), 0.0):
         shape = rect(s - wide / 2, -0.8, s + wide / 2, deep).difference(p.b.poly)
         free = rect(s - wide / 2, 0.7, s + wide / 2, deep)
@@ -274,7 +425,7 @@ def _furnish(w, p, e, back, depth, c, where, rnd, out, blocked):
                 out.setdefault("field", []).append((bed, turn))
                 break
     if c.group in ("taiga", "tundra", "cold") and rnd.random() < 0.12:
-        spot = at(-e.length / 2 - 0.9, -depth / 2)
+        spot = at(-length / 2 - 0.9, -depth / 2)
         if inner.contains(Point(spot).buffer(0.5)):
             w.yard_gear.append(("prop_woodpile_01a", *spot, float(np.arctan2(n[1], n[0])) - np.pi / 2))
 

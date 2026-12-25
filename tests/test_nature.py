@@ -11,7 +11,7 @@ from shapely.geometry import box
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from rw2gta import climate, drylands, gardens, grass, ground, nature, pipeline, props, raster, satellite, traffic, world  # noqa: E402
+from rw2gta import climate, drylands, gardens, grass, ground, nature, parcels, pipeline, props, raster, satellite, traffic, world  # noqa: E402
 import test_ground as base  # noqa: E402
 
 TOWNS = {"Chicago": (42.06, -87.98, "cold"), "Paris": (48.85, 2.35, "mild"), "Abu Dhabi": (24.47, 54.37, "desert"), "Manaus": (-3.1, -60.02, "jungle"),
@@ -139,11 +139,6 @@ def test_yards():
     made = shapely.union_all([f[0] for f in w.fences])
     solid = shapely.union_all([w.layers["road"], w.layers["sidewalk"], *(b.poly for b in w.buildings)])
     assert made.intersection(solid).length < 0.5
-    plans = [p for p in w.building_plans[1] if p.kind == "house"]
-    land = gardens._parcels(plans, w.extent.difference(solid), w.extent)
-    assert sum(a.intersection(b).area for i, a in enumerate(land) for b in land[:i]) < 5     # nobody shares a yard
-    for p, q in zip(plans, land):
-        assert q.distance(p.b.poly) < 0.1 and q.area > 100
     mats = {m for mb in meshes for m, _ in mb.parts}
     assert "y_hedge" in mats
     p = props.place(w, traffic.Graph(w))
@@ -208,6 +203,63 @@ def test_no_trees_in_the_arctic():
     ground.build(w, pipeline.tiles_for(w))
     assert w.climate.treeless and not any("hedge" in k for _, k, *_ in w.fences)
     assert not [i for i in props.place(w, traffic.Graph(w)).items if props.MODELS[i[0]].kind == "tree"]
+
+
+def corners(poly):
+    """Inner angles in degrees."""
+    c = shapely.get_coordinates(poly.exterior)[:-1]
+    a, b = np.roll(c, 1, 0) - c, np.roll(c, -1, 0) - c
+    return np.degrees(np.arccos(np.clip((a * b).sum(1) / np.linalg.norm(a, axis=1) / np.linalg.norm(b, axis=1), -1, 1)))
+
+
+def lay_out(w):
+    ground.build(w, pipeline.tiles_for(w))
+    homes = [p for p in w.building_plans[1] if p.kind == "house"]
+    solid = shapely.union_all([w.layers["road"], w.layers["sidewalk"]])
+    return homes, gardens.yards(w, homes, w.extent.difference(solid), solid, solid)
+
+
+def test_invented_yards_are_square():
+    homes, found = lay_out(town())
+    backs = [b for _, b, _ in found if b is not None]
+    assert len(backs) > 0.6 * len(homes)
+    for (site, back, _), p in zip(found, homes):
+        if back is not None:
+            whole = back.union(p.b.poly.buffer(0.01, join_style="mitre")).intersection(site.rect(-90, site.start, 90, 90))
+            assert corners(shapely.minimum_rotated_rectangle(whole)).min() > 89 and whole.area > 0.85 * shapely.minimum_rotated_rectangle(whole).area      # no wedges
+            assert back.distance(p.b.poly) < 0.1
+    assert sum(a.intersection(b).area for i, a in enumerate(backs) for b in backs[:i]) < 5     # nobody shares a yard
+
+
+def test_corner_lot():
+    """The house on the corner stands across its neighbours: the case that once gave a wedge out in the grass."""
+    a, b = np.array((10.0, 0)), np.array((0.0, 0))
+    house = shapely.box(0, -9, 10, 0)
+    site = gardens.Site(house, a, b)
+    wall = shapely.get_coordinates(shapely.segmentize(shapely.box(0, -29, 10, -19).exterior, 1.0))
+    walk = np.column_stack((np.full(60, -4.0), np.linspace(-40, 20, 60)))
+    left, right, end = gardens._largest(site, walk, wall, 8.0, 20.0)
+    assert (round(float(left), 1), round(right, 1), round(end, 1)) == (-13.0, 9.0, 14.0), (left, right, end)      # half of the ten metres to the neighbour
+    side = site.beside(1)
+    assert np.allclose(side.n, -site.u) and abs(side.depth - 10) < 1e-6 and abs(side.s1 - side.s0 - 9) < 1e-6
+
+
+def test_real_lots():
+    house, other = shapely.box(4, 4, 12, 12), shapely.box(24, 4, 32, 12)
+    land = [house, shapely.box(0, 0, 18, 40).difference(house), shapely.box(18, 0, 40, 30), shapely.box(18, 30, 40, 36), shapely.box(-10, -8, 60, 0), shapely.box(0, 40, 200, 300)]
+    (a, n), (b, m), (c, k) = parcels.lots(land, [house, other, shapely.box(300, 0, 310, 9)], shapely.box(-10, -8, 60, 0))
+    assert n == m == 1 and abs(a.area - 720) < 2 and abs(b.area - 22 * 36) < 2      # the garden and the strip behind; not the street, not the field
+    assert c is None and k == 0
+    tile = b'{"type": "FeatureCollection", "exceededTransferLimit": true, "features": [{"geometry": {"type": "Polygon", "coordinates": [[[0,0],[1,0],[1,1],[0,0]]]}}]}'
+    got, more = parcels.read(tile, 0)
+    assert len(got) == 1 and more
+    w = town(lat=41.9, lon=-87.8)
+    w.country = "US"
+    assert parcels.sources(w) == []                          # until the American registers were tried
+    for lat, lon, name in ((48.85, 2.35, "FR"), (-33.9, 151.2, "AU")):
+        w = town(lat=lat, lon=lon)
+        w.country = name
+        assert len(parcels.sources(w)) == (name == "FR")
 
 
 def test_far_shapes():
