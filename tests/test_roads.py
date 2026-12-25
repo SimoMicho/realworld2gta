@@ -13,8 +13,8 @@ from shapely.geometry import LineString, Point, box
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parents[1] / "tools")]
 import index_signs  # noqa: E402
-from rw2gta import bridges, ground, junctions, lanes, look, mesh, osm, pipeline, props, roads, signs, terrain, traffic, turns  # noqa: E402
-from rw2gta.world import Building, Feature, Road, World, add_signs  # noqa: E402
+from rw2gta import access, bridges, ground, junctions, lanes, look, mesh, osm, pipeline, props, roads, signs, terrain, traffic, turns  # noqa: E402
+from rw2gta.world import Building, Feature, Road, World, add_signs, split_road  # noqa: E402
 
 
 def crossing(lat=42.0, lon=-88.0, features=(), main=None, side=None, water=None) -> World:
@@ -348,6 +348,40 @@ def test_letters():
     for name in ("Straße des 17. Juni", "Улица Пушкина", "Λεωφόρος Αθηνών", "Đường Nguyễn Huệ", "Łódzka"):
         assert signs._plate(name, "") == name
     assert signs._plate("宮益坂", "", "Miyamasu-zaka Avenue") == "Miyamasu-zaka Avenue" and signs._plate("宮益坂", "") is None
+
+
+def _entrance(line, *, kind, features=(), **road):
+    w = crossing(features=features)
+    w.roads[0].connectors.append(("gate", 0.75))
+    w.roads.append(Road("drive", np.array(line, float), "service", 4.5, 1, False, subclass="driveway", connectors=[("gate", 0.0)], **road))
+    w.buildings = [Building("b", box(90, 20, 120, 50), 8.0, 2, kind, True)]
+    w.junctions = None
+    access.settle(w)
+    lanes.assign(w)
+    return w, w.roads[-1]
+
+
+def test_entrances_are_roads():
+    """The drive of a house is a slab, the way into a hospital is a road, and one with lights a crossing."""
+    short, long = [(100, 0), (100, 20)], [(100, 0), (100, 18), (180, 18), (180, 120)]
+    assert _entrance(short, kind="house")[1].subclass == "driveway"
+    w, r = _entrance(short, kind="civic")
+    assert r.subclass == "" and r.cls == "service"
+    planned(w)
+    assert shapely.contains_xy(w.layers["road"], 100, 12) and not shapely.contains_xy(w.layers["sidewalk"], 100, 7)
+    assert _entrance(long, kind="house")[1].cls == "service" and _entrance(long, kind="house")[1].subclass == ""
+    assert _entrance(long, kind="civic", name="North Drive")[1].cls == "unclassified"
+    w, r = _entrance(short, kind="civic", features=[Feature(100.5, 1, "traffic_signals")])
+    assert r.cls == "unclassified" and [j.signals for j in junctions.find(w) if j.key == "gate"] == [True] and not w.midblock
+    assert _entrance(short, kind="civic", features=[Feature(1, 1, "traffic_signals")])[1].cls == "service"        # those of the next crossing
+
+
+def test_cut_beside_a_junction():
+    r = Road("r", np.array([(0.0, 0), (200, 0)]), "secondary", 8.0, 2, False, connectors=[("a", 0.0), ("x", 0.5), ("b", 1.0)])
+    a, b = split_road(r, [0.503])
+    assert a.connectors[-1] == ("x", 1.0) and b.connectors[0] == ("x", 0.0) and len(a.connectors) == len(b.connectors) == 2
+    a, b = split_road(r, [0.6])
+    assert a.connectors[-1][0] == b.connectors[0][0] == "r#1"
 
 
 if __name__ == "__main__":

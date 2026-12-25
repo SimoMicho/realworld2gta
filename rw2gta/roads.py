@@ -185,7 +185,7 @@ def _walk_tag(tags, side) -> str | None:
 
 def walkovers(w: World):
     """Sidewalks that run on across the ways into yards and car parks, level with them."""
-    ways = [r for r in w.roads if r.cls == "service" and not _aisle(r) and not r.bridge and not r.tunnel and len(r.line) > 1]
+    ways = [r for r in w.roads if r.cls == "service" and not _aisle(r) and not r.bridge and not r.tunnel and len(r.line) > 1 and not r.tags.get("entrance")]
     streets = [_corridor(r, 0.6) for r in w.roads if r.cls in STREETS and not r.bridge and not r.tunnel and len(r.line) > 1]
     walks = [LineString(r.line).buffer(WALK / 2, cap_style="flat") for r in w.roads if r.subclass == "sidewalk" and not r.bridge and not r.tunnel and len(r.line) > 1]
     if not ways or not walks:

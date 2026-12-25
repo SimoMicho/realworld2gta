@@ -180,6 +180,13 @@ def _street_points(w):
     return w._joints
 
 
+def _halves(j, k, link) -> bool:
+    """Whether two places that a road joins lie on the two halves of one divided street, not one behind the other on the same half."""
+    across = [{a.road.name for a in q.arms if a.road.oneway and a.road is not link and abs(a.direction @ d) < 0.8}
+              for q in (j, k) for d in ((k.point - j.point) / max(np.hypot(*(k.point - j.point)), 1e-6),)]
+    return bool(across[0] & across[1])
+
+
 def _clusters(found) -> None:
     """The two halves of a crossing with a divided street share their lights."""
     tree = shapely.STRtree(shapely.points([j.point for j in found]))
@@ -188,9 +195,9 @@ def _clusters(found) -> None:
         i = todo.pop()
         for k in tree.query(tree.geometries[i], predicate="dwithin", distance=32.0):
             a, b = found[i], found[k]
-            if b.signals or not all(any(x.road.oneway for x in j.arms) for j in (a, b)):
+            if b.signals:
                 continue
-            if any(x.road is y.road and x.way == -y.way and abs(x.at - y.at) < 34 for x in a.arms for y in b.arms):
+            if any(x.road is y.road and x.way == -y.way and abs(x.at - y.at) < 34 and _halves(a, b, x.road) for x in a.arms for y in b.arms):
                 b.signals = b.mapped = True
                 todo.append(k)
 
@@ -207,7 +214,7 @@ def _groups(found) -> None:
     for own in ends.values():
         for a, j in own:
             for b, k in own:
-                if a.way > 0 > b.way and 0 < b.at - a.at < 34 and all(any(x.road.oneway for x in q.arms) for q in (j, k)) \
+                if a.way > 0 > b.way and 0 < b.at - a.at < 34 and _halves(j, k, a.road) \
                         and not any(a.at < c.at < b.at for c, _ in own):
                     a.inner = b.inner = True
                     old, new = j.group, k.group
