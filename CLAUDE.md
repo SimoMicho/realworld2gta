@@ -87,11 +87,13 @@ or in the Chicago suburb, where all signs come from Overture or from the rules.
 
 ## State
 
-**Where to pick up (25 December, 17:10 UTC):** `claude/project-thread-pnsap4` holds everything: yards on property lines, access roads and street names on lights, large maps, Los Santos hidden.
-It is **not on `main`** (0.7.0); that needs VLAD's yes. VLAD generated 8.4 km with `APP 0.8.2-test` and the game crashed while loading: **more models than the game has room for** (see "How many models fit").
-Instead of generating again, `devtools/cut_map.py` cut the middle 6 km out of the finished map. It is installed in the game, both versions are in `MAPS` in the project folder. **6 km loads, VLAD walked around it (25 December).**
-Version 0.8.3-test offers 6 km at most (`blocks.LARGEST`) and refuses to install older, larger maps. `APP 0.8.2-test` still offers 8.4 km (it differs from the branch in version, `LARGEST`, slider and the suburb preset in `app.js`).
-Nothing else of 0.8 but the hiding of Los Santos has been seen in the game.
+**Where to pick up (25 December, 17:35 UTC):** `claude/project-thread-pnsap4` holds everything, version 0.8.3-test. It is **not on `main`** (0.7.0); that needs VLAD's yes.
+On the PC it is `APP 0.8.3-test` in the project folder (older 0.8 versions offer maps that are too large, and do not put heightmap.dat back when they remove a map).
+8.4 km crashed the game while loading (see "How many models fit"). `devtools/cut_map.py` cut the middle 6 km out of that map, it is installed, and VLAD walked around it: "pretty much everything is in".
+New since then, **not seen in the game**: lights for every way into slanted crossings (Central and Kirchoff, `42.0666 -87.9836`), lines along medians (Central and Dunton, `42.0666 -87.9824`), both need a new map;
+the heights in heightmap.dat against shadows that come and go (`santos.heights`), already in the installed map: check at the ice cream shop. Open: that shop itself (its cause is noted on `claude/project-thread-2h7y9q`).
+0.8.3-test ran on Linux (all tests, 900 m around that crossing); on Windows it has not been started yet, only its files were compared.
+Next: VLAD's results, the shop, then a proper 0.8.0 for `main`.
 
 Version 0.7.0 (24 December 2026, evening) on `claude/project-thread-pnsap4`: large maps and room to turn. Also on `main`.
 
@@ -314,7 +316,7 @@ access for GTA, deleting files there if needed, and the GitHub repository if it 
 may test the game itself. Still ask before taking the mouse or screen, since VLAD may be using the PC.
 
 On the PC: the game folder holds the `mods` folder with the last installed map, `rw2gta.asi`, `rw2gta.txt`,
-`rw2gta_dev.asi` and `rw2gta_dev`. The project folder holds `APP 0.2` to `APP 0.5` and `APP 0.6.4`, `APP 0.6.5`, `APP 0.6.6`, `APP 0.7.0`, `APP 0.8.0-test`, `OLD 0.8.1-test (use 0.8.2)`, `APP 0.8.2-test` (current); `NEW APP`, `app`,
+`rw2gta_dev.asi` and `rw2gta_dev`. The project folder holds `APP 0.2` to `APP 0.5` and `APP 0.6.4`, `APP 0.6.5`, `APP 0.6.6`, `APP 0.7.0`, `APP 0.8.0-test`, `OLD 0.8.1-test (use 0.8.2)`, `APP 0.8.2-test`, `APP 0.8.3-test` (current); `NEW APP`, `app`,
 `RealWorld2GTA.zip` and `preview` are old leftovers. Maps and caches are in `%LOCALAPPDATA%\RealWorld2GTA`.
 
 ## Other open feedback and next steps
