@@ -119,7 +119,7 @@ def fill(w: World, cache: Path) -> int:
     if not todo:
         return 0
     count, rest = 0, []
-    attic = 0.0 if styles.REGIONS[styles.region(w.lat0, w.lon0, w)]["house"]["roof"].startswith("flat") else 1.7
+    attic = 0.0 if styles.rules_of(styles.region(w.lat0, w.lon0, w))["house"]["roof"].startswith("flat") else 1.7
     try:
         heights = openbuildings.load(w, cache)
     except (OSError, ValueError) as error:                   # a nice extra, never a reason to fail

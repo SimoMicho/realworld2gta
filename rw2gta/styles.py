@@ -200,6 +200,11 @@ US_PARTS = {"us_midwest": dict(house=MIDWEST), "us_mountain": dict(house=MOUNTAI
                                                                    apartments=dict(wall="siding_wood siding_brown stucco_tan brick_brown", roof="gable flat", skin="seam_grey", pitch="0.4", over="0.6", balcony="yes"))}
 
 
+def rules_of(where: str) -> dict:
+    """The rules of a region; parts of the USA only list what differs from the rest."""
+    return {**REGIONS["us"], **US_PARTS[where]} if where in US_PARTS else REGIONS[where]
+
+
 def region(lat: float, lon: float, w: World | None = None) -> str:
     """The table for a place. With a world, mountain styles need real height above the sea."""
     where = _BY_COUNTRY.get(getattr(w, "country", "")) or _region(lat, lon)
@@ -319,7 +324,7 @@ def style(w: World, b: Building, rng: np.random.Generator, terraced=False) -> Lo
     """Draw the look of a building: region and kind first, then what the map data says about it."""
     lat, lon = w.lat0, w.lon0
     where = region(lat, lon, w)
-    rules = {**REGIONS["us"], **US_PARTS[where]} if where in US_PARTS else REGIONS[where]
+    rules = rules_of(where)
     table = {**GENERIC[b.kind], **rules.get(b.kind, {})}
     low = b.floors <= 4 and b.poly.area < 420 or where == "alps" and b.floors <= 6 and b.poly.area < 1300
     if where in ("europe", "france", "uk", "med", "nordic", "alps", "balkan") and low and b.kind in ("apartments", "commercial", "civic"):

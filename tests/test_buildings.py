@@ -141,6 +141,11 @@ def test_small_homes():
     assert [b.kind for b in w.buildings] == ["house"] * 40 + ["shed"] * 4 + ["house"] * 4
 
 
+def test_every_place_has_rules():
+    for lat, lon in ((42.06, -87.98), (39.7, -105.5), (34.0, -118.2), (48.85, 2.35), (0.0, 0.0)):    # the middle of the USA once had none
+        assert styles.rules_of(styles.region(lat, lon))["house"]["roof"]
+
+
 def test_heights():
     """Fillers of an import give way to a measurement, real low houses do not, and the atlas is put right by mapped neighbours."""
     e, n = openbuildings.utm(-79.387139, 43.642567, 17, False)      # the CN Tower in Toronto
