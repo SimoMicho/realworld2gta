@@ -25,7 +25,7 @@ from shapely import wkb
 from shapely.geometry import Point, Polygon, box
 from shapely.ops import unary_union
 
-from . import lanes, osm, overture, santos
+from . import access, lanes, osm, overture, santos
 
 M_LAT = 111_320.0
 # carriageway width in metres by Overture road class
@@ -520,6 +520,7 @@ def _split_by_rules(road: Road, flags, levels, ways=()) -> list[Road]:
     for c in sorted([float(v) for f in flags for v in f["between"] or ()] + borders):
         if (c - cuts[-1]) * length > 1 and (1 - c) * length > 1:
             cuts.append(c)
+    cuts = [0.0, *_at_joints(road, cuts[1:])]
     parts = split_road(road, cuts[1:])
     for p, a, b in zip(parts, cuts, cuts[1:] + [1.0]):
         values = {v for f in flags if _between(f, (a + b) / 2) for v in f["values"]}
@@ -529,20 +530,29 @@ def _split_by_rules(road: Road, flags, levels, ways=()) -> list[Road]:
     return parts
 
 
+def _at_joints(road: Road, fractions) -> list[float]:
+    """Cuts moved onto a junction that is less than 1.5 m away: one beside it would tear an arm off the junction."""
+    length = float(np.hypot(*np.diff(road.line, axis=0).T).sum())
+    inner = [f for _, f in road.connectors if 0 < f < 1]
+    return sorted({min((f for f in inner if abs(f - c) * length < 1.5), key=lambda f: abs(f - c), default=float(c)) for c in fractions})
+
+
 def split_road(road: Road, fractions) -> list[Road]:
-    """Cut a road at fractions of its length. The parts share a synthetic connector at each cut."""
+    """Cut a road at fractions of its length. The parts share the connector that is there, or a synthetic one."""
     if not len(fractions):
         return [road]
     steps = np.hypot(*np.diff(road.line, axis=0).T)
+    fractions = _at_joints(road, fractions)
+    real = {f for _, f in road.connectors}
     at = np.concatenate(([0], np.cumsum(steps))) / steps.sum()
     ends = [0.0, *fractions, 1.0]
     point = lambda f: np.array([np.interp(f, at, road.line[:, 0]), np.interp(f, at, road.line[:, 1])])
     out = []
     for i, (a, b) in enumerate(zip(ends[:-1], ends[1:])):
         inner = road.line[(at > a + 1e-9) & (at < b - 1e-9)]
-        joints = [(f"{road.id}#{i}", 0.0)] if i else []
+        joints = [(f"{road.id}#{i}", 0.0)] if i and a not in real else []
         joints += [(c, float(np.clip((f - a) / (b - a), 0, 1))) for c, f in road.connectors if a <= f <= b]
-        joints += [(f"{road.id}#{i + 1}", 1.0)] if b < 1 else []
+        joints += [(f"{road.id}#{i + 1}", 1.0)] if b < 1 and b not in real else []
         out.append(dataclasses.replace(road, id=f"{road.id}#{i}" if i else road.id,
                                        line=np.vstack((point(a), inner, point(b))), connectors=joints))
     return out
@@ -716,6 +726,7 @@ def load_vectors(w: World, cache: Path, release: str | None = None, progress=lam
                 float(r["min_height"] or (r["min_floor"] or 0) * 3.3), (r["names"] or {}).get("primary") or "", float(r["roof_height"] or 0),
                 cls=r["class"] or "", known=bool(r["class"] or r["subtype"]))
             w.buildings += _in_parts(whole, [(q, [g for g in _polys(geom(q)) if g.area > 4 and ext.contains(g)]) for q in parts.get(r["id"], ())])
+    access.settle(w)
     lanes.assign(w, around)
     places.load(w, raw["place"])
     progress("Measuring heights", 1.0)

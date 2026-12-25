@@ -55,6 +55,10 @@ How it fits together:
   estimated from one screenshot: if plates float below the arm or cut through it, measure `prop_traffic_01a` and `01d` (`devtools/vanilla/model_sizes.py`).
 - `junctions._groups`: divided streets make two or four places in the map that are one crossing for a driver (`Junction.group`, `Arm.inner`). `middles` paves the square
   between four carriageways: it used to become a round slab of sidewalk (Arlington Heights Road and Central Road, `42.0665 -87.9799`), with stop lines around it.
+- `access.py`: the map data calls hospital ring roads and house drives alike "driveway". Only drives of houses stay slabs with the pavement running on; the others are roads
+  (`tags["entrance"]`), named or signalled ones streets (`unclassified`), so their lights belong to a real crossing and work. Example: hospital on Central Road, `42.0668 -87.9912`.
+- `world._at_joints`: a street cut less than 1.5 m beside a junction lost an arm there: no stop line, broken lines, dead lights and cars that could not go on. Cuts now move onto the junction.
+- Lights in the middle of a street (`w.midblock`, crossings for people) stand there without a crossing in the traffic paths, so they probably stay dark.
 - Letters: the font inside Pillow has no ß, Cyrillic or Greek, so whole countries had no name signs. `assets/fonts` holds Overpass and Noto Sans (OFL); other scripts show
   the English name from the data, or no sign. Chart and shop signs still use Pillow's font.
 - `devtools/checks/plan.py` draws a plan from above in seconds. Use it on many countries before generating anything.
