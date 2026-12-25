@@ -28,6 +28,7 @@ class Arm:
     free: float              # length of the road on this side
     control: str = ""        # "", "stop", "give_way" for traffic arriving here
     sign_at: float | None = None      # mapped place of its sign, metres from the junction
+    inner: bool = False      # short piece between the two halves of a divided street
 
     @property
     def inbound(self) -> bool:
@@ -45,6 +46,7 @@ class Junction:
     arms: list[Arm]
     signals: bool = False
     mapped: bool = False     # its control is in the map data
+    group: int = -1          # the same number for all places that form one crossing for a driver
 
     @property
     def top(self) -> int:
@@ -100,6 +102,7 @@ def find(w) -> list[Junction]:
     if out:
         _mapped(w, out)
         _clusters(out)
+        _groups(out)
         _usual(w, out)
     return out
 
@@ -190,6 +193,53 @@ def _clusters(found) -> None:
             if any(x.road is y.road and x.way == -y.way and abs(x.at - y.at) < 34 for x in a.arms for y in b.arms):
                 b.signals = b.mapped = True
                 todo.append(k)
+
+
+def _groups(found) -> None:
+    """Number the crossings: where divided streets meet, two or four places of the map are one crossing."""
+    for i, j in enumerate(found):
+        j.group = i
+    ends: dict[int, list] = {}
+    for j in found:
+        for a in j.arms:
+            if a.road.tags.get("junction") not in ROUND:
+                ends.setdefault(id(a.road), []).append((a, j))
+    for own in ends.values():
+        for a, j in own:
+            for b, k in own:
+                if a.way > 0 > b.way and 0 < b.at - a.at < 34 and all(any(x.road.oneway for x in q.arms) for q in (j, k)) \
+                        and not any(a.at < c.at < b.at for c, _ in own):
+                    a.inner = b.inner = True
+                    old, new = j.group, k.group
+                    for q in found:
+                        if q.group == old:
+                            q.group = new
+
+
+def _through(j, arm) -> bool:
+    """Whether the street of an arm goes straight on over the junction."""
+    return any(o.direction @ arm.direction < -0.8 for o in j.arms)
+
+
+def middles(w) -> list:
+    """The ground between the four carriageways where two divided streets cross. Nothing but asphalt lies there."""
+    nexts: dict[int, list] = {}
+    found = find(w)
+    for i, j in enumerate(found):
+        for a in j.arms:
+            if a.inner and a.road.oneway and a.way > 0 and _through(j, a):
+                k = min((k for k, q in enumerate(found) for b in q.arms if b.road is a.road and b.inner and b.way < 0 and b.at > a.at and _through(q, b)),
+                        key=lambda k: np.hypot(*(found[k].point - j.point)), default=None)
+                if k is not None:
+                    nexts.setdefault(i, []).append(k)
+    out = []
+    for a in nexts:
+        for b in nexts[a]:
+            for c in nexts.get(b, ()):
+                for d in nexts.get(c, ()):
+                    if a < min(b, c, d) and len({a, b, c, d}) == 4 and a in nexts.get(d, ()):
+                        out.append(shapely.MultiPoint([found[q].point for q in (a, b, c, d)]).convex_hull)
+    return out
 
 
 def _usual(w, found) -> None:

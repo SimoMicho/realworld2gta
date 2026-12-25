@@ -681,6 +681,9 @@ def load_vectors(w: World, cache: Path, release: str | None = None, progress=lam
                     surface=_rule(r["road_surface"], "value") or "", connectors=[(x["connector_id"], float(x["at"])) for x in r["connectors"] or []])
         if r["width_rules"]:
             base.tags["width"] = str(width)
+        english = dict((r["names"] or {}).get("common") or {}).get("en")
+        if english:
+            base.tags["name:en"] = english
         limit = _rule(r.get("speed_limits"), "max_speed")
         base.speed = (int(limit["value"]), limit["unit"]) if limit and limit.get("value") else None
         return _split_by_rules(base, r["road_flags"], r["level_rules"], [(a, b, tags.get(i, {})) for a, b, i in source(r)] if c in lanes.MAIN else ())

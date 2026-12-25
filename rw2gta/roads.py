@@ -85,7 +85,7 @@ def by_surface(w: World):
 def carriageways(w: World):
     """All carriageways as one polygon with rounded corners."""
     own = [r for r in w.roads if r.drivable and not r.tunnel and not r.bridge]
-    streets = unary_union([_corridor(r) for r in own if not _aisle(r) and r.subclass != "driveway"] + _tapered(w))
+    streets = unary_union([_corridor(r) for r in own if not _aisle(r) and r.subclass != "driveway"] + _tapered(w) + junctions.middles(w))
     return streets.buffer(CORNER, quad_segs=3).buffer(-CORNER, quad_segs=3).intersection(w.extent).simplify(0.12)
 
 
@@ -333,14 +333,14 @@ def markings(w: World, roadway) -> tuple[dict, list]:
             edge = junctions.trim(arm, j)
             room = arm.free - edge
             own = [(at - arm.at) * arm.way for at, _ in zebra[k] if 0 < (at - arm.at) * arm.way < edge + 13]
-            if not own and room > 12 and r.cls in STREETS and not r.bridge \
+            if not own and room > 12 and not arm.inner and r.cls in STREETS and not r.bridge \
                     and (j.signals and not surveyed or not surveyed and j.top >= 2 and RANK[r.cls] >= 2):
                 own = [edge + 0.4 + ZEBRA / 2]
                 zebra[k].append((arm.at + arm.way * own[0], "zebra"))
             shown = [d for d in own if any(abs(arm.at + arm.way * d - at) < 0.1 and style for at, style in zebra[k])]
             line_at = max(edge, max(shown) + ZEBRA / 2 + 1.0) if shown else edge
             plan = r.layout or lanes.Layout(*traffic_lanes(r)[:2], lane=(r.width - 2 * lanes.GUTTER) / max(1, sum(traffic_lanes(r)[:2])))
-            if arm.inbound and room > 8 and (j.signals or arm.control or shown) and not r.bridge:
+            if arm.inbound and room > 8 and not (arm.inner and j.signals) and (j.signals or arm.control or shown) and not r.bridge:
                 lo, hi = (plan.right, plan.divide[0]) if arm.way < 0 else (plan.divide[1], plan.divide[1] + plan.backward * plan.lane)
                 a, b = sorted((arm.at + arm.way * line_at, arm.at + arm.way * (line_at + (0.4 if arm.control != "give_way" else 0.3))))
                 bar = strip(r.line, a, b, (lo + hi) / 2, hi - lo - 0.25)
