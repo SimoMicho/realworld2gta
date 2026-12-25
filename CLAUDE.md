@@ -85,8 +85,8 @@ or in the Chicago suburb, where all signs come from Overture or from the rules.
 
 **Where to pick up (25 December, 17:10 UTC):** `claude/project-thread-pnsap4` holds everything: yards on property lines, access roads and street names on lights, large maps, Los Santos hidden.
 It is **not on `main`** (0.7.0); that needs VLAD's yes. VLAD generated 8.4 km with `APP 0.8.2-test` and the game crashed while loading: **more models than the game has room for** (see "How many models fit").
-Instead of generating again, `devtools/cut_map.py` cut the middle 6 km out of the finished map. It is installed in the game, both versions are in `MAPS` in the project folder. **Not started in the game yet.**
-Next: does 6 km load? If yes, `blocks.LARGEST` and the slider to 6000 and a proper 0.8.0. `APP 0.8.2-test` still offers 8.4 km (it differs from the branch in version, `LARGEST`, slider and the suburb preset in `app.js`).
+Instead of generating again, `devtools/cut_map.py` cut the middle 6 km out of the finished map. It is installed in the game, both versions are in `MAPS` in the project folder. **6 km loads, VLAD walked around it (25 December).**
+Version 0.8.3-test offers 6 km at most (`blocks.LARGEST`) and refuses to install older, larger maps. `APP 0.8.2-test` still offers 8.4 km (it differs from the branch in version, `LARGEST`, slider and the suburb preset in `app.js`).
 Nothing else of 0.8 but the hiding of Los Santos has been seen in the game.
 
 Version 0.7.0 (24 December 2026, evening) on `claude/project-thread-pnsap4`: large maps and room to turn. Also on `main`.
@@ -176,7 +176,7 @@ If models are missing, suspect the number of models in the one .ytyp (about 7000
 
 **In the place of Los Santos (`santos.py`, after 0.7.0, seen in the game once with a 900 m map on 25 December: city and mountains gone, the stadium left):** VLAD chose this on 25 December for a square about as large as GTA's own map (given as
 75.8 km2 with its water), knowing that it is risky and may not work. The sea east of Los Santos holds 3.6 km at most (`santos.BESIDE`): the traffic grid ends at 8192 and the city begins
-at about 4300 (from memory). Larger maps, up to 6 km (the app stops at `blocks.LARGEST` = 3.6 km until one was seen in the game), lie around (1500, 1500) instead: `w.origin`, `w.alone`; the option `alone` does the same for a small map, for tests.
+at about 4300 (from memory). Larger maps, up to 6 km (`blocks.LARGEST`), lie around (1500, 1500) instead: `w.origin`, `w.alone`; the option `alone` does the same for a small map, for tests.
 
 - `santos.hide` adds 17,500 empty files (8 MB, 6 s) to the pack of the map, named like the placements, collision, walking mesh and paths of Los Santos in story mode. The game
   takes ours only if the archive is marked `overlay` and the pack has a lower `order` than Rockstar's patches (0; with 90 every patched district stayed). `loadCompletely`,
@@ -198,7 +198,7 @@ several packs, or a smaller size). Room in the game (gameconfig.xml): 10,020 .ym
 
 **How many models fit (25 December):** the table `DrawableStore` holds 81,000 `.ydr`. The game's own files had filled 56,284 of it when it opened the props of the online pack mpheist, our 25,076 came on
 top, and there the log ends. Story mode opens the parts of all online packs outside `GROUP_MAP`, about 64,700 models in the end, so about 16,000 are left for a map. A suburb has 130 per block: 6 km = 13,446.
-`blocks.FITS` (6000) and `MOST_MODELS` stop larger maps. Counted, not proven: the crash itself gives no message. Story mode uses 9775 `.ybn` of 14,700 and 7369 `.ymap` of 10,020 (6 km adds 1600 and 974).
+`blocks.LARGEST` (6000) and `MOST_MODELS` stop larger maps. 6 km then loaded in the game, which fits the count; the crash itself gives no message. Story mode uses 9775 `.ybn` of 14,700 and 7369 `.ymap` of 10,020 (6 km adds 1600 and 974).
 For more than 6 km: fewer files per block (one model of far trees per tile instead of four would save a third), or a larger `DrawableStore` in gameconfig.xml of our own copy of update.rpf. Neither was tried.
 `devtools/vanilla/stream_files.py` counts the files; OpenIV.log in the game folder shows in which order archives are opened and where it ended.
 

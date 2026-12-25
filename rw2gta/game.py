@@ -11,6 +11,7 @@ import subprocess
 from pathlib import Path
 
 from . import santos
+from .blocks import LARGEST
 from .rpfedit import Rpf
 
 NAME = "rw2gta"
@@ -138,6 +139,8 @@ def plugin_text(pack: Path, info: dict) -> str:
 def install(game: Path, pack: Path, info: dict, progress=lambda *_: None) -> None:
     if running():
         raise RuntimeError("GTA V is running. Close the game first.")
+    if max(info.get("size_m", [0])) > LARGEST:
+        raise RuntimeError(f"This map is too large for the game, which would stop while loading. Generate it again with {LARGEST / 1000:g} km or less.")
     _copy(pack, game / f"mods/update/x64/dlcpacks/{NAME}/dlc.rpf", progress, "Copying the map")
     _register(game, True, progress)
     _water(game, bool(info.get("alone")), progress)
