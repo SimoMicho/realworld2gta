@@ -155,6 +155,8 @@ def pave(w: World):
     index = {id(b): i for i, b in enumerate(w.buildings)}
     new = []
     for plan in made:
+        if plan.kind == "commercial" and not plan.raised and not plan.b.parent:
+            paths += _shop_paths(ways, plan, (index[id(plan.b)],))
         if plan.kind not in ("house", "apartments", "civic") or plan.raised or plan.b.parent:
             continue
         me = (index[id(plan.b)],)
@@ -189,6 +191,28 @@ def pave(w: World):
         if path is not None:
             paths.append(path)
     return unary_union([g for g in (*drives, *new) if g.is_valid]), unary_union(paths) if paths else EMPTY
+
+
+def _shop_paths(ways, plan, me) -> list:
+    """Paving along the windows of a shop, where customers find the door, and a walk from there to the street."""
+    found = []
+    for e in plan.tiers[0].edges[0]:
+        if not e.shops or e.blank > 1 or e.length < 2.6 or plan.basements(e):
+            continue
+        u = (e.b - e.a) / e.length
+        n, middle = np.array((u[1], -u[0])), (e.a + e.b) / 2
+        if abs(plan.z - ways.w.height(*(middle + n))) > 0.9:
+            continue
+        apron = ways.strip(middle - n * 0.1, n, 1.9, e.length)
+        if not ways.clear(apron, me):
+            continue
+        found.append(apron)
+        t = ways.reach(middle, n, 40.0)
+        if t is not None and t > 2.0:
+            way = ways.strip(middle + n * 1.7, n, t - 1.2, 2.0)
+            if ways.clear(way, me) and ways.climb(middle, middle + n * t) < 0.3:
+                found.append(way)
+    return found
 
 
 def _path(ways, own, drives, lane, p, n, me, width):

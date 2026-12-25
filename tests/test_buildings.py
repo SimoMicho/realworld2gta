@@ -7,13 +7,13 @@ from pathlib import Path
 
 import numpy as np
 from shapely import contains_xy, union_all
-from shapely.geometry import Polygon, box
+from shapely.geometry import LineString, Point, Polygon, box
 from shapely.affinity import rotate, translate
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fivefury import read_ydr, read_ytd  # noqa: E402
 
-from rw2gta import aerial, buildings, facades, lidar, measured, openbuildings, panorama, pipeline, roofs, rooms, rsc, streets, styles  # noqa: E402
+from rw2gta import aerial, buildings, facades, lidar, measured, openbuildings, panorama, pipeline, roofs, rooms, rsc, streets, styles, yards  # noqa: E402
 from rw2gta.export import Asset, export  # noqa: E402
 from rw2gta.textures import to_gta  # noqa: E402
 from rw2gta.world import DEFAULT_FLOORS, Area, Building, Road, World  # noqa: E402
@@ -293,6 +293,23 @@ def test_low_shops():
                     seen += 1
                     assert min(q[0][:, 2].min() for q in items) - floor > 2.05, high
     assert seen > 2
+
+
+def test_shop_paths():
+    """A shop away from the street gets paving in front of its windows and a walk to the street."""
+    w = world()
+    w.dem = np.full_like(w.dem, 5.0)
+    w.places, w.areas = [1], []
+    w.roads = [Road("s", np.array([(-300.0, 0.0), (300.0, 0.0)]), "residential", 8.0, 2, False)]
+    w.buildings = [Building("shop", box(0, 20, 12, 34), 4.0, 1, "commercial", True, roof_shape="flat", shops=[(6, 21, "ice")])]
+    paths = yards.pave(w)[1]
+    assert paths.contains(Point(6, 19)) and paths.contains(Point(6, 10)) and paths.distance(LineString(w.roads[0].line)) < 4.0
+    w.buildings.append(Building("kiosk", box(3, 8, 9, 12), 3.0, 1, "commercial", True))
+    for name in ("building_plans",):
+        if hasattr(w, name):
+            delattr(w, name)
+    paths = yards.pave(w)[1]
+    assert paths.contains(Point(6, 19)) and not paths.contains(Point(6, 14))
 
 
 def test_raised_and_special():
