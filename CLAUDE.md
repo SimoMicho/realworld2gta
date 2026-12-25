@@ -17,7 +17,7 @@ things stand and what cost time. Keep it current: change it in the same commit a
 ## Get going (Linux, a fresh container)
 
     python3.13 -m venv /tmp/venv && /tmp/venv/bin/pip install -r requirements.txt
-    for t in ground roads buildings life look app; do /tmp/venv/bin/python tests/test_$t.py; done       # no network needed
+    for t in ground roads buildings life look app nature route; do /tmp/venv/bin/python tests/test_$t.py; done       # no network needed
     /tmp/venv/bin/python devtools/generate.py 42.0623567 -87.9777002 600 /tmp/out /tmp/geo         # about 45 s
 
 Two test places: VLAD's Chicago suburb `42.06235670106840 -87.97770023345947` (houses, parks, a pond, a school) and
@@ -72,25 +72,31 @@ or in the Chicago suburb, where all signs come from Overture or from the rules.
 
 ## State
 
-Version 0.6.4 (24 December 2026) on `claude/project-thread-pnsap4`: all branches combined, not on `main` yet (VLAD has to agree).
+Version 0.6.5 (24 December 2026) on `claude/project-thread-pnsap4`: all branches combined, not on `main` yet (VLAD has to agree).
 
-**Seen in the game with 0.6** (pictures in `/mnt/project-files/shots/0.6`): Kirchoff/Wilke 450 m, Chicago suburb 600 m (also in winter), Paris
-`48.8500 2.3535` 800 m, the Marais with 106 rooms, Zermatt, the Los Angeles freeway, Old Delhi `28.6560 77.2300` 400 m. That covers lanes, turn arrows, stop
-signs, mast lights with queues, traffic without hangs, people, grass, Jussieu on its pillars, clean borders of cobbles, a barber shop one can walk
-into, fenced yards, and the F10 map with waypoint, route and directions. 60 frames per second everywhere, no crash.
+**Seen in the game** (pictures in `/mnt/project-files/shots/0.6`), always at 60 frames per second and without a crash: Kirchoff/Wilke 450 m, Chicago suburb
+600 m (summer, winter, night), Paris `48.8500 2.3535` 800 m, the Marais with 106 rooms, Zermatt, the Los Angeles freeway, Old Delhi `28.6560 77.2300` (before
+the new heights), Merzouga in the Sahara `31.0990 -4.0117`, Rio `-22.9840 -43.2030`, Ubud on Bali `-8.5069 115.2625`, Hong Kong `22.2830 114.1560` 700 m,
+Tucson `32.2900 -111.0300`. That covers lanes, turn arrows, stop signs, lights with queues, people, grass, Jussieu on its pillars, rooms by day and night, lit
+windows, shops and signs, the F10 map with waypoint, route, directions, a new way after a wrong turn and the arrival.
 
-**Not seen in the game yet:** rooms by night, arrival at a waypoint and rerouting, mapped signs in Helsinki, deserts, arctic, jungle, deep
-forests (Hallstatt `47.562 13.649`), mosques and temples, sports fields and pools close up.
+**Not seen in the game yet:** the words "Turn around", extra street lamps in narrow streets, date palms of oases, mapped signs in Helsinki, arctic, Shanghai,
+Istanbul, deep forests (Hallstatt `47.562 13.649`), mosques and temples, sports fields and pools close up.
 
-Known weak spots: bridges are nearly black from
-below; a short yellow stub is left where a turn lane begins; the game's own phone calls (Simeon) come in during a visit.
+Known weak spots: Tucson is too bare (few cacti and bushes); far trees in the tropics are smooth cones; bridges are nearly black from below; a short yellow
+stub is left where a turn lane begins.
 
-**Buildings from data (branch `claude/project-thread-2h7y9q`, looked at in the preview only, never in the game):**
+**Light at night (`night.py`):** lit windows, shop windows, signs and offices are pictures 3 cm before the dark ones with the shader
+`emissivenight_geomnightonly`, which exists only at night. Rooms use `emissivenight`, and the plugin puts a real lamp into the rooms near the player (`room` lines).
+Shop glass has to be `alpha.sps`: a decal swallows the light behind it. `rw2gta/__init__.py` makes shapely try again on a grid when GEOS gives up on
+a bad pair of outlines (Merzouga). F9 ends the scripts of the story and the phone; restarting the game brings them back.
+
+**Buildings from data (branch `claude/project-thread-2h7y9q`):**
 - `supports.py`: buildings that begin above the ground (`min_height`) get pillars and stair cores. This was the cause of the
   hanging buildings in Paris, look at Jussieu `48.8475 2.3552`.
 - `places.py`: real businesses from Overture, signs in the language of the country. `special.py`: gas stations, tanks, silos,
   greenhouses, car parks, stadiums, masts. `measured.py`: heights where the map has none.
-- `measured.py` and `openbuildings.py`: heights nobody mapped (after 0.6.4, seen in the preview only, not in the game). The worldwide atlas reads
+- `measured.py` and `openbuildings.py`: heights nobody mapped (since 0.6.5, seen in the game in Rio and Hong Kong). The worldwide atlas reads
   dense towns far too low (Old Delhi 4 m, Tokyo 3.4 m, Paris a third too low). Now Google's Open Buildings comes first in Africa, South and South-East
   Asia and Latin America; elsewhere the atlas is corrected by mapped neighbours and a curve. Low filler values of imports (3.76 m for half of Ipanema)
   are replaced. Medians now: Delhi 7.3 m (90 % below 12), Ipanema 15.8, Istanbul 14.3, Tokyo 6.4. Single buildings are still 30 to 40 % off in either
@@ -140,7 +146,7 @@ Rules for every place, nothing drawn by hand:
 - `props.TRUNK` lists thick trunks, estimated from pictures; they keep 0.5 m off pavements, drives and walls. Slim trees may stand in pavements.
 - Places without streets, houses or trees work. Business areas out of reach of cars get no car park (Namche Bazaar once was one).
 
-Seen in the game: the Chicago suburb (summer and winter), Zermatt, Delhi. Not yet: desert, arctic, jungle, cacti, rocks.
+Seen in the game: the Chicago suburb (summer and winter), Zermatt, Delhi, Merzouga, Ubud, Tucson. Not yet: arctic.
 `world._without_towers` finds the ground under downtowns: a stiff sheet over the map and 1200 m around it that holds on to open land and to rises
 which the buildings cannot explain. Compared with laser ground, using only the coarse survey: nine US downtowns 24 m off before, 2 m after (the Loop of
 Chicago 61 m, now 2 m); six cities it was not tuned on 4 m before, 2 m after. Scatter 3 to 4 m, single spots up to 20 m. Montmartre, Nob Hill and the
@@ -151,7 +157,7 @@ Tropical houses look North American.
 ## Big map and directions
 
 `routes.py` writes the street network into `streets.txt`, `game.plugin_text` appends it to `rw2gta.txt`, `plugin/route.h` finds the way and
-`plugin/rw2gta.cpp` draws it. `tests/test_route.py` runs route.h outside the game. Optional lines before the network: `miles`, `weather NAME`.
+`plugin/rw2gta.cpp` draws it. `tests/test_route.py` runs route.h outside the game. Optional lines before the network: `miles`, `weather NAME`, `room X Y Z REACH`.
 A text of the game holds 99 letters at most.
 
 ## Where materials meet
@@ -186,7 +192,7 @@ access for GTA, deleting files there if needed, and the GitHub repository if it 
 may test the game itself. Still ask before taking the mouse or screen, since VLAD may be using the PC.
 
 On the PC: the game folder holds the `mods` folder with the last installed map, `rw2gta.asi`, `rw2gta.txt`,
-`rw2gta_dev.asi` and `rw2gta_dev`. The project folder holds `APP 0.2` to `APP 0.5` and `APP 0.6.4` (current); `NEW APP`, `app`,
+`rw2gta_dev.asi` and `rw2gta_dev`. The project folder holds `APP 0.2` to `APP 0.5` and `APP 0.6.4`, `APP 0.6.5` (current); `NEW APP`, `app`,
 `RealWorld2GTA.zip` and `preview` are old leftovers. Maps and caches are in `%LOCALAPPDATA%\RealWorld2GTA`.
 
 ## Other open feedback and next steps

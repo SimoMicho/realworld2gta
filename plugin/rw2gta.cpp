@@ -122,11 +122,12 @@ static bool load() {
 // A mission would fail as soon as its player disappears, so its scripts end first. Nothing is saved by this.
 static void pause_story() {
     static const char* scripts[] = {"replay_controller", "flow_controller", "mission_triggerer_a", "mission_triggerer_b",
-                                    "mission_triggerer_c", "mission_triggerer_d", "armenian1", "respawn_controller"};
+                                    "mission_triggerer_c", "mission_triggerer_d", "armenian1", "respawn_controller", "comms_controller", "cellphone_controller"};
     if (*call(0xD3C2E180A40F031E) & 1) call(0xD220BDD222AC4A1E);    // STOP_CUTSCENE_IMMEDIATELY
     for (const char* s : scripts) call(0x9DC711BC69C548DF, s);      // TERMINATE_ALL_SCRIPTS_WITH_THIS_NAME
     scriptWait(1500);
-    tell("Story missions are off until you restart the game. Do not save now.");
+    call(0x3BC861DF703E5097);                                       // DESTROY_MOBILE_PHONE: story characters kept calling
+    tell("Story missions and the phone are off until you restart the game. Do not save now.");
 }
 
 static void go(const float* to) {

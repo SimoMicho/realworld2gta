@@ -227,6 +227,12 @@ def _streets(w, p, rng, pal, busy):
         for (x, y), a in zip(xy, to):
             p.add("prop_streetlight_01" if big else "prop_streetlight_03", x, y, a - FRONT, room=1.5,
                   same=28.0 if big else 38.0)
+    for r in w.roads:                                        # where the houses leave no room for that, lamps stand close to them
+        if r.id in rows:
+            xy, to = _along(r.line, 2.0, r.width / 2 + 0.4)
+            ok = p.clear(xy, wall=0.3, road=0.2)
+            for (x, y), a in zip(xy[ok], to[ok]):
+                p.add("prop_streetlight_03", x, y, a - FRONT, room=1.0, same=38.0)
     known = any(f.cls == "fire_hydrant" for f in w.features)
     for r, xy, tight, to in rows.values():
         xy, to = xy[~tight], to[~tight]
