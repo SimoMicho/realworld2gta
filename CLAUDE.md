@@ -83,6 +83,12 @@ or in the Chicago suburb, where all signs come from Overture or from the rules.
 
 ## State
 
+**Where to pick up (25 December, 06:35 UTC):** `claude/project-thread-pnsap4` holds everything: yards on property lines, access roads and street names on lights, large maps, Los Santos hidden.
+It is **not on `main`** (0.7.0); that needs VLAD's yes. VLAD has it as `APP 0.8.2-test` in the project folder on the PC and tests an 8.4 km map alone. That build differs from the branch in four spots:
+version `0.8.2-test`, `blocks.LARGEST` and the slider at 8400, the suburb preset in `app.js`. Installed in the game when we stopped: the suburb of 3.6 km, or what VLAD put there since.
+Nothing of 0.8 but the hiding of Los Santos has been seen in the game. Next: VLAD's results, then a proper 0.8.0 whose largest size is one that loaded.
+`APP 0.8.0-test` also carries the finished 900 m map in the place of Los Santos and the 3.6 km suburb.
+
 Version 0.7.0 (24 December 2026, evening) on `claude/project-thread-pnsap4`: large maps and room to turn. Also on `main`.
 
 **Seen in the game** (pictures in `/mnt/project-files/shots/0.6`), always at 60 frames per second and without a crash: Kirchoff/Wilke 450 m, Chicago suburb
@@ -293,7 +299,7 @@ access for GTA, deleting files there if needed, and the GitHub repository if it 
 may test the game itself. Still ask before taking the mouse or screen, since VLAD may be using the PC.
 
 On the PC: the game folder holds the `mods` folder with the last installed map, `rw2gta.asi`, `rw2gta.txt`,
-`rw2gta_dev.asi` and `rw2gta_dev`. The project folder holds `APP 0.2` to `APP 0.5` and `APP 0.6.4`, `APP 0.6.5`, `APP 0.6.6`, `APP 0.7.0` (current); `NEW APP`, `app`,
+`rw2gta_dev.asi` and `rw2gta_dev`. The project folder holds `APP 0.2` to `APP 0.5` and `APP 0.6.4`, `APP 0.6.5`, `APP 0.6.6`, `APP 0.7.0`, `APP 0.8.0-test`, `OLD 0.8.1-test (use 0.8.2)`, `APP 0.8.2-test` (current); `NEW APP`, `app`,
 `RealWorld2GTA.zip` and `preview` are old leftovers. Maps and caches are in `%LOCALAPPDATA%\RealWorld2GTA`.
 
 ## Other open feedback and next steps
