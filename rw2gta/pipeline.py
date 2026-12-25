@@ -118,11 +118,13 @@ def _generate(w, out: Path, name: str, progress) -> dict:
     progress("Writing the preview", 0.0)
     preview.write(w, [out / "work" / f"{m.prefix}.preview" for m in made], images, out / "preview")
     shutil.rmtree(out / "work", ignore_errors=True)
-    if w.alone:
+    hidden = out / "hidden" if w.alone else None
+    if hidden:
         progress("Making room for the map", 0.0)
-        santos.hide(stream)
+        clear(hidden)
+        santos.hide(stream, hidden)
     progress("Packing dlc.rpf", 0.9)
-    path = write_pack(name, stream, out, over=w.alone)
+    path = write_pack(name, stream, out, hidden)
     info = {"place": w.place, "lat": w.lat0, "lon": w.lon0, "size_m": [2 * w.half_w, 2 * w.half_h],
             "quality": w.options.name, "blocks": len(made), "reach": round(min(m.reach for m in made)),
             "spawn": spawn_point(w), "chart": [w.origin[0] + x0, w.origin[1] + y1, x1 - x0], "buildings": len(w.buildings),

@@ -10,6 +10,7 @@ import numpy as np
 from fivefury import (ArchetypeAssetType, BoundMaterial, BoundMaterialType, DlcPack, EntityDef, RpfArchive, Vector2,
                       Vector3, Vector4, Ybn, YdrMaterialInput, YdrMeshInput, Ymap, YmapEntityFlags, YmapLodLevel, Ytd, Ytyp,
                       build_bound_from_triangles, create_ydr)
+from fivefury.dlc.content import DlcExecutionConditions
 from fivefury.rpf.sources import RpfFileSource, RpfSourceKind
 from fivefury.ydr.defs import YdrLod
 
@@ -194,16 +195,24 @@ def export(name: str, assets: list[Asset], collisions: dict[str, list[MeshBuilde
 MOST_BYTES, MOST_NAMES = 1 << 30, 48_000
 
 
-def write_pack(name: str, stream: Path, out: Path, over: bool = False) -> Path:
-    """Put all files of a folder into out/dlcpacks/<name>/dlc.rpf. They are copied piece by piece, never held in memory together.
-    `over`: files take the place of the game's own of the same name. The game does that only for archives marked as overlay (patchday2ng does)."""
+def _shelves(folder: Path) -> list[list[Path]]:
     shelves, size, names = [[]], 0, 0
-    for f in sorted(stream.iterdir()):
+    for f in sorted(folder.iterdir()):
         size, names = size + f.stat().st_size, names + len(f.name) + 1
         if shelves[-1] and (size > MOST_BYTES or names > MOST_NAMES):
             shelves.append([])
             size, names = f.stat().st_size, len(f.name) + 1
         shelves[-1].append(f)
+    return shelves
+
+
+def write_pack(name: str, stream: Path, out: Path, hidden: Path | None = None) -> Path:
+    """Put all files of a folder into out/dlcpacks/<name>/dlc.rpf. They are copied piece by piece, never held in memory together.
+    `hidden` is a folder of files that take the place of the game's own of the same name (santos.py). The game does that only for archives marked
+    as overlay, and the last one wins. Rockstar's patches are enabled when the level loads (`$level`), so ours have to be as well."""
+    shelves = _shelves(stream)
+    own = len(shelves)
+    shelves += _shelves(hidden) if hidden else []
     path = out / "dlcpacks" / name / "dlc.rpf"
     path.parent.mkdir(parents=True, exist_ok=True)
     need = 2.1 * sum(f.stat().st_size for s in shelves for f in s)
@@ -224,7 +233,12 @@ def write_pack(name: str, stream: Path, out: Path, over: bool = False) -> Path:
         pack.ityp(f"%PLATFORM%/levels/gta5/{name}_types.ityp")  # loaded for good, so no _manifest.ymf is needed
         # Registered like Rockstar's own map patches (patchday27ng, dt_additions). A pack enabled in
         # GROUP_STARTUP loads its models, but the game never adds its placements and collision to the world.
-        pack.change_set(f"{name.upper()}_AUTOGEN", group="GROUP_UPDATE_STREAMING")
+        late = [f.filename for f in pack.content.data_files][own:len(shelves)]
+        pack.change_set(f"{name.upper()}_AUTOGEN", group="GROUP_UPDATE_STREAMING").files_to_enable = [
+            f.filename for f in pack.content.data_files if f.filename not in late]
+        if late:
+            hide = pack.change_set(f"{name.upper()}_HIDE", group="GROUP_UPDATE_STREAMING", enable_all=False)
+            hide.files_to_enable, hide.execution_conditions = late, DlcExecutionConditions(generic_conditions="$level=MO_JIM_L11")
         pack.setup.pack_type, pack.setup.is_level_pack = "EXTRACONTENT_LEVEL_PACK", True
         pack.setup.order = 90
         pack.save_dlc_rpf(path)

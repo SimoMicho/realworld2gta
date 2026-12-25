@@ -70,8 +70,8 @@ def _paths(areas) -> dict[str, bytes]:
     return {f"nodes{y.area_id}.ynd": y.to_bytes() for y in YndNetwork.from_nodes(nodes).build_ynds()}
 
 
-def hide(stream: Path) -> int:
-    """Write an empty file for every name of the game that the map does not use itself. Returns how many."""
+def hide(stream: Path, out: Path) -> int:
+    """Write an empty file into `out` for every name of the game that the map in `stream` does not use itself. Returns how many."""
     from . import navmesh
     have, todo = {f.name for f in stream.iterdir()}, {".ymap": [], ".ybn": [], ".ynv": [], ".ynd": []}
     for n in names():
@@ -79,14 +79,14 @@ def hide(stream: Path) -> int:
             todo[n[n.rindex("."):]].append(n)
     solid = _collision()
     for n in todo[".ybn"]:
-        (stream / n).write_bytes(solid)
+        (out / n).write_bytes(solid)
     for n in todo[".ymap"]:
-        (stream / n).write_bytes(_placements(n[:-5]))
+        (out / n).write_bytes(_placements(n[:-5]))
     cells = [tuple(int(v) // 3 for v in re.findall(r"\d+", n)) for n in todo[".ynv"]]
     last = int((8190 - navmesh.GRID_MIN) // navmesh.CELL)    # beyond, the boxes of such a file do not fit into 16 bits; open sea anyway
     more = _walking([(x, y) for x, y in cells if x < last and y < last]) | _paths([int(n[5:-4]) for n in todo[".ynd"]])
     for n, data in more.items():
-        (stream / n).write_bytes(data)
+        (out / n).write_bytes(data)
     return len(todo[".ybn"]) + len(todo[".ymap"]) + len(more)
 
 

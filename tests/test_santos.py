@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fivefury import RpfArchive, Ymap, read_ybn, read_ynd, read_ynv  # noqa: E402
 from test_app import archive  # noqa: E402
 from rw2gta import blocks, game, navmesh, santos, world  # noqa: E402
+from rw2gta.export import write_pack  # noqa: E402
 from rw2gta.rpfedit import Rpf  # noqa: E402
 
 
@@ -34,12 +35,15 @@ def test_where_maps_lie(_):
     assert w.view(w.extent.buffer(-600, join_style="mitre"), 75).origin == santos.MIDDLE     # a block lies where its map does
 
 
-def test_hide(tmp):
+def test_hide(root):
+    tmp, hidden = root / "stream", root / "hidden"
+    tmp.mkdir(), hidden.mkdir()
     own = {"rw2gta_map.ymap": b"a", "navmesh[111][111].ynv": b"b", "nodes400.ynd": b"c"}
     assert set(own) - {"rw2gta_map.ymap"} <= set(santos.names())
     for n, data in own.items():
         (tmp / n).write_bytes(data)
-    count, files = santos.hide(tmp), {f.name: f for f in tmp.iterdir()}
+    count = santos.hide(tmp, hidden)
+    files = {f.name: f for d in (tmp, hidden) for f in d.iterdir()}
     assert len(files) == count + len(own) and all(files[n].read_bytes() == d for n, d in own.items())      # the map keeps its own
     assert {n for n in santos.names() if n.endswith((".ymap", ".ybn", ".ynd"))} <= set(files)
     assert not any(k in n for n in files for k in ("prologue", "h4_"))
@@ -50,6 +54,16 @@ def test_hide(tmp):
     nodes = read_ynd(files["nodes335.ynd"].read_bytes()).nodes
     assert len(nodes) == 2 and all(n.position.z == santos.DEEP and n.state_flags and len(n.links) == 1 for n in nodes)
     assert len(read_ynv(files["navmesh[102][102].ynv"].read_bytes()).polys) == 1
+    for n in own:                                            # an odd content would not be packed
+        (tmp / n).unlink()
+    (tmp / "a.ytd").write_bytes(b"a")
+    (tmp / "rw2gta_types.ityp").write_bytes(b"b")
+    write_pack("rw2gta", tmp, root, hidden)
+    xml = (root / "content.xml").read_text()
+    first, late = xml.split("RW2GTA_HIDE")
+    enabled = lambda t: set(re.findall(r"<Item>(dlc_rw2gta:[^<]*)</Item>", t))
+    assert "rw2gta_types.ityp" in str(enabled(first)) and "$level=MO_JIM_L11" in late and "$level" not in first
+    assert enabled(late) and not enabled(late) & enabled(first) and xml.count('<overlay value="true"') == xml.count("RPF_FILE")
 
 
 def test_water(_):
