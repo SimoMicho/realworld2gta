@@ -50,6 +50,7 @@ class Climate:
     altitude: float = 0.0       # metres above the sea of z = 0 on the map
     winter: bool = False        # snow lies everywhere
     lon: float = 0.0
+    tones: tuple = ()           # (name, colour) of the open ground as measured by `satellite.tones`
 
     @property
     def tree_line(self) -> float:
@@ -98,6 +99,7 @@ def of(w) -> Climate:
     """The climate of a map, found once."""
     if getattr(w, "climate", None) is None:
         w.climate = at(w.lat0, w.lon0, -w.z_shift, getattr(w.options, "season", "auto"))
+        w.climate = dataclasses.replace(w.climate, tones=tuple(getattr(w, "tones", {}).items()))
     return w.climate
 
 
@@ -156,9 +158,18 @@ def palette(c: Climate, height: float = 0.0) -> dict[str, list[str]]:
         p = dict(street=["prop_tree_maple_02", "prop_tree_maple_03", "prop_tree_birch_04", "prop_tree_oak_01"], yard=LEAFY + BIRCH[2:4] + FIR[4:5],
                  park=LEAFY * 2 + BIRCH[2:] + FIR[3:4], forest=LEAFY[:3] * 2 + BIRCH[4:] + FIR[:2] + PINE[:1], bush=NEAT + SOFT, under=FERN + SOFT)
     america = c.lon < -30
+    if g == "savanna" and -20 < c.lon < 52:                  # Africa: acacias first, a palm here and there
+        acacia = ["prop_tree_mquite_01"] * 6 + FICUS + ["prop_tree_olive_01"]
+        p.update(yard=acacia + PALM[4:5], park=acacia + PALM[4:5], forest=acacia)
     if g in ("desert", "steppe", "colddesert") and america:
         dry = ["prop_tree_mquite_01", "prop_desert_iron_01"]
+        tall = ["prop_tree_eucalip_01", "prop_tree_lficus_02", "prop_tree_lficus_06", "prop_tree_olive_01"]              # planted shade; palms are the exception
+        if g != "colddesert":
+            p.update(street=dry * 3 + tall + PALM[2:4], yard=dry * 3 + tall + PALM[4:], park=dry * 2 + tall * 2 + PALM[2:4])
         p.update(forest=dry + (JOSHUA if 33 < c.lat < 38.5 and -119 < c.lon < -112 else []), yard=p["yard"] + dry, under=CACTUS + ["prop_bush_dead_02", "prop_agave_01"])
+    elif g == "desert" and c.lat < -10:                      # Australia, the Kalahari and the Karoo: gums or acacias, no date palms
+        tree = ["prop_tree_eucalip_01"] * (4 if c.lon > 110 else 1) + ["prop_tree_mquite_01"] * 4
+        p.update(under=["prop_bush_dead_02", "prop_bush_med_05"], forest=tree, yard=tree + FICUS[:2], park=tree + FICUS[:2], street=tree + FICUS[:2] + PALM[3:4])
     elif g == "desert":                                      # where trees grow in the Sahara or Arabia, people planted date palms
         p.update(under=["prop_bush_dead_02", "prop_bush_med_05"], forest=PALM[3:5] * 3 + ["prop_tree_mquite_01", "prop_tree_olive_01"])
     elif g == "colddesert":
@@ -201,10 +212,18 @@ def dress(name: str, img: np.ndarray, c: Climate) -> np.ndarray:
     if name in SOILS and (c.group != "mild" or name not in ("grass", "forest")):
         f = np.asarray(c.look[SOILS[name]], float) / BASE[name]
         img = np.clip(img[..., :3] * f, 0, 255).astype(np.uint8)
+    measured = dict(c.tones)
+    tone = measured.get({"desert": "bare", "dirt": "bare", "gravel": "bare", "sand": "bare", "scrub": "low", "meadow": "low", "forest": "low", "grass": "low"}.get(name))
+    if name == "scrub" and tone is None:
+        tone = measured.get("bare")
+    if tone:
+        mean = img[..., :3].mean((0, 1))
+        much = {"gravel": 0.6, "sand": 0.6, "meadow": 0.6, "forest": 0.6, "grass": 0.3}.get(name, 1.0)
+        img = np.clip(img[..., :3] * (1 + much * (np.asarray(tone, float) / mean - 1)), 0, 255).astype(np.uint8)
     if name == "rock":
         red = 31 < c.lat < 40 and -115 < c.lon < -103        # Colorado plateau
-        tone = (160, 116, 88) if red else ROCK.get(c.group)
-        if tone:
+        tone = np.multiply(measured["bare"], 0.86) if "bare" in measured else (160, 116, 88) if red else ROCK.get(c.group)
+        if tone is not None:
             img = np.clip(img[..., :3] * (np.asarray(tone, float) / img[..., :3].mean((0, 1))), 0, 255).astype(np.uint8)
     if not c.winter:
         return img

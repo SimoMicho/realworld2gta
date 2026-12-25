@@ -16,7 +16,7 @@ import shapely
 from fivefury import CarGen, Quaternion, Vector3, Ymap, YmapEntityFlags, YmapLodLevel, jenk_hash
 
 from . import junctions
-from . import climate, nature
+from . import climate, drylands, nature
 from .traffic import cover
 from .world import STREETS
 
@@ -46,14 +46,17 @@ MODELS: dict[str, Model] = {
         "prop_bush_med_03": 1.2, "prop_bush_med_05": 1.2, "prop_bush_med_06": 1.2, "prop_bush_neat_05": 1,
         "prop_bush_neat_06": 1, "prop_bush_neat_08": 1, "prop_plant_fern_01b": 0.8, "prop_plant_fern_02b": 0.8,
         "prop_agave_01": 0.8, "prop_plant_palm_01a": 1.5, "prop_bush_dead_02": 2.5, "prop_snow_bush_01_a": 1.6, "prop_snow_bush_03": 3.3, "prop_snow_bush_04": 1.8,
-        "prop_cactus_01a": 4.3, "prop_cactus_01b": 4.6, "prop_cactus_01c": 4.1, "prop_cactus_01d": 4.8, "prop_cactus_01e": 6.5}.items()},
+        "prop_agave_02": 1.4, "prop_aloevera_01": 1.0, "prop_cactus_02": 1.1, "prop_cactus_03": 1.4}.items()},
+    # low country can be seen far across, so these are drawn as far as trees
+    **{n: Model("bush", 215.0, h, False) for n, h in {
+        "prop_creosote_b_01": 1.6, "prop_cactus_01a": 4.3, "prop_cactus_01b": 4.6, "prop_cactus_01c": 4.1, "prop_cactus_01d": 4.8, "prop_cactus_01e": 6.5}.items()},
     **{n: Model(*TREE, h, False) for n, h in {
         "prop_joshua_tree_01a": 3.7, "prop_joshua_tree_01b": 4.0, "prop_joshua_tree_01c": 4.7, "prop_joshua_tree_01d": 4.9, "prop_joshua_tree_01e": 4.4,
         "prop_joshua_tree_02a": 4.8, "prop_joshua_tree_02b": 5.3, "prop_joshua_tree_02d": 6.0, "prop_desert_iron_01": 4.7, "prop_tree_birch_05": 4.5,
         "prop_snow_tree_03_e": 6.5, "prop_snow_tree_03_h": 11.3, "prop_snow_tree_03_i": 17.9, "prop_s_pine_dead_01": 11.9}.items()},
     **{n: Model("rock", 160.0, h, False) for n, h in {
         "prop_rock_1_a": 3.1, "prop_rock_1_b": 3.4, "prop_rock_1_c": 3.1, "prop_rock_1_d": 1.5, "prop_rock_1_e": 1.7, "prop_rock_1_f": 1.4,
-        "prop_rock_4_a": 1.0, "prop_rock_4_c": 0.8, "prop_rock_4_big": 1.4, "prop_rock_4_big2": 2.1, "prop_rock_5_a": 0.4, "prop_rock_5_c": 0.4}.items()},
+        "prop_rock_3_a": 2.2, "prop_rock_3_b": 1.1, "prop_rock_3_c": 1.1, "prop_rock_3_d": 1.1, "prop_rock_4_a": 1.0, "prop_rock_4_c": 0.8, "prop_rock_4_big": 1.4, "prop_rock_4_big2": 2.1, "prop_rock_5_a": 0.4, "prop_rock_5_c": 0.4}.items()},
     **{n: Model("wood", 90.0, h, False) for n, h in {"prop_tree_fallen_01": 1.4, "prop_tree_fallen_02": 1.4, "prop_tree_stump_01": 1.7}.items()},
     **{n: Model("yard", 60.0, h, True) for n, h in {
         "prop_bbq_1": 1.4, "prop_bbq_5": 1.7, "prop_patio_lounger1": 0.9, "prop_table_03": 0.8, "prop_table_04": 0.8, "prop_chair_01a": 0.95, "prop_chair_08": 1.0,
@@ -389,6 +392,7 @@ def _green(w, p, rng, pal):
     if real:
         nature.plant(w, p, rng, MODELS, int(budget * 0.8))
         budget = w.options.plants - sum(MODELS[i[0]].kind in ("tree", "bush") for i in p.items)
+    drylands.plant(w, p, rng, int(w.options.plants * 0.75))
     nature.litter(w, p, rng, w.options.plants // 6)
     q = _jitter(w, 7.0, rng)
     plants = [] if real else scatter(q, inside(forest, q) & (rng.random(len(q)) < 0.8), pal["forest"], 0.7, 1.2, 3.5, 2.5, 3.0)

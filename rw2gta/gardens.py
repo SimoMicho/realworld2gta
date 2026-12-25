@@ -182,7 +182,8 @@ def plan(w: World, open_land, hard, walks) -> dict[str, list]:
         lines.append((ring, kind, tone))
     shapely.prepare(around)
     for g, kind, tone in lines:
-        merged = shapely.line_merge(shapely.multilinestrings([p for p in shapely.get_parts(g) if p.geom_type == "LineString" and p.length > 0.05])) if not g.is_empty else g
+        whole = [p for p in shapely.get_parts(g) if p.geom_type == "LineString" and p.length > 0.05]
+        merged = shapely.line_merge(shapely.multilinestrings(whole)) if whole else shapely.LineString()
         for p in shapely.get_parts(merged):
             if p.geom_type == "LineString" and p.length > 1.4:
                 w.fences.append((p, kind, tone))
