@@ -211,7 +211,12 @@ Rules for every place, nothing drawn by hand:
   shapes for forests beyond 215 m (`far_trees`), where the game stops drawing its own.
 - `climate.py` knows the Koeppen zone of any place: plants, colours of soil and rock, tree line, snow, weather. Weather is only forced in deserts,
   tundra, ice and winter. `Options.season = "winter"` (checkbox "Winter" in the app) lays snow where the place has real winters.
-- `gardens.py` gives each house its plot (Voronoi cells), with the fences, hedges or walls usual in the region, patios and beds.
+- `gardens.py` gives each house its lot. Real property lines come from `parcels.py` (France, Netherlands, Czechia: seen in plans). Everywhere else `_lay_out` finds the
+  largest rectangle behind the house, square to it, halfway to the neighbours and clear of drives and walks; on corners it lies beside the house. Never go back to
+  "land nearest to the house" (Voronoi): on corners that made thin wedges of fence out in the grass (Fairview Street, `42.0738 -87.9807`). Fences, hedges and
+  walls are those usual in the region. `devtools/checks/yards.py` draws the plan; checked in 11 countries, not yet in the game.
+- `parcels.STATES` lists registers of 19 American states and Cook County, found on the web but never tried: the container may not reach them. Allow
+  `gis.cookcountyil.gov`, set `TRY_STATES`, look at plans, then switch it on. Their licences are mostly not stated.
 - `props.TRUNK` lists thick trunks, estimated from pictures; they keep 0.5 m off pavements, drives and walls. Slim trees may stand in pavements.
 - Places without streets, houses or trees work. Business areas out of reach of cars get no car park (Namche Bazaar once was one).
 

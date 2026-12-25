@@ -22,7 +22,7 @@ export.write_models, export.write_collision = (lambda *a, **k: []), (lambda *a, 
 pipeline.write_textures = pipeline.write_lists = lambda *a, **k: None
 
 
-def no_pack(name, stream, out):
+def no_pack(name, stream, out, *_, **__):
     (out / "dlc.rpf").write_bytes(b"")
     return out / "dlc.rpf"
 

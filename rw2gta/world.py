@@ -771,13 +771,14 @@ def finalize_heights(w: World) -> None:
 
 
 def load(lat: float, lon: float, size: float, cache: Path, progress=lambda *_: None, place: str = "") -> World:
-    from . import nature, terrain, turns  # need the classes above
+    from . import nature, parcels, terrain, turns  # need the classes above
     from .blocks import tidy
     w = World.around(lat, lon, tidy(size))
     w.place = place
     load_vectors(w, cache, progress=progress)
     progress("Downloading tree heights", 0.94)
     nature.fill(w, cache)
+    parcels.fill(w, cache)
     progress("Downloading elevation", 0.95)
     load_dem(w, cache)
     finalize_heights(w)
