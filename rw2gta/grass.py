@@ -29,6 +29,7 @@ SCRUB = {**{n: (1.0, (0.6, 1.25, 0.3), 100, 60.0) for n in (drylands.BRITTLE, dr
 DRY = {"proc_grasses01": (0.5, (0.3, 0.7, 0.2), 80, 18.0), "urbanweeds01": (0.5, (0.4, 0.9, 0.3), 45, 15.0)}
 STEP = {"performance": 1.6, "balanced": 1.15, "high": 0.95}      # metres between plants
 CELL, TILE = 160.0, 32.0        # size of a file and of a batch
+BLOCK_CELL = 320.0            # size of a file in the blocks of a large map
 MOST = 1000                     # plants in a batch
 TINT = (98, 105, 76)            # average of the game's own lawns
 
@@ -103,15 +104,17 @@ def plant(w, surface):
 def build(w, surface, origin, name: str) -> dict[str, bytes]:
     """Files `<name>_grass_XX.ymap`."""
     groups, rules, cells = plant(w, surface), LAWN | DRY | WILD | SCRUB, {}
+    x0, y0, x1, _ = w.core.bounds
+    side = BLOCK_CELL if x1 - x0 < w.x1 - w.x0 else CELL     # the game has room for 10,020 .ymap in all, large maps have to save
     c = climate.of(w)
     tint = np.array(TINT) * (np.array(c.look[0]) / climate.BASE["grass"])          # yellower where summers are dry
     for model, q, z, n, size, tone in groups:
-        key = np.floor((q - (w.x0, w.y0)) / TILE).astype(int)
+        key = np.floor((q - (x0, y0)) / TILE).astype(int)
         order = np.lexsort((key[:, 1], key[:, 0]))
         cut = np.flatnonzero(np.any(np.diff(key[order], axis=0) != 0, axis=1)) + 1
         for k in np.split(order, cut):
             for part in np.array_split(k, math.ceil(len(k) / MOST)):
-                cells.setdefault(tuple((key[k[0]] * TILE // CELL).astype(int)), []).append(
+                cells.setdefault(tuple((key[k[0]] * TILE // side).astype(int)), []).append(
                     (model, np.column_stack((q[part], z[part])) + origin, n[part], size[part], tone[part]))
     files = {}
     for i, (_, batches) in enumerate(sorted(cells.items())):
