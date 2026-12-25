@@ -194,8 +194,9 @@ def export(name: str, assets: list[Asset], collisions: dict[str, list[MeshBuilde
 MOST_BYTES, MOST_NAMES = 1 << 30, 48_000
 
 
-def write_pack(name: str, stream: Path, out: Path) -> Path:
-    """Put all files of a folder into out/dlcpacks/<name>/dlc.rpf. They are copied piece by piece, never held in memory together."""
+def write_pack(name: str, stream: Path, out: Path, over: bool = False) -> Path:
+    """Put all files of a folder into out/dlcpacks/<name>/dlc.rpf. They are copied piece by piece, never held in memory together.
+    `over`: files take the place of the game's own of the same name. The game does that only for archives marked as overlay (patchday2ng does)."""
     shelves, size, names = [[]], 0, 0
     for f in sorted(stream.iterdir()):
         size, names = size + f.stat().st_size, names + len(f.name) + 1
@@ -219,7 +220,7 @@ def write_pack(name: str, stream: Path, out: Path) -> Path:
                 inner.file_path(f.name, RpfFileSource(f, kind))
             made.append(path.with_name(f"{title}.part"))
             inner.save(made[-1])
-            pack.platform_rpf(f"levels/gta5/{title}.rpf", RpfFileSource(made[-1], RpfSourceKind.RPF7), map_data=True)
+            pack.platform_rpf(f"levels/gta5/{title}.rpf", RpfFileSource(made[-1], RpfSourceKind.RPF7), map_data=True, overlay=over)
         pack.ityp(f"%PLATFORM%/levels/gta5/{name}_types.ityp")  # loaded for good, so no _manifest.ymf is needed
         # Registered like Rockstar's own map patches (patchday27ng, dt_additions). A pack enabled in
         # GROUP_STARTUP loads its models, but the game never adds its placements and collision to the world.
