@@ -274,16 +274,17 @@ def _lights(p, w):
     """Traffic lights. North America hangs its lights beyond a crossing, elsewhere they stand at the stop line."""
     found, beyond = junctions.find(w), -170 < w.lon0 < -52
 
-    def corner(at, step):
+    def corner(at, step, far=9.0):
         """Points from `at` along `step` that are clear of the carriageway, the first ones."""
-        pts = at + step * np.arange(0.0, 9.0, 0.4)[:, None]
+        pts = at + step * np.arange(0.0, far, 0.4)[:, None]
         return pts[p.clear(pts, wall=0.4, road=0.4)][:8]
 
-    def put(model, at, step, travel, same, j=None, names=()):
-        for q in corner(at, step / max(np.hypot(*step), 1e-6)):
+    def put(model, at, step, travel, same, j=None, names=(), far=9.0):
+        for q in corner(at, step / max(np.hypot(*step), 1e-6), far):
             if p.add(model, *map(float, q), math.atan2(travel[1], travel[0]) - math.pi / 2, room=0.9, same=same):
                 w.lights.append((float(q[0]), float(q[1]), travel, names, j))
-                break
+                return True
+        return False
 
     lit = [j for j in found if j.signals]
     for j in lit:
@@ -291,7 +292,7 @@ def _lights(p, w):
         for a in j.arms:
             travel = -a.direction                      # of cars arriving through this arm
             right = np.array((travel[1], -travel[0]))
-            if not a.inbound or any(v @ a.direction > 0.85 * np.hypot(*v) for v in near):
+            if not a.inbound or a.inner or any(v @ a.direction > 0.85 * np.hypot(*v) and abs(v @ right) < 6 for v in near):
                 continue                               # between the halves of a divided street
             model = "prop_traffic_01a" if a.road.width > 9 else "prop_traffic_01d"
             edge = junctions.trim(a, j)
@@ -300,7 +301,9 @@ def _lights(p, w):
             if beyond:
                 depth = max([v @ travel for v in near if abs(v @ right) < 14] or [0.0])
                 across = max([o.road.width for o in j.arms if abs(o.direction @ travel) < 0.7] or [6.0]) / 2
-                put(model, j.point + travel * (max(depth, 0.0) + across) + right * a.road.width / 2, travel + right, travel, 1.5, j, names)
+                at = j.point + travel * (max(depth, 0.0) + across) + right * a.road.width / 2
+                # where a street comes in at a slant the corner is further on, and straight ahead
+                put(model, at, travel + right, travel, 1.5, j, names) or put(model, at + right * 0.5, travel, travel, 1.5, j, names, 26.0)
             elif a.free > edge:
                 put(model, j.point - travel * (edge + 0.5) + right * (a.road.width / 2 + 0.5), right, travel, 1.5, j, names)
     for r, at, travel in w.midblock:                   # lights for people crossing between junctions

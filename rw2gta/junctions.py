@@ -180,8 +180,15 @@ def _street_points(w):
     return w._joints
 
 
-def _halves(j, k, link) -> bool:
-    """Whether two places that a road joins lie on the two halves of one divided street, not one behind the other on the same half."""
+def _halves(j, k, link, long) -> bool:
+    """Whether two places that a road joins (`long` metres) lie on the two halves of one divided street, not one behind the other on the same half."""
+    if long >= 50:
+        return False
+    ways = [[(a.road.name, a.direction * a.way) for a in q.arms if a.road.oneway and a.road is not link and a.road.name] for q in (j, k)]
+    if any(n == m != link.name and u @ v < -0.7 for n, u in ways[0] for m, v in ways[1]):
+        return True                                          # traffic runs the other way there, however slanted the road between them is
+    if long >= 34:
+        return False
     across = [{a.road.name for a in q.arms if a.road.oneway and a.road is not link and abs(a.direction @ d) < 0.8}
               for q in (j, k) for d in ((k.point - j.point) / max(np.hypot(*(k.point - j.point)), 1e-6),)]
     return bool(across[0] & across[1])
@@ -193,11 +200,11 @@ def _clusters(found) -> None:
     todo = [i for i, j in enumerate(found) if j.signals]
     while todo:
         i = todo.pop()
-        for k in tree.query(tree.geometries[i], predicate="dwithin", distance=32.0):
+        for k in tree.query(tree.geometries[i], predicate="dwithin", distance=50.0):
             a, b = found[i], found[k]
             if b.signals:
                 continue
-            if any(x.road is y.road and x.way == -y.way and abs(x.at - y.at) < 34 and _halves(a, b, x.road) for x in a.arms for y in b.arms):
+            if any(x.road is y.road and x.way == -y.way and _halves(a, b, x.road, abs(x.at - y.at)) for x in a.arms for y in b.arms):
                 b.signals = b.mapped = True
                 todo.append(k)
 
@@ -214,7 +221,7 @@ def _groups(found) -> None:
     for own in ends.values():
         for a, j in own:
             for b, k in own:
-                if a.way > 0 > b.way and 0 < b.at - a.at < 34 and _halves(j, k, a.road) \
+                if a.way > 0 > b.way and a.at < b.at and _halves(j, k, a.road, b.at - a.at) \
                         and not any(a.at < c.at < b.at for c, _ in own):
                     a.inner = b.inner = True
                     old, new = j.group, k.group
