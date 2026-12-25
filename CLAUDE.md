@@ -72,19 +72,26 @@ or in the Chicago suburb, where all signs come from Overture or from the rules.
 
 ## State
 
-Version 0.6.5 (24 December 2026) on `claude/project-thread-pnsap4`: all branches combined, not on `main` yet (VLAD has to agree).
+Version 0.6.6 (25 December 2026) on `claude/project-thread-pnsap4`: all branches combined, not on `main` yet (VLAD has to agree).
 
 **Seen in the game** (pictures in `/mnt/project-files/shots/0.6`), always at 60 frames per second and without a crash: Kirchoff/Wilke 450 m, Chicago suburb
 600 m (summer, winter, night), Paris `48.8500 2.3535` 800 m, the Marais with 106 rooms, Zermatt, the Los Angeles freeway, Old Delhi `28.6560 77.2300` (before
 the new heights), Merzouga in the Sahara `31.0990 -4.0117`, Rio `-22.9840 -43.2030`, Ubud on Bali `-8.5069 115.2625`, Hong Kong `22.2830 114.1560` 700 m,
-Tucson `32.2900 -111.0300`. That covers lanes, turn arrows, stop signs, lights with queues, people, grass, Jussieu on its pillars, rooms by day and night, lit
+Tucson `32.2900 -111.0300` and Uluru `-25.24 130.98` with their desert plants, Jussieu's courtyard, bars and barbers with people in them (Paris `48.8580 2.3580` 350 m). That covers lanes, turn arrows, stop signs, lights with queues, people, grass, Jussieu on its pillars, rooms by day and night, lit
 windows, shops and signs, the F10 map with waypoint, route, directions, a new way after a wrong turn and the arrival.
 
 **Not seen in the game yet:** extra street lamps in narrow streets, date palms of oases, mapped signs in Helsinki, arctic, Shanghai,
 Istanbul, deep forests (Hallstatt `47.562 13.649`), mosques and temples, sports fields and pools close up.
 
-Known weak spots: bridges are nearly black from below; a short yellow
-stub is left where a turn lane begins.
+Known weak spots: in narrow old streets a car turning right can hit the corner of a house that stands at the kerb (no pavement to cut across)
+and blocks the crossing for good. Seen on Bali at game position 6135 -1427 of `-8.5069 115.2625` 600 m. Idea: cut such corners off, or widen the turn.
+Boulders stay pale on red ground (Uluru).
+
+**What limits the size of a map** (measured 25 December, suburb of Chicago): the app allows 400 to 3000 m (`app/server.py`, `web/index.html`).
+Up to 1000 m were seen in the game. `ground.plan` is the bottleneck: 27 s for 1000 m (791 buildings), more than 80 s for 1500 m (1775), not done
+after 20 minutes for 3000 m on VLAD's PC. Every shape is subtracted from one growing outline (`claim`), and it runs on one core. Hong Kong with 600 m already has 1.26 million
+triangles and 161 MB, and everything stays loaded and drawn at any distance, near buildings in full and the rest as one simpler model (`export.make_drawable`). The directions hold 60,000 nodes, 90,000 edges and
+400,000 points (`plugin/route.h`), people 3000 (`plugin/people.h`). No simpler models for whole blocks exist yet. The sea east of Los Santos has room for about 5 km.
 
 **Light at night (`night.py`):** lit windows, shop windows, signs and offices are pictures 3 cm before the dark ones with the shader
 `emissivenight_geomnightonly`, which exists only at night. Rooms use `emissivenight`, and the plugin puts a real lamp into the rooms near the player (`room` lines).
@@ -156,7 +163,7 @@ Rules for every place, nothing drawn by hand:
 
 Seen in the game: the Chicago suburb (summer and winter), Zermatt, Delhi, Merzouga, Ubud, Tucson. Not yet: arctic.
 
-**Dry places (`drylands.py`, `satellite.py`; after 0.6.5, only seen in the preview):** sixteen plant communities from Sonora to the Gobi, chosen by climate and place
+**Dry places (`drylands.py`, `satellite.py`; Tucson and Uluru seen in the game):** sixteen plant communities from Sonora to the Gobi, chosen by climate and place
 (`community`). Each lists big plants one by one and small ones for the grass batches, in plants per hectare of closed scrub. The land cover thins them: `life` is the
 share of green around, so dunes stay empty. The numbers come from general descriptions of these landscapes, not from counts. `satellite.tones` measures the colour of
 open ground in one clear Sentinel-2 day (red at Uluru, white pans in Botswana) and `climate.dress` applies it; without network the climate's colours stay. In savannas only
@@ -208,7 +215,7 @@ access for GTA, deleting files there if needed, and the GitHub repository if it 
 may test the game itself. Still ask before taking the mouse or screen, since VLAD may be using the PC.
 
 On the PC: the game folder holds the `mods` folder with the last installed map, `rw2gta.asi`, `rw2gta.txt`,
-`rw2gta_dev.asi` and `rw2gta_dev`. The project folder holds `APP 0.2` to `APP 0.5` and `APP 0.6.4`, `APP 0.6.5` (current); `NEW APP`, `app`,
+`rw2gta_dev.asi` and `rw2gta_dev`. The project folder holds `APP 0.2` to `APP 0.5` and `APP 0.6.4`, `APP 0.6.5`, `APP 0.6.6` (current); `NEW APP`, `app`,
 `RealWorld2GTA.zip` and `preview` are old leftovers. Maps and caches are in `%LOCALAPPDATA%\RealWorld2GTA`.
 
 ## Other open feedback and next steps
