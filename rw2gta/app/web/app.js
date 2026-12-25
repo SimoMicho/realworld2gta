@@ -47,7 +47,7 @@ function drawArea(fit) {
   area.setBounds([[centre.lat - dy, centre.lng - dx], [centre.lat + dy, centre.lng + dx]]);
   pin.setLatLng(centre);
   $("sizeText").textContent = `${(size / 1000).toFixed(1)} × ${(size / 1000).toFixed(1)} km`;
-  $("sizeHint").textContent = size > 3600 ? "Experimental. The map takes the place of Los Santos, which is gone until you remove the map; your game files stay as they are. Generating takes an hour or more, and several gigabytes of disk space." : size > 2100 ? "Areas this large are new and take 10 minutes or more. Try a smaller one first in dense cities. The preview shows simple buildings, the game shows the full ones around you." : size > 1200 ? "Takes several minutes. The preview shows simple buildings, the game shows the full ones around you." : "";
+  $("sizeHint").textContent = size > 3600 ? "Experimental. The map takes the place of Los Santos, which is gone until you remove the map; your game files stay as they are. Generating takes half an hour or more, and several gigabytes of disk space." : size > 2100 ? "Areas this large are new and take 10 minutes or more. Try a smaller one first in dense cities. The preview shows simple buildings, the game shows the full ones around you." : size > 1200 ? "Takes several minutes. The preview shows simple buildings, the game shows the full ones around you." : "";
   if (fit) map.fitBounds(area.getBounds(), { padding: [60, 60] });
 }
 function pick(lat, lng, name = "", fit = false) {
@@ -104,7 +104,7 @@ function showMaps() {
              : el("button", { className: "quiet", textContent: "Install in GTA V", disabled: busy || !state.game, onclick: () => installMap(m) }),
         el("button", { className: "quiet", textContent: "Regenerate", disabled: busy, onclick: act(async () => {
           pick(m.lat, m.lon, m.place); $("size").value = Math.round(m.size_m[0]); drawArea(true);
-          await post("generate", { lat: m.lat, lon: m.lon, size: Math.round(m.size_m[0]), quality: document.querySelector("[name=quality]:checked").value, place: m.place, rooms: $("rooms").checked, winter: $("winter").checked });
+          await post("generate", { lat: m.lat, lon: m.lon, size: Math.min(Math.round(m.size_m[0]), +$("size").max), quality: document.querySelector("[name=quality]:checked").value, place: m.place, rooms: $("rooms").checked, winter: $("winter").checked });
         }) }),
         el("button", { className: "quiet", textContent: "Delete", disabled: busy, onclick: act(async () => {
           if (await ask("Delete this map?", `"${m.place}" is deleted from this PC.` + (live ? " The copy inside GTA V stays until you remove it." : ""), "Delete map")) await post("delete", { id: m.id });
