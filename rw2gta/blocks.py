@@ -33,7 +33,9 @@ WHOLE = 800.0         # maps up to this size are built in one piece
 UNIT = 300.0          # larger ones have sides that are a multiple of this
 SIDE = 600.0
 MARGIN = 75.0
-LARGEST = 3600.0      # what the app offers. Up to 8400 fits in the place of Los Santos (santos.py), but only 900 m was tried in the game there
+LARGEST = 3600.0      # what the app offers; larger ones wait until one has loaded in the game
+FITS = 6000.0         # no map can be larger: the game has 81,000 places for models, story mode uses about 64,700, and a block has 130 to 165
+MOST_MODELS = 16_000
 DISTANT = 1500.0      # from this size on, far blocks are drawn as simple models
 WEIGHT = 130.0        # megabytes of models to keep loaded around the player
 LAMPS = 250           # the plugin holds 256 lamps
@@ -41,7 +43,7 @@ LAMPS = 250           # the plugin holds 256 lamps
 
 def tidy(size: float) -> float:
     """The size a map gets: large ones have to fit the grid of the blocks."""
-    return size if size <= WHOLE else max(UNIT * 3, round(size / UNIT) * UNIT)
+    return size if size <= WHOLE else min(FITS, max(UNIT * 3, round(size / UNIT) * UNIT))
 
 
 def split(tile, n: int = SPLIT):

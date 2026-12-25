@@ -42,6 +42,7 @@ def town(size=1800.0) -> World:
 
 
 def test_cores():
+    assert blocks.tidy(8400) == blocks.FITS and blocks.LARGEST <= blocks.FITS
     for size in (400, 800, 900, 1200, 1500, 1800, 2100, 3600):
         w = World.around(10, 10, blocks.tidy(size))
         made = blocks.cores(w)

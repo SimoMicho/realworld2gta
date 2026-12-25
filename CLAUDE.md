@@ -83,11 +83,11 @@ or in the Chicago suburb, where all signs come from Overture or from the rules.
 
 ## State
 
-**Where to pick up (25 December, 06:35 UTC):** `claude/project-thread-pnsap4` holds everything: yards on property lines, access roads and street names on lights, large maps, Los Santos hidden.
-It is **not on `main`** (0.7.0); that needs VLAD's yes. VLAD has it as `APP 0.8.2-test` in the project folder on the PC and tests an 8.4 km map alone. That build differs from the branch in four spots:
-version `0.8.2-test`, `blocks.LARGEST` and the slider at 8400, the suburb preset in `app.js`. Installed in the game when we stopped: the suburb of 3.6 km, or what VLAD put there since.
-Nothing of 0.8 but the hiding of Los Santos has been seen in the game. Next: VLAD's results, then a proper 0.8.0 whose largest size is one that loaded.
-`APP 0.8.0-test` also carries the finished 900 m map in the place of Los Santos and the 3.6 km suburb.
+**Where to pick up (25 December, 17:10 UTC):** `claude/project-thread-pnsap4` holds everything: yards on property lines, access roads and street names on lights, large maps, Los Santos hidden.
+It is **not on `main`** (0.7.0); that needs VLAD's yes. VLAD generated 8.4 km with `APP 0.8.2-test` and the game crashed while loading: **more models than the game has room for** (see "How many models fit").
+Instead of generating again, `devtools/cut_map.py` cut the middle 6 km out of the finished map. It is installed in the game, both versions are in `MAPS` in the project folder. **Not started in the game yet.**
+Next: does 6 km load? If yes, `blocks.LARGEST` and the slider to 6000 and a proper 0.8.0. `APP 0.8.2-test` still offers 8.4 km (it differs from the branch in version, `LARGEST`, slider and the suburb preset in `app.js`).
+Nothing else of 0.8 but the hiding of Los Santos has been seen in the game.
 
 Version 0.7.0 (24 December 2026, evening) on `claude/project-thread-pnsap4`: large maps and room to turn. Also on `main`.
 
@@ -176,7 +176,7 @@ If models are missing, suspect the number of models in the one .ytyp (about 7000
 
 **In the place of Los Santos (`santos.py`, after 0.7.0, seen in the game once with a 900 m map on 25 December: city and mountains gone, the stadium left):** VLAD chose this on 25 December for a square about as large as GTA's own map (given as
 75.8 km2 with its water), knowing that it is risky and may not work. The sea east of Los Santos holds 3.6 km at most (`santos.BESIDE`): the traffic grid ends at 8192 and the city begins
-at about 4300 (from memory). Larger maps, up to 8.4 km (the app stops at `blocks.LARGEST` = 3.6 km until one was seen in the game; `generate.py` does not), lie around (1500, 1500) instead: `w.origin`, `w.alone`; the option `alone` does the same for a small map, for tests.
+at about 4300 (from memory). Larger maps, up to 6 km (the app stops at `blocks.LARGEST` = 3.6 km until one was seen in the game), lie around (1500, 1500) instead: `w.origin`, `w.alone`; the option `alone` does the same for a small map, for tests.
 
 - `santos.hide` adds 17,500 empty files (8 MB, 6 s) to the pack of the map, named like the placements, collision, walking mesh and paths of Los Santos in story mode. The game
   takes ours only if the archive is marked `overlay` and the pack has a lower `order` than Rockstar's patches (0; with 90 every patched district stayed). `loadCompletely`,
@@ -195,6 +195,12 @@ on the game's own map (`SET_MINIMAP_IN_PROLOGUE`). Things also flashed lighter a
 **8.4 km around the Chicago suburb** in the container, 3 processes: 64 minutes (5 of them loading), 196 blocks, 37,094 buildings, 14,481 roads, 57.5 million triangles, pack 2.5 GB, about 24,700 models, 3136 collision files,
 4.5 GB of memory in the main process. That is about 70 KB of pack per building; an archive ends at 4 GB, so about 55,000 buildings are the most (Paris at 8.4 km would have twice that and needs
 several packs, or a smaller size). Room in the game (gameconfig.xml): 10,020 .ymap (Los Santos has 4485, a block about 10), 14,700 collision files (8377 and 16), 64,000 archetypes, 81,000 drawables.
+
+**How many models fit (25 December):** the table `DrawableStore` holds 81,000 `.ydr`. The game's own files had filled 56,284 of it when it opened the props of the online pack mpheist, our 25,076 came on
+top, and there the log ends. Story mode opens the parts of all online packs outside `GROUP_MAP`, about 64,700 models in the end, so about 16,000 are left for a map. A suburb has 130 per block: 6 km = 13,446.
+`blocks.FITS` (6000) and `MOST_MODELS` stop larger maps. Counted, not proven: the crash itself gives no message. Story mode uses 9775 `.ybn` of 14,700 and 7369 `.ymap` of 10,020 (6 km adds 1600 and 974).
+For more than 6 km: fewer files per block (one model of far trees per tile instead of four would save a third), or a larger `DrawableStore` in gameconfig.xml of our own copy of update.rpf. Neither was tried.
+`devtools/vanilla/stream_files.py` counts the files; OpenIV.log in the game folder shows in which order archives are opened and where it ended.
 
 **Check in the game**, first with a small map: `generate.py 42.0623567 -87.9777002 900 OUT CACHE alone`, installed with `game.install` (it needs the water, not only the pack and the plugin). (1) Does
 the game start? (2) Is Los Santos gone: models, distant models, invisible walls, lakes, street lights at night? Write down names of what is left. (3) Does the player arrive without
@@ -286,6 +292,8 @@ The container has no Windows and no game. What was used, all through the Claude 
   (`devtools/console`) takes commands from a file: move, look, read positions. Quit without saving.
 - CodeWalker opens only as administrator, and Windows security prompts cannot be clicked: both need VLAD.
 
+- **Python in the device shell:** it has 3.10 and no network. `TEST BUILD/vm/p13_a*` joined and unpacked with `tar xJ` in `$HOME` gives Python 3.13 with fivefury and the generator; copy `lib*.so*` from there
+  into `p13/lib`, set `LD_LIBRARY_PATH`, put an empty `duckdb.py` into its site-packages. That reads and rebuilds packs without Blender or Windows (4 GB of memory).
 - **A quick test without the app:** `TEST BUILD` in the project folder has `run.py NAME LAT LON SIZE` (start it through Blender's Python) and
   `install.sh NAME` (device shell, game closed). `devtools/cam.sh x y z pitch heading` points a camera, `go.sh x y z heading` moves the
   player, `drive.sh x y z heading seconds` drives around and prints frame times. Game coordinates are local metres + (6300, -1500).

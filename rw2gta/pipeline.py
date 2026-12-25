@@ -106,6 +106,9 @@ def _generate(w, out: Path, name: str, progress) -> dict:
         w.layers = {k: shapely.multipolygons([q for m in made for q in shapely.get_parts(shapely.get_parts(m.layers.get(k, shapely.Polygon()))) if q.geom_type == "Polygon"])
                     for k in ("sidewalk", "drive", "parking")}
         w.decks = bridges.decks(w)
+    models = sum(1 for _ in stream.glob("*.ydr"))
+    if models > blocks.MOST_MODELS:                          # the game would stop while loading, without a word
+        raise ValueError(f"This map has {models} models and the game has room for {blocks.MOST_MODELS}. Please choose a smaller one.")
     save(stream, life.traffic_files(w, progress))
     progress("Drawing the town map", 0.0)
     save(stream, chart.files(w))
