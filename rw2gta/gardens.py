@@ -187,6 +187,9 @@ def plan(w: World, open_land, hard, walks) -> dict[str, list]:
         for p in shapely.get_parts(merged):
             if p.geom_type == "LineString" and p.length > 1.4:
                 w.fences.append((p, kind, tone))
+    if getattr(w, "turns", None):                             # no fence where cars cut the corner
+        ways = unary_union(w.turns)
+        w.fences = [(p, *rest) for g, *rest in w.fences for p in (shapely.get_parts(g.difference(ways)) if g.intersects(ways) else (g,)) if p.length > 0.8]
     return out
 
 

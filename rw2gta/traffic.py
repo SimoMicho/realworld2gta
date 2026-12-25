@@ -98,7 +98,7 @@ class Graph:
                     arms[key] = arms.get(key, 0) + (1 if at < 1e-6 or at > 1 - 1e-6 else 2)
                     main[key] = max(main.get(key, 0.0), r.width / 2)
         area = w.extent.buffer(-2.0).difference(w.water)
-        area = area.difference(shapely.union_all([b.poly for b in w.buildings if b.min_height < 4.0]))
+        area = area.difference(shapely.union_all([b.poly for b in w.buildings if b.min_height < 4.0]).buffer(0.8, quad_segs=2))       # half a car
         above = w.extent.buffer(-2.0)
         shapely.prepare(above)
         shapely.prepare(area)

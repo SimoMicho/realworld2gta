@@ -13,7 +13,7 @@ from shapely.geometry import LineString, Point, box
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parents[1] / "tools")]
 import index_signs  # noqa: E402
-from rw2gta import bridges, ground, junctions, lanes, look, mesh, osm, pipeline, props, roads, signs, terrain, traffic  # noqa: E402
+from rw2gta import bridges, ground, junctions, lanes, look, mesh, osm, pipeline, props, roads, signs, terrain, traffic, turns  # noqa: E402
 from rw2gta.world import Building, Feature, Road, World, add_signs  # noqa: E402
 
 
@@ -271,6 +271,27 @@ def test_bridge_reaches_level_ground():
     assert len(r.z) == len(r.line) and all(0 <= f <= 1 for q in w.roads for _, f in q.connectors)
     a = next(q for q in w.roads if q.id == "a")
     assert np.allclose(a.line[-1], r.line[0]) and abs(a.z[-1] - r.z[0]) < 0.01
+
+
+def test_room_to_turn():
+    """Houses at the kerb of narrow streets lose the corner that cars would hit, and nothing else."""
+    w = crossing()
+    for r in w.roads:
+        r.cls, r.width, r.layout = "residential", 4.4, None
+    lanes.assign(w)
+    k = w.roads[0].width / 2 + 0.3
+    houses = [box(k, k, 20, 16), box(-20, k, -k, 16), box(40, -k - 9, 52, -1.0), box(60, k + 4, 72, 24), box(-60, -3, -40, 14)]
+    w.buildings = [Building(f"h{i}", g, 6.0, 2, "house", True) for i, g in enumerate(houses)]
+    n = turns.clear(w)
+    corner, other, street, far, across = [b.poly for b in w.buildings]
+    assert n >= 3 and len(w.turns) == 8
+    for g, old in ((corner, houses[0]), (other, houses[1])):
+        assert 0.3 < old.area - g.area < 30 and g.is_valid and old.buffer(0.01).covers(g)
+        assert max(g.intersection(t).area for t in w.turns) < 0.1
+    assert street.bounds[3] <= -1.35 and street.area > 0.9 * houses[2].area           # stood in the street
+    assert far.equals(houses[3]) and across.equals(houses[4])                         # not in the way; too much to lose
+    g = traffic.Graph(w)
+    assert g.links and not any(-59 < g.xy[i][0] < -41 for l in g.links for i in (l.a, l.b))      # nobody drives through it
 
 
 if __name__ == "__main__":

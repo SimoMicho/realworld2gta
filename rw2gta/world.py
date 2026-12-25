@@ -97,6 +97,7 @@ class Building:
     wall_seen: tuple = ()       # wall colour in a street photo
     scan: object = None         # lidar.Scan: the roof as a laser saw it
     special: str = ""           # not a building with walls and windows, see `special`
+    cut: bool = False           # lost a corner that stood in the way of turning cars, see `turns`
 
 
 @dataclasses.dataclass
@@ -720,7 +721,7 @@ def finalize_heights(w: World) -> None:
 
 
 def load(lat: float, lon: float, size: float, cache: Path, progress=lambda *_: None, place: str = "") -> World:
-    from . import nature, terrain  # need the classes above
+    from . import nature, terrain, turns  # need the classes above
     w = World.around(lat, lon, size)
     w.place = place
     load_vectors(w, cache, progress=progress)
@@ -729,5 +730,6 @@ def load(lat: float, lon: float, size: float, cache: Path, progress=lambda *_: N
     progress("Downloading elevation", 0.95)
     load_dem(w, cache)
     finalize_heights(w)
+    turns.clear(w)
     terrain.grade(w)
     return w

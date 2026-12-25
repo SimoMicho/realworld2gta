@@ -39,7 +39,7 @@ Generated maps are stored in `%LocalAppData%\RealWorld2GTA`.
 | Buildings | `styles.py`, `plans.py`, `elevations.py`, `roofs.py`, `facades.py`, `buildings.py`, `supports.py` |
 | Real building data | `places.py` (businesses), `special.py` (gas stations, tanks and more), `lidar.py`, `measured.py`, `openbuildings.py`, `aerial.py`, `panorama.py`, `streets.py` |
 | Rooms one can enter | `rooms.py`, `people.py` |
-| Living world | `props.py`, `traffic.py`, `navmesh.py`, `life.py` |
+| Living world | `props.py`, `traffic.py`, `turns.py`, `navmesh.py`, `life.py` |
 | Big map with directions | `chart.py`, `routes.py`, `plugin/route.h` |
 | Game files | `export.py`, `rsc.py`, `rpfedit.py`, `game.py` |
 | App | `app/`, `preview.py`; in-game F9 plugin and launcher in `plugin/` |

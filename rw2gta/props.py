@@ -131,6 +131,7 @@ class Placer:
             self.area = self.area.difference(shapely.union_all(decks))
         doors = getattr(w, "doors", ())
         self.doors = shapely.STRtree(shapely.linestrings(np.array(doors))) if len(doors) else None
+        self.turns = shapely.STRtree(w.turns) if getattr(w, "turns", None) else None         # nothing solid where cars cut a corner
         shapely.prepare(self.road)
         shapely.prepare(self.area)
         self.items: list[tuple[str, float, float, float, float]] = []   # model, x, y, yaw, scale
@@ -143,7 +144,7 @@ class Placer:
             return np.zeros(0, bool)
         pts = shapely.points(xy)
         ok = shapely.contains_xy(self.area, xy[:, 0], xy[:, 1]) & ~shapely.contains_xy(self.road, xy[:, 0], xy[:, 1])
-        for tree, gap in ((self.walls, wall), (self.edge, road), (self.fences, 0.45), (self.doors, 1.1)):
+        for tree, gap in ((self.walls, wall), (self.edge, road), (self.fences, 0.45), (self.doors, 1.1), (self.turns, 0.1)):
             if tree is not None:
                 ok[tree.query(pts, predicate="dwithin", distance=gap)[0]] = False
         return ok

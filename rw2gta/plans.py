@@ -333,7 +333,7 @@ def make(site: Site, b: Building) -> Plan | None:
         limit = b.roof_height if mapped else max(scan.top - scan.eave, 0.5) * 1.35 if scan and scan.shape else 9.0 if kind == "religious" else 7.0 if span > 15 else 5.5
         pitch = 20.0 if mapped else look.pitch                # as steep as it takes to reach the limit
         end = look.roof if look.roof in ("hip", "halfhip") else "hip" if look.roof == "mansard" else "gable"
-        got = roofs.wings(rings[0], pitch, end, limit, ridge) if look.roof != "shed" else None
+        got = roofs.wings(rings[0], pitch, end, limit, ridge) if look.roof != "shed" and not b.cut else None
         if got:
             rings, wings = [got[0]], got[1]
             rise = wings[0].rise
