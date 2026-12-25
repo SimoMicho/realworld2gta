@@ -342,6 +342,16 @@ def _crossings(g, w):
     return out
 
 
+def _tight(w, g: Graph) -> np.ndarray:
+    """Nodes that lorries avoid: alleys, and narrow streets between houses, where one turning lorry blocks everybody for good."""
+    small = [RANK[r.cls] == 0 or r.cls == "living_street" for r in g.road]
+    narrow = [r.width < (5.0 if r.oneway else 8.0) for r in g.road]
+    homes = shapely.STRtree([b.poly for b in w.buildings])
+    houses = np.zeros(len(g.xy), bool)
+    houses[homes.query(shapely.points(g.xy), predicate="dwithin", distance=12.0)[0]] = True
+    return np.array(small) | np.array(narrow) & houses
+
+
 def build(w, g: Graph, surface, origin) -> dict[str, bytes]:
     """All .ynd files. `surface(x, y)` gives the ground height in local coordinates."""
     if not len(g.xy):
@@ -368,6 +378,7 @@ def build(w, g: Graph, surface, origin) -> dict[str, bytes]:
     for i in range(len(pos)):
         for l, j in g.near[i]:
             run.setdefault(j, (run.get(i, 0) + int(np.hypot(*(pos[i] - pos[j])[:2]))) & 127)
+    tight = _tight(w, g)
     for i, near in enumerate(g.near):
         road = g.road[i]
         alley = road.cls == "service"
@@ -397,7 +408,7 @@ def build(w, g: Graph, surface, origin) -> dict[str, bytes]:
                                  distance=max(1, min(255, int(np.linalg.norm(pos[i] - pos[j]))))))
         nodes.append(YndNode(
             node_id=i, key=i, position=Vector3(*map(float, pos[i])), group=GROUP,
-            movement_flags=NO_BIG_VEHICLES if RANK[road.cls] == 0 or road.cls == "living_street" else 0,
+            movement_flags=NO_BIG_VEHICLES if tight[i] else 0,
             state_flags=state, special=kind, speed=SPEED.get(road.cls, 1), distance_hash=run.get(i, 0),
             density=DENSITY[road.cls], dead_endness=7 if g.dead[i] else 0, links=links,
             junction=_heightmap(w, on_deck(g.deck[i]) if i in g.deck else surface, origin, g.xy[i], max(a.width for a in g.junction[i]) / 2 + 5.0)
