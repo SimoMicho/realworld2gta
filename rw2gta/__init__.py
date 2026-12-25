@@ -1,5 +1,5 @@
 """RealWorld2GTA: real-world locations to GTA V Legacy single-player maps."""
-__version__ = "0.6.5"
+__version__ = "0.6.6"
 
 
 def _forgiving() -> None:
