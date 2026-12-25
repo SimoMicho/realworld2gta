@@ -72,7 +72,7 @@ or in the Chicago suburb, where all signs come from Overture or from the rules.
 
 ## State
 
-Version 0.6.6 (25 December 2026) on `claude/project-thread-pnsap4`: all branches combined, not on `main` yet (VLAD has to agree).
+Version 0.6.6 (25 December 2026) on `claude/project-thread-pnsap4`: all branches combined and on `main`.
 
 **Seen in the game** (pictures in `/mnt/project-files/shots/0.6`), always at 60 frames per second and without a crash: Kirchoff/Wilke 450 m, Chicago suburb
 600 m (summer, winter, night), Paris `48.8500 2.3535` 800 m, the Marais with 106 rooms, Zermatt, the Los Angeles freeway, Old Delhi `28.6560 77.2300` (before
@@ -85,7 +85,6 @@ Istanbul, deep forests (Hallstatt `47.562 13.649`), mosques and temples, sports 
 
 Known weak spots: in narrow old streets a car turning right can hit the corner of a house that stands at the kerb (no pavement to cut across)
 and blocks the crossing for good. Seen on Bali at game position 6135 -1427 of `-8.5069 115.2625` 600 m. Idea: cut such corners off, or widen the turn.
-Boulders stay pale on red ground (Uluru).
 
 **What limits the size of a map:** see "Large maps" below.
 
@@ -114,7 +113,7 @@ a bad pair of outlines (Merzouga). F9 ends the scripts of the story and the phon
   so walls with a doorway get theirs from `solid_wall` (material `x_solid`, never drawn). Check first in the game: walking
   through a door, how bright rooms are by day and night (`rooms.SKY`, `INDOOR`), whether shop glass (`d_glass`, decal shader) looks
   right, frames per second downtown. No navmesh; door leaves are only a picture.
-- `people.py` and `plugin/people.h`: people in those rooms (built after 0.6.6, not seen in the game yet). `rooms` marks spots (`n.spot`, `n.stand`),
+- `people.py` and `plugin/people.h`: people in those rooms (in 0.6.6, seen in the game in a bar, a restaurant and a barber shop; shots, greetings and F9 back were not tested). `rooms` marks spots (`n.spot`, `n.stand`),
   `people.fill` gives them to staff and visitors that suit the place and the country, `people.lines` writes `person ...` into `rw2gta.txt`, and the plugin
   creates at most 16 of them within 45 m. They do not walk about. Staff greet, everybody cowers when the player shoots. All native hashes and model names were
   looked up; names of scenarios and the barber's animation (`people.CUT`) come from memory, and the plugin copes with wrong ones. Check in the game: height
@@ -258,3 +257,5 @@ On the PC: the game folder holds the `mods` folder with the last installed map, 
 3. No people, props or navmesh on bridge decks. Cars sometimes take shortcuts through courtyards.
 4. See whether large maps run well in the game ("Large maps").
 5. A newer Overture release needs a new index (about 1 GB to download); the app ships one for a fixed release.
+6. Barber shop at game position 6136 -1454 of `48.8580 2.3580` 350 m: the second barber cuts at an empty chair, the customer beside has nobody.
+7. Boulders stay pale on red ground (Uluru); they should take the colour of the soil.
