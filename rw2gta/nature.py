@@ -61,7 +61,7 @@ def wild(w, step=5.0) -> dict[str, Polygon]:
     if getattr(w, "landcover", None) is None:
         return {}
     c = climate.of(w)
-    xs, ys = np.arange(-w.half_w + step / 2, w.half_w, step), np.arange(-w.half_h + step / 2, w.half_h, step)
+    xs, ys = np.arange(w.x0 + step / 2, w.x1, step), np.arange(w.y0 + step / 2, w.y1, step)
     x, y = np.meshgrid(xs, ys)
     # the squares of the satellite would show, so their borders are bent
     dx = 4 * np.sin(y / 9.0 + 1.7 * np.sin(x / 17.0)) + 2 * np.sin(y / 4.1)
@@ -112,7 +112,7 @@ def crowns(w, budget: int, known=()) -> np.ndarray:
 
     A tall point becomes a tree that takes the canopy around it, then the next one that is left. `known` are trees
     (x, y, height) that are placed already. If there are more than `budget`, trees stand further apart rather than leaving holes."""
-    xs, ys = np.arange(-w.half_w + 0.5, w.half_w), np.arange(-w.half_h + 0.5, w.half_h)
+    xs, ys = np.arange(w.x0 + 0.5, w.x1), np.arange(w.y0 + 0.5, w.y1)
     x, y = np.meshgrid(xs, ys)
     h = w.canopy.smooth(x, y)
     h = np.where(h < LOW * 0.8, 0, h)
@@ -230,7 +230,7 @@ def litter(w, p, rng, most=1600) -> int:
         if area is None or area.is_empty or area.area < 400:
             continue
         shapely.prepare(area)
-        xs, ys = np.arange(-w.half_w, w.half_w, step), np.arange(-w.half_h, w.half_h, step)
+        xs, ys = np.arange(w.x0, w.x1, step), np.arange(w.y0, w.y1, step)
         q = np.stack(np.meshgrid(xs, ys), -1).reshape(-1, 2)
         q = q + rng.random(q.shape) * step
         # stones come in groups

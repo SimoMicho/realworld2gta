@@ -364,7 +364,7 @@ def _dense(w: World, cell=10.0, reach=60.0, share=0.38):
     built = [b.poly for b in w.buildings if b.kind not in ("house", "shed") or b.floors > 3]
     if not built:
         return Polygon()
-    xs, ys = np.arange(-w.half_w + cell / 2, w.half_w, cell), np.arange(-w.half_h + cell / 2, w.half_h, cell)
+    xs, ys = np.arange(w.x0 + cell / 2, w.x1, cell), np.arange(w.y0 + cell / 2, w.y1, cell)
     gx, gy = np.meshgrid(xs, ys, indexing="ij")
     grid = np.zeros(gx.size)
     grid[np.unique(shapely.STRtree(built).query(shapely.points(gx.ravel(), gy.ravel()), predicate="within")[0])] = 1
@@ -447,11 +447,11 @@ def _normals(w, grid, x, y, e=1.5):
     return np.column_stack((-dx, -dy, np.full(len(x), 2 * e)))
 
 
-def build(w: World, tiles: list[Polygon], progress=lambda *_: None) -> list[MeshBuilder]:
-    """One mesh per tile in local metres. Also sets `w.layers` and `w.strata` (used by `w.surface`)."""
+def build(w: World, tiles: list[Polygon], progress=lambda *_: None, rim=()) -> list[MeshBuilder]:
+    """One mesh per tile in local metres. `rim`: tiles around them that are planned but not built. Also sets `w.layers` and `w.strata` (used by `w.surface`)."""
     progress("Planning streets", 0.0)
     terrain.grade(w)
-    w.strata = s = plan(w, tiles)
+    w.strata = s = plan(w, [*tiles, *rim])
     lines = np.concatenate((s.edges, np.array([e for d in s.decks for e in _edges(d.outline)], object)))
     feet = look.foot_lines(w)
     if feet is not None:

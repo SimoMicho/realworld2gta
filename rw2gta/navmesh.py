@@ -8,6 +8,7 @@ derived values (centre bytes, size classes) were measured on vanilla files.
 """
 from __future__ import annotations
 
+import dataclasses
 import heapq
 import math
 import struct
@@ -264,7 +265,7 @@ def _sector(m: _Pages, lo, hi, boxes, depth, tally) -> int:
     return s
 
 
-def _cell_file(cx, cy, members, polys, xyz, edges, place) -> bytes:
+def _cell_file(cx, cy, members, polys, xyz, edges, place, beyond) -> bytes:
     area = cx + cy * GRID_N
     used = np.unique([v for i in members for v in polys[i][0]])
     local = {int(v): k for k, v in enumerate(used)}
@@ -283,13 +284,14 @@ def _cell_file(cx, cy, members, polys, xyz, edges, place) -> bytes:
         q = xyz[list(ring)]
         size, border, n = _area(q), False, len(ring)
         for k in range(n):
-            j = edges.get((ring[(k + 1) % n], ring[k]))
-            other, poly = place[j] if j is not None else NOTHING
+            back = ring[(k + 1) % n], ring[k]
+            j = edges.get(back)
+            other, poly = place[j] if j is not None else beyond.get(back, NOTHING)
             if other not in slot:                    # polygons meeting in a cell corner
                 slot[other] = len(areas)
                 areas.append(other)
             word = slot[other] | poly << 5
-            outside = j is not None and other != area
+            outside = other not in (area, NOTHING[0])
             border |= outside
             links += (word, word | outside << 23)
         box = _box(q.min(0), q.max(0))
@@ -325,15 +327,56 @@ def _cell_file(cx, cy, members, polys, xyz, edges, place) -> bytes:
     return m.build(2)
 
 
+@dataclasses.dataclass
+class Part:
+    """The navigation mesh of one block of the map. `rim` is what the blocks beside it need for their links."""
+    xyz: np.ndarray
+    polys: list
+    cells: dict             # (cx, cy): numbers of its polygons
+    rim: dict               # edge on a cell border, as whole steps of SNAP from its start to its end: (area, polygon)
+
+
+def _on_grid(xyz):
+    return np.round((xyz[:, :2] - GRID_MIN) / SNAP).astype(np.int64)
+
+
+def part(w, surface, origin) -> Part:
+    """The polygons of the cells inside `w.core`."""
+    origin = np.asarray(origin, float)
+    xyz, polys = polygons(w, surface, origin)
+    middle = np.array([xyz[list(ring)][:, :2].mean(0) for ring, _ in polys]).reshape(-1, 2)
+    keep = w.mine(*(middle - origin[:2]).T)
+    polys, middle = [p for p, k in zip(polys, keep) if k], middle[keep]
+    cells: dict[tuple[int, int], list[int]] = {}
+    for i, (cx, cy) in enumerate(np.floor((middle - GRID_MIN) / CELL).astype(int).tolist()):
+        if 0 <= cx < GRID_N and 0 <= cy < GRID_N:
+            cells.setdefault((cx, cy), []).append(i)
+    at, whole, rim = _on_grid(xyz), round(CELL / SNAP), {}
+    for (cx, cy), members in cells.items():
+        for k, i in enumerate(members):
+            ring = polys[i][0]
+            for a, b in zip(ring, ring[1:] + ring[:1]):
+                if any(at[a, n] == at[b, n] and at[a, n] % whole == 0 for n in (0, 1)):
+                    rim[(*at[a].tolist(), *at[b].tolist())] = cx + cy * GRID_N, k
+    return Part(xyz, polys, cells, rim)
+
+
+def files(p: Part, others=()) -> dict[str, bytes]:
+    """All .ynv files of a block, linked to the blocks beside it by their `rim`."""
+    place = {i: (cx + cy * GRID_N, k) for (cx, cy), m in p.cells.items() for k, i in enumerate(m)}
+    edges = {e: i for e, i in _edge_owners(p.polys).items() if i in place}
+    at, beyond = _on_grid(p.xyz), {}
+    if others:
+        for a, b in edges:
+            if (b, a) not in edges:
+                key = (*at[b].tolist(), *at[a].tolist())
+                hit = next((o[key] for o in others if key in o), None)
+                if hit is not None:
+                    beyond[b, a] = hit
+    return {f"navmesh[{cx * 3}][{cy * 3}].ynv": _cell_file(cx, cy, m, p.polys, p.xyz, edges, place, beyond)
+            for (cx, cy), m in sorted(p.cells.items())}
+
+
 def build(w, surface, origin) -> dict[str, bytes]:
     """All .ynv files. `surface(x, y)` gives the ground height in local coordinates."""
-    xyz, polys = polygons(w, surface, np.asarray(origin, float))
-    cells: dict[tuple[int, int], list[int]] = {}
-    for i, (ring, _) in enumerate(polys):
-        cx, cy = np.floor((xyz[list(ring)][:, :2].mean(0) - GRID_MIN) / CELL).astype(int)
-        if 0 <= cx < GRID_N and 0 <= cy < GRID_N:
-            cells.setdefault((int(cx), int(cy)), []).append(i)
-    place = {i: (cx + cy * GRID_N, k) for (cx, cy), m in cells.items() for k, i in enumerate(m)}
-    edges = {e: i for e, i in _edge_owners(polys).items() if i in place}
-    return {f"navmesh[{cx * 3}][{cy * 3}].ynv": _cell_file(cx, cy, m, polys, xyz, edges, place)
-            for (cx, cy), m in sorted(cells.items())}
+    return files(part(w, surface, origin))

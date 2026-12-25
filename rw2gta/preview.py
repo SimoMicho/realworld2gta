@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import pickle
 from pathlib import Path
 
 import numpy as np
@@ -55,25 +56,46 @@ def _placed(w):
         yield mat, pos, np.zeros((len(pos), 2)), np.concatenate(tris)
 
 
-def write(w, assets, images: dict, out: Path) -> None:
-    out.mkdir(parents=True, exist_ok=True)
-    near = sum(a.mesh.triangle_count for a in assets) < MAX_TRIANGLES
+def save_part(w, assets, images: dict, file: Path, most: int = MAX_TRIANGLES) -> None:
+    """The geometry of one block, for `write`. With more than `most` triangles its buildings are the distant ones."""
+    near = sum(a.mesh.triangle_count for a in assets) < most
     groups: dict[str, list] = {}
     for a in assets:
         for mat, _, pos, uv, _, col, tris in (a.mesh if near or a.far is None else a.far).merged():
             if mat != "x_solid" and not mat.startswith("n_"):        # collision, and light of the night
                 groups.setdefault(mat, []).append((np.column_stack((pos, col[:, 0])), uv, tris))
-    for mat, *part in _placed(w):
-        groups.setdefault(mat, []).append((np.column_stack((part[0], np.full(len(part[0]), 0.8))), *part[1:]))
+    if not any(a.name.rpartition("_")[2].startswith("x") for a in assets):       # blocks for the distance have their trees painted on
+        for mat, *part in _placed(w):
+            groups.setdefault(mat, []).append((np.column_stack((part[0], np.full(len(part[0]), 0.8))), *part[1:]))
+    out = {}
+    for mat, parts in groups.items():
+        n = np.cumsum([0] + [len(p[0]) for p in parts])
+        out[mat] = (np.concatenate([np.concatenate((pos, uv), 1).astype("<f4") for pos, uv, _ in parts]),
+                    np.concatenate([(t + k).astype("<u4") for (*_, t), k in zip(parts, n)]))
+    file.write_bytes(pickle.dumps((out, {m: v for m, v in images.items() if m in out}), protocol=pickle.HIGHEST_PROTOCOL))
+
+
+def write(w, files: list[Path], images: dict, out: Path) -> None:
+    """Join the parts of all blocks, which our own processes have just written."""
+    out.mkdir(parents=True, exist_ok=True)
+    groups: dict[str, list] = {}
+    images = dict(images)
+    for f in files:
+        part, own = pickle.loads(f.read_bytes())
+        images |= own
+        for mat, piece in part.items():
+            groups.setdefault(mat, []).append(piece)
     draws, vertices, indices, nv, ni = [], [], [], 0, 0
     for mat, parts in sorted(groups.items(), key=lambda g: (g[0].startswith("d_"), g[0])):      # see-through ones last
         first = ni
-        for pos, uv, tris in parts:
-            vertices.append(np.concatenate((pos, uv), 1).astype("<f4"))
-            indices.append((tris + nv).astype("<u4"))
-            nv, ni = nv + len(pos), ni + tris.size
+        for v, t in parts:
+            vertices.append(v)
+            indices.append(t + np.uint32(nv))
+            nv, ni = nv + len(v), ni + t.size
         draws.append({"texture": mat, "first": first, "count": ni - first})
         image = np.full((4, 4, 3), COLOURS[mat], np.uint8) if mat in COLOURS else np.asarray(images[mat])
         Image.fromarray(image.astype(np.uint8)).save(out / f"{mat}.png", compress_level=1)
-    (out / "scene.bin").write_bytes(b"".join(v.tobytes() for v in vertices) + b"".join(i.tobytes() for i in indices))
+    with open(out / "scene.bin", "wb") as f:
+        for part in (*vertices, *indices):
+            f.write(part.tobytes())
     (out / "scene.json").write_text(json.dumps({"floats": 6, "vertices": nv, "indices": ni, "draws": draws, "half": [w.half_w, w.half_h]}))

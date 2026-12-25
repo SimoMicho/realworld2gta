@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import dataclasses
-import json
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -10,6 +10,7 @@ import numpy as np
 from fivefury import (ArchetypeAssetType, BoundMaterial, BoundMaterialType, DlcPack, EntityDef, RpfArchive, Vector2,
                       Vector3, Vector4, Ybn, YdrMaterialInput, YdrMeshInput, Ymap, YmapEntityFlags, YmapLodLevel, Ytd, Ytyp,
                       build_bound_from_triangles, create_ydr)
+from fivefury.rpf.sources import RpfFileSource, RpfSourceKind
 from fivefury.ydr.defs import YdrLod
 
 from . import look, night, rsc
@@ -102,68 +103,135 @@ def make_collision(meshes: list[MeshBuilder]):
     return Ybn.from_bound(build_bound_from_triangles(tris, materials=mats, triangle_material_indices=idx))
 
 
-def export(name: str, assets: list[Asset], collisions: dict[str, list[MeshBuilder]], textures: dict[str, np.ndarray],
-           out: Path, extra_files: dict[str, object] | None = None, progress=lambda *_: None) -> Path:
-    """Build every asset, write loose copies under out/stream and the pack at out/dlcpacks/<name>/dlc.rpf."""
-    from .textures import to_gta
-    missing = {m for a in assets for mesh in (a.mesh, a.far) if mesh for m, _ in mesh.parts} - set(textures) - {"x_solid"}
-    if missing:
-        raise ValueError(f"no texture for {sorted(missing)}")
-    stream = out / "stream"
+@dataclasses.dataclass
+class Placed:
+    """What the lists of the pack say about a finished model."""
+    name: str
+    centre: tuple[float, float]
+    lo: tuple
+    hi: tuple
+    lod_dist: float
+    textures: str           # name of its texture dictionary
+
+
+def save(stream: Path, files: dict[str, bytes]) -> None:
     stream.mkdir(parents=True, exist_ok=True)
-    for old in stream.iterdir():
-        old.unlink()
-    files: dict[str, bytes] = {}
-    files[f"{name}_tex.ytd"] = rsc.ytd({k: to_gta(v) for k, v in (textures | look.extra_maps(textures)).items()})
-    ytyp, ymap = Ytyp(name=f"{name}_types"), Ymap(name=f"{name}_map")
-    lo_all, hi_all = np.full(3, np.inf), np.full(3, -np.inf)
+    for fn, data in files.items():
+        (stream / fn).write_bytes(data)
+
+
+def write_models(assets: list[Asset], textures: str, stream: Path, progress=lambda *_: None) -> list[Placed]:
+    out = []
     for i, a in enumerate(assets):
         progress("Writing models", i / len(assets))
         ydr, lo, hi = make_drawable(a)
-        files[f"{a.name}.ydr"] = rsc.fix_registers(ydr.to_bytes())
-        mid = (lo + hi) / 2
-        ytyp.archetype(a.name, lod_dist=a.lod_dist, flags=32, bb_min=Vector3(*lo), bb_max=Vector3(*hi),
-                       bs_centre=Vector3(*mid), bs_radius=float(np.linalg.norm(hi - mid)), hd_texture_dist=a.lod_dist,
-                       texture_dictionary=f"{name}_tex", asset_type=ArchetypeAssetType.DRAWABLE)
-        pos = np.array(ORIGIN) + (*a.centre, 0.0)
-        ymap.entity(a.name, position=Vector3(*map(float, pos)), lod_dist=a.lod_dist, guid=i + 1,
-                    flags=YmapEntityFlags.IS_FIXED, lod_level=YmapLodLevel.DEPTH_ORPHANHD)
-        lo_all, hi_all = np.minimum(lo_all, lo + pos), np.maximum(hi_all, hi + pos)
+        save(stream, {f"{a.name}.ydr": rsc.fix_registers(ydr.to_bytes())})
+        out.append(Placed(a.name, a.centre, tuple(map(float, lo)), tuple(map(float, hi)), a.lod_dist, textures))
+    return out
+
+
+def write_collision(collisions: dict[str, list[MeshBuilder]], stream: Path, progress=lambda *_: None) -> None:
     for i, (key, meshes) in enumerate(collisions.items()):
         progress("Writing collision", i / len(collisions))
         ybn = make_collision(meshes)
         if ybn is not None:
             ybn.validate().raise_for_errors()
-            files[f"{key}.ybn"] = ybn.to_bytes()
-    reach = max(a.lod_dist for a in assets)
-    ymap.entities_extents_min, ymap.entities_extents_max = Vector3(*lo_all), Vector3(*hi_all)
-    ymap.streaming_extents_min, ymap.streaming_extents_max = Vector3(*(lo_all - reach)), Vector3(*(hi_all + reach))
-    ymap.build(auto_flags=True)
-    files[f"{name}_types.ytyp"] = ytyp.to_bytes()
-    files[f"{name}_map.ymap"] = ymap.to_bytes()
-    files.update(extra_files or {})
-    for fn, data in files.items():
-        (stream / fn).write_bytes(data)
+            save(stream, {f"{key}.ybn": ybn.to_bytes()})
 
+
+def write_lists(name: str, groups: dict[str, list[Placed]], stream: Path) -> None:
+    """One .ytyp with all models, and a .ymap for each group of them."""
+    ytyp, count = Ytyp(name=f"{name}_types"), 0
+    for title, placed in groups.items():
+        if not placed:
+            continue
+        ymap, lo_all, hi_all = Ymap(name=title), np.full(3, np.inf), np.full(3, -np.inf)
+        for a in placed:
+            lo, hi, count = np.array(a.lo), np.array(a.hi), count + 1
+            mid = (lo + hi) / 2
+            ytyp.archetype(a.name, lod_dist=a.lod_dist, flags=32, bb_min=Vector3(*lo), bb_max=Vector3(*hi),
+                           bs_centre=Vector3(*mid), bs_radius=float(np.linalg.norm(hi - mid)), hd_texture_dist=a.lod_dist,
+                           texture_dictionary=a.textures, asset_type=ArchetypeAssetType.DRAWABLE)
+            pos = np.array(ORIGIN) + (*a.centre, 0.0)
+            ymap.entity(a.name, position=Vector3(*map(float, pos)), lod_dist=a.lod_dist, guid=count,
+                        flags=YmapEntityFlags.IS_FIXED, lod_level=YmapLodLevel.DEPTH_ORPHANHD)
+            lo_all, hi_all = np.minimum(lo_all, lo + pos), np.maximum(hi_all, hi + pos)
+        reach = max(a.lod_dist for a in placed)
+        ymap.entities_extents_min, ymap.entities_extents_max = Vector3(*lo_all), Vector3(*hi_all)
+        ymap.streaming_extents_min, ymap.streaming_extents_max = Vector3(*(lo_all - reach)), Vector3(*(hi_all + reach))
+        ymap.build(auto_flags=True)
+        save(stream, {f"{title}.ymap": ymap.to_bytes()})
+    save(stream, {f"{name}_types.ytyp": ytyp.to_bytes()})
+
+
+def clear(stream: Path) -> None:
+    stream.mkdir(parents=True, exist_ok=True)
+    for old in stream.iterdir():
+        old.unlink()
+
+
+def write_textures(title: str, textures: dict[str, np.ndarray], stream: Path) -> None:
+    from .textures import to_gta
+    save(stream, {f"{title}.ytd": rsc.ytd({k: to_gta(v) for k, v in (textures | look.extra_maps(textures)).items()})})
+
+
+def export(name: str, assets: list[Asset], collisions: dict[str, list[MeshBuilder]], textures: dict[str, np.ndarray],
+           out: Path, extra_files: dict[str, object] | None = None, progress=lambda *_: None) -> Path:
+    """Build every asset, write loose copies under out/stream and the pack at out/dlcpacks/<name>/dlc.rpf."""
+    missing = {m for a in assets for mesh in (a.mesh, a.far) if mesh for m, _ in mesh.parts} - set(textures) - {"x_solid"}
+    if missing:
+        raise ValueError(f"no texture for {sorted(missing)}")
+    stream = out / "stream"
+    clear(stream)
+    write_textures(f"{name}_tex", textures, stream)
+    placed = write_models(assets, f"{name}_tex", stream, progress)
+    write_collision(collisions, stream, progress)
+    write_lists(name, {f"{name}_map": placed}, stream)
+    save(stream, extra_files or {})
     progress("Packing dlc.rpf", 0.9)
-    return write_pack(name, files, out)
+    return write_pack(name, stream, out)
 
 
-def write_pack(name: str, files: dict[str, bytes], out: Path) -> Path:
-    """Put finished files into out/dlcpacks/<name>/dlc.rpf."""
-    inner = RpfArchive.empty(f"{name}.rpf")
-    for fn, data in files.items():
-        inner.file(fn, data)
-    pack = DlcPack(name)
-    pack.platform_rpf(f"levels/gta5/{name}.rpf", inner, map_data=True)
-    pack.ityp(f"%PLATFORM%/levels/gta5/{name}_types.ityp")  # loaded for good, so no _manifest.ymf is needed
-    # Registered like Rockstar's own map patches (patchday27ng, dt_additions). A pack enabled in
-    # GROUP_STARTUP loads its models, but the game never adds its placements and collision to the world.
-    pack.change_set(f"{name.upper()}_AUTOGEN", group="GROUP_UPDATE_STREAMING")
-    pack.setup.pack_type, pack.setup.is_level_pack = "EXTRACONTENT_LEVEL_PACK", True
-    pack.setup.order = 90
+# An archive counts its content in blocks of 512 bytes with 23 bits and finds names with 16 bits. Large maps are spread over several.
+MOST_BYTES, MOST_NAMES = 1 << 30, 48_000
+
+
+def write_pack(name: str, stream: Path, out: Path) -> Path:
+    """Put all files of a folder into out/dlcpacks/<name>/dlc.rpf. They are copied piece by piece, never held in memory together."""
+    shelves, size, names = [[]], 0, 0
+    for f in sorted(stream.iterdir()):
+        size, names = size + f.stat().st_size, names + len(f.name) + 1
+        if shelves[-1] and (size > MOST_BYTES or names > MOST_NAMES):
+            shelves.append([])
+            size, names = f.stat().st_size, len(f.name) + 1
+        shelves[-1].append(f)
     path = out / "dlcpacks" / name / "dlc.rpf"
-    pack.save_dlc_rpf(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    need = 2.1 * sum(f.stat().st_size for s in shelves for f in s)
+    if shutil.disk_usage(path.parent).free < need:
+        raise OSError(f"Not enough free disk space for this map: {need / 1e9:.1f} GB are needed.")
+    pack, made = DlcPack(name), []
+    try:
+        for i, shelf in enumerate(shelves):
+            title = name if i == 0 else f"{name}_{i}"
+            inner = RpfArchive.empty(f"{title}.rpf")
+            for f in shelf:
+                with open(f, "rb") as head:
+                    kind = RpfSourceKind.RSC7 if head.read(4) == b"RSC7" else RpfSourceKind.RAW
+                inner.file_path(f.name, RpfFileSource(f, kind))
+            made.append(path.with_name(f"{title}.part"))
+            inner.save(made[-1])
+            pack.platform_rpf(f"levels/gta5/{title}.rpf", RpfFileSource(made[-1], RpfSourceKind.RPF7), map_data=True)
+        pack.ityp(f"%PLATFORM%/levels/gta5/{name}_types.ityp")  # loaded for good, so no _manifest.ymf is needed
+        # Registered like Rockstar's own map patches (patchday27ng, dt_additions). A pack enabled in
+        # GROUP_STARTUP loads its models, but the game never adds its placements and collision to the world.
+        pack.change_set(f"{name.upper()}_AUTOGEN", group="GROUP_UPDATE_STREAMING")
+        pack.setup.pack_type, pack.setup.is_level_pack = "EXTRACONTENT_LEVEL_PACK", True
+        pack.setup.order = 90
+        pack.save_dlc_rpf(path)
+    finally:
+        for f in made:
+            f.unlink(missing_ok=True)
     (out / "content.xml").write_bytes(pack.content.to_xml_bytes())
     (out / "setup2.xml").write_bytes(pack.setup.to_xml_bytes())
     return path

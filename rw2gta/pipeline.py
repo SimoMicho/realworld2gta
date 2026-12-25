@@ -1,35 +1,25 @@
 """End-to-end generation: location in, installable GTA V pack out."""
 from __future__ import annotations
 
+import dataclasses
 import gc
 import json
+import shutil
 from pathlib import Path
 
 import numpy as np
 import shapely
 import shapely.ops
-from shapely.geometry import box
 
-from . import buildings, chart, climate, decals, facades, ground, life, look, nature, night, people, preview, rooms, routes, signs, textures, world
-from .export import ORIGIN, Asset, export
-from .mesh import MeshBuilder
+from . import blocks, bridges, chart, climate, decals, facades, life, night, preview, rooms, routes, textures, world
+from .export import ORIGIN, clear, save, write_lists, write_pack, write_textures
 
-TILE = 150.0
-FOREST = 215.0        # metres from which trees are simple shapes; the game draws its own up to 220
-SPLIT = 2             # building tiles per ground tile side: details stream and switch in smaller pieces
+split = blocks.split
 
 
 def tiles_for(w):
-    nx, ny = max(1, round(2 * w.half_w / TILE)), max(1, round(2 * w.half_h / TILE))
-    xs, ys = np.linspace(-w.half_w, w.half_w, nx + 1), np.linspace(-w.half_h, w.half_h, ny + 1)
-    return [box(xs[i], ys[j], xs[i + 1], ys[j + 1]) for j in range(ny) for i in range(nx)]
-
-
-def split(tile, n: int = SPLIT):
-    """n x n equal parts of a tile."""
-    x0, y0, x1, y1 = tile.bounds
-    xs, ys = np.linspace(x0, x1, n + 1), np.linspace(y0, y1, n + 1)
-    return [box(xs[i], ys[j], xs[i + 1], ys[j + 1]) for j in range(n) for i in range(n)]
+    """Ground tiles of a map or of the part of it that gets built."""
+    return blocks.tiles_for(w.core)
 
 
 def make_texture(name: str, weather=None) -> np.ndarray:
@@ -47,13 +37,6 @@ def make_texture(name: str, weather=None) -> np.ndarray:
     if name.startswith("b_"):
         return facades.texture(name)
     return textures.ground_texture(name)
-
-
-def _speck(w, p) -> MeshBuilder:
-    """A triangle under the ground: what is drawn while the game's own trees are there."""
-    mb, z = MeshBuilder(), float(w.surface(p.x, p.y)) - 3
-    mb.add("dirt", [(p.x, p.y, z), (p.x + 0.1, p.y, z), (p.x, p.y + 0.1, z)], [(0, 0), (1, 0), (0, 1)], [(0, 1, 2)], collide=None)
-    return mb
 
 
 def spawn_point(w) -> tuple[float, float, float]:
@@ -80,48 +63,69 @@ def generate(w, out: Path, name: str = "rw2gta", progress=lambda *_: None) -> di
             gc.enable()
 
 
+def _built(w, out: Path, name: str, progress) -> list:
+    """All blocks of the map, small ones in this process, else several at a time."""
+    cores = blocks.cores(w)
+    distant = w.x1 - w.x0 > blocks.DISTANT
+    tris = preview.MAX_TRIANGLES // len(cores)
+    if len(cores) == 1:
+        made = [blocks.build(blocks.Job(w, name, name, out, tris, False), progress)]
+        progress("Building navigation mesh", 0.0)
+        for m in made:
+            if m.nav:
+                blocks.link(m.nav, [], out / "stream")
+        return made
+    climate.of(w)                                            # found once for the whole map
+    grown = (blocks.SIDE + 2 * blocks.MARGIN) ** 2 / 1e6
+    area = lambda c: c.area / 1e6
+    total = w.extent.area / 1e6
+
+    def view(core):
+        v, o = w.view(core, blocks.MARGIN), w.options
+        lamps = min(blocks.LAMPS, o.rooms * max(total, 1.0))
+        v.options = dataclasses.replace(o, plants=round(o.plants * grown), cars=max(20, round(o.cars * area(core))), share=area(core),
+                                        rooms=int(lamps * area(core) / total) if o.rooms else 0)
+        return v
+    jobs = ((blocks.Job(view(c), name, f"{name}{i:03d}", out, tris, distant),) for i, c in enumerate(cores))
+    title = "Building the map in {} blocks".format(len(cores))
+    progress(title, 0.0)
+    made = blocks.run(blocks.build, jobs, len(cores), lambda n: progress(title, n / len(cores)))
+    progress("Building navigation mesh", 0.0)
+    near = [[o.rim for o, d in zip(made, cores) if d is not c and d.distance(c) < 1] for c in cores]
+    linked = [(m.nav, rims, out / "stream") for m, rims in zip(made, near) if m.nav]
+    blocks.run(blocks.link, linked, len(linked))
+    return made
+
+
 def _generate(w, out: Path, name: str, progress) -> dict:
     out = Path(out)
-    tiles = tiles_for(w)
-    g = ground.build(w, tiles, progress)
-    parts = [p for t in tiles for p in split(t)]
-    near, far = buildings.build(w, parts, progress), buildings.build_lod(w, parts, progress)
-    decals.build(w, tiles, g)
-    signs.build(w, tiles, g)
-    look.shade(w, g, near, far)
-    rooms.light(near)
-    night.paint([*near, *far])
-    assets, coll = [], {}
-    for i, t in enumerate(tiles):
-        c = (t.centroid.x, t.centroid.y)
-        if g[i].parts:
-            assets.append(Asset(f"{name}_g{i:03d}", g[i], c, 1800.0))
-        mine = range(i * SPLIT ** 2, (i + 1) * SPLIT ** 2)
-        for k in mine:
-            if near[k].parts:
-                p = parts[k].centroid
-                assets.append(Asset(f"{name}_b{k:04d}", near[k], (p.x, p.y), 1200.0, far[k], w.options.detail))
-        # the far version is the collision shape; near ones add what one can stand on
-        coll[f"{name}_c{i:03d}"] = [g[i], *(m for k in mine for m in (near[k], far[k]))]
-    extra = life.build(w, tiles, name, progress)
-    for k, mesh in enumerate(nature.far_trees(w, parts)):
-        if mesh.parts:
-            p = parts[k].centroid
-            assets.append(Asset(f"{name}_t{k:04d}", _speck(w, p), (p.x, p.y), 1800.0, mesh, FOREST))
+    stream = out / "stream"
+    clear(stream)
+    made = _built(w, out, name, progress)
+    if len(made) > 1:                                        # the traffic needs to know the whole map, but only its pavements
+        w.layers = {k: shapely.multipolygons([q for m in made for q in shapely.get_parts(shapely.get_parts(m.layers.get(k, shapely.Polygon()))) if q.geom_type == "Polygon"])
+                    for k in ("sidewalk", "drive", "parking")}
+        w.decks = bridges.decks(w)
+    save(stream, life.traffic_files(w, progress))
     progress("Drawing the town map", 0.0)
-    extra |= chart.files(w)
+    save(stream, chart.files(w))
     x0, y0, x1, y1 = chart.extent(w)
-    mats = sorted({m for a in assets for mesh in (a.mesh, a.far) if mesh for m, _ in mesh.parts if m != rooms.SOLID})
-    images = {m: w.sheets[m] if m in w.sheets else make_texture(m, climate.of(w)) for m in mats}
+    mats = sorted(set().union(*(m.materials for m in made)))
+    sheets = w.sheets if len(made) == 1 else {}
+    images = {m: sheets[m] if m in sheets else make_texture(m, climate.of(w)) for m in mats}
+    write_textures(f"{name}_tex", images, stream)
+    write_lists(name, {f"{name}_map" if len(made) == 1 else f"{m.prefix}_map": m.placed for m in made}, stream)
     progress("Writing the preview", 0.0)
-    preview.write(w, assets, images, out / "preview")
-    path = export(name, assets, coll, images, out, extra_files=extra, progress=progress)
+    preview.write(w, [out / "work" / f"{m.prefix}.preview" for m in made], images, out / "preview")
+    shutil.rmtree(out / "work", ignore_errors=True)
+    progress("Packing dlc.rpf", 0.9)
+    path = write_pack(name, stream, out)
     info = {"place": w.place, "lat": w.lat0, "lon": w.lon0, "size_m": [2 * w.half_w, 2 * w.half_h],
-            "quality": w.options.name,
+            "quality": w.options.name, "blocks": len(made), "reach": round(min(m.reach for m in made)),
             "spawn": spawn_point(w), "chart": [ORIGIN[0] + x0, ORIGIN[1] + y1, x1 - x0], "buildings": len(w.buildings),
-            "rooms": sum(len(p.rooms) for p in w.building_plans[1]), "roads": len(w.roads),
-            "triangles": sum(a.mesh.triangle_count for a in assets),
-            "far_triangles": sum((a.far or a.mesh).triangle_count for a in assets), "pack": str(path.relative_to(out)),
+            "rooms": sum(m.rooms for m in made), "roads": len(w.roads),
+            "triangles": sum(m.triangles for m in made),
+            "far_triangles": sum(m.far_triangles for m in made), "pack": str(path.relative_to(out)),
             "attribution": "Map data (c) OpenStreetMap contributors, Overture Maps Foundation (ODbL). "
                            "Elevation: Terrain Tiles (Mapzen/Tilezen; SRTM, 3DEP, GMTED2010 courtesy of USGS and others). "
                            + ("Copernicus DEM GLO-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS "
@@ -137,7 +141,7 @@ def _generate(w, out: Path, name: str, progress) -> dict:
     info["climate"] = {"zone": c.zone, "kind": c.group, "weather": c.weather, "snow": c.winter}
     if c.weather:
         info["plugin"] = info.get("plugin", []) + ["weather " + c.weather]
-    info["plugin"] = info.get("plugin", []) + rooms.lamps(w, ORIGIN) + people.lines(w, ORIGIN)
+    info["plugin"] = info.get("plugin", []) + [line for m in made for line in m.lines]
     (out / "streets.txt").write_text(routes.text(w, ORIGIN), "ascii")
     (out / "map.json").write_text(json.dumps(info, indent=2))
     progress("Done", 1.0)

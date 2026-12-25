@@ -10,6 +10,7 @@ above the map's water level after `World.z_shift` is applied, so sea level is z 
 """
 from __future__ import annotations
 
+import copy
 import dataclasses
 import io
 import math
@@ -122,6 +123,7 @@ class Options:
     plants: int = 9000
     cars: int = 300             # parking places that can hold a car
     rooms: int = 160            # places one can walk into at most, 0 for none
+    share: float = 1.0          # square kilometres these numbers have to do for; blocks of a large map get their part
     season: str = "auto"        # or "winter": snow where winters have it
 
 
@@ -156,7 +158,9 @@ class World:
         self.land = self.bed = self.water_z = None  # grids like dem: dry ground, water bed, water surface (terrain.grade)
         self.copernicus = False                 # whether that survey was used, for the credits
         self.city = None                        # (height, weight) grids: level ground of dense blocks, see _level_city
+        self.x0, self.y0, self.x1, self.y1 = -half_w, -half_h, half_w, half_h
         self.extent = box(-half_w, -half_h, half_w, half_h)
+        self.core = self.extent                 # the part of `extent` that is built, see `view`
 
     @classmethod
     def around(cls, lat: float, lon: float, width: float, height: float | None = None) -> "World":
@@ -179,8 +183,8 @@ class World:
 
     def sample(self, grid, x, y):
         n = grid.shape
-        fx = np.clip((np.asarray(x, float) + self.half_w) / self.dem_step, 0, n[1] - 1.001)
-        fy = np.clip((np.asarray(y, float) + self.half_h) / self.dem_step, 0, n[0] - 1.001)
+        fx = np.clip((np.asarray(x, float) - self.x0) / self.dem_step, 0, n[1] - 1.001)
+        fy = np.clip((np.asarray(y, float) - self.y0) / self.dem_step, 0, n[0] - 1.001)
         i, j = fy.astype(int), fx.astype(int)
         v, u = fy - i, fx - j
         return ((grid[i, j] * (1 - u) + grid[i, j + 1] * u) * (1 - v)
@@ -189,7 +193,49 @@ class World:
     def grid_points(self):
         """Coordinates (X, Y) of the elevation grid nodes."""
         ny, nx = self.dem.shape
-        return np.meshgrid(np.arange(nx) * self.dem_step - self.half_w, np.arange(ny) * self.dem_step - self.half_h)
+        return np.meshgrid(np.arange(nx) * self.dem_step + self.x0, np.arange(ny) * self.dem_step + self.y0)
+
+    def mine(self, x, y):
+        """Which points belong to `core`. Neighbouring views share no point and miss none."""
+        x, y, (x0, y0, x1, y1) = np.asarray(x, float), np.asarray(y, float), self.core.bounds
+        return (x >= x0) & (y >= y0) & ((x < x1) | (x1 >= self.x1)) & ((y < y1) | (y1 >= self.y1))
+
+    def view(self, core: Polygon, margin: float) -> "World":
+        """The part of a loaded map around `core`, in the same coordinates. Only `core` gets built; the margin is there
+        so that streets, yards and walls at its border come out as they do in the view next to it."""
+        v, step = copy.copy(self), self.dem_step
+        for name in [n for n in vars(v) if n.startswith("_") or n in ("half_w", "half_h", "bbox")]:
+            delattr(v, name)                                 # caches of the whole map, and sizes that no longer hold
+        x0, y0, x1, y1 = core.bounds
+        i0, j0 = (max(0, math.floor((a - margin - b) / step)) for a, b in ((x0, self.x0), (y0, self.y0)))
+        i1, j1 = (math.ceil((a + margin - b) / step) for a, b in ((x1, self.x0), (y1, self.y0)))
+        v.x0, v.y0 = self.x0 + i0 * step, self.y0 + j0 * step
+        v.x1, v.y1 = min(self.x0 + i1 * step, self.x1), min(self.y0 + j1 * step, self.y1)
+        v.extent, v.core, v.options, v.layers, v.strata = box(v.x0, v.y0, v.x1, v.y1), core, self.options, {}, None
+        cut = lambda g: None if g is None else g[j0:j1 + 2, i0:i1 + 2].copy()
+        v.dem, v.land, v.bed, v.water_z = map(cut, (self.dem, self.land, self.bed, self.water_z))
+        v.city = tuple(map(cut, self.city)) if self.city else self.city
+
+        def near(items, shape, reach=0.0):
+            hit = shapely.dwithin(np.array([shape(i) for i in items], object), v.extent, reach) if len(items) else ()
+            return [i for i, h in zip(items, hit) if h]
+        inside = lambda items: [i for i in items if v.x0 <= i.x <= v.x1 and v.y0 <= i.y <= v.y1]
+        v.roads = near([r for r in self.roads if len(r.line) > 1], lambda r: shapely.LineString(r.line), 30.0)
+        v.buildings = near(self.buildings, lambda b: b.poly)
+        whole = {b.parent for b in v.buildings if b.parent}
+        if whole:                                            # all parts of a building stand on the same floor
+            v.buildings = [b for b, n in zip(self.buildings, shapely.intersects(np.array([b.poly for b in self.buildings], object), v.extent)) if n or b.parent in whole]
+        v.boats, v.areas = near(self.boats, lambda b: b.poly), near(self.areas, lambda a: a.poly)
+        v.barriers, v.features, v.places = near(self.barriers, lambda b: b[0]), inside(self.features), inside(getattr(self, "places", ()))
+        v.pools = near(self.pools, lambda p: p)
+        v.water = shapely.make_valid(self.water.intersection(v.extent))
+        v.water = shapely.union_all(_polys(v.water)) if not v.water.is_empty else Polygon()
+        v.lakes = [(q, level) for p, level in self.lakes if p.intersects(v.extent) for q in _polys(p.intersection(v.extent))]
+        v.obstacles = near(getattr(self, "obstacles", ()), lambda p: p)
+        for name in ("canopy", "landcover"):
+            if getattr(self, name) is not None:
+                setattr(v, name, getattr(self, name).crop(v.x0, v.y0, v.x1, v.y1))
+        return v
 
 
 # ---------------------------------------------------------------- elevation
@@ -721,7 +767,8 @@ def finalize_heights(w: World) -> None:
 
 def load(lat: float, lon: float, size: float, cache: Path, progress=lambda *_: None, place: str = "") -> World:
     from . import nature, terrain  # need the classes above
-    w = World.around(lat, lon, size)
+    from .blocks import tidy
+    w = World.around(lat, lon, tidy(size))
     w.place = place
     load_vectors(w, cache, progress=progress)
     progress("Downloading tree heights", 0.94)

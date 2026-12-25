@@ -74,7 +74,8 @@ def design(site: Site, made: list[Plan]) -> None:
         return
     for plan in made:
         b = plan.b
-        if plan.raised or b.special or pattern("b_w_" + plan.look.wall) == "curtain" or plan.kind not in ("commercial", "civic", "apartments", "house", "office"):
+        at = b.poly.representative_point()
+        if not w.mine(at.x, at.y) or plan.raised or b.special or pattern("b_w_" + plan.look.wall) == "curtain" or plan.kind not in ("commercial", "civic", "apartments", "house", "office"):
             continue
         body = Polygon(plan.tiers[0].rings[0], plan.tiers[0].rings[1:]).buffer(-0.12)
         taken = []

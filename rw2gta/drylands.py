@@ -95,7 +95,7 @@ def life(w) -> float:
     """0 where the open land is nothing but sand and stone, 1 where plants are everywhere."""
     if getattr(w, "landcover", None) is None:
         return 0.6
-    x, y = np.meshgrid(np.arange(-w.half_w + 5, w.half_w, 10.0), np.arange(-w.half_h + 5, w.half_h, 10.0))
+    x, y = np.meshgrid(np.arange(w.x0 + 5, w.x1, 10.0), np.arange(w.y0 + 5, w.y1, 10.0))
     kind = w.landcover.value(x, y)
     green, bare = np.isin(kind, (10, 20, 30, 90)).sum(), (kind == 60).sum()
     return float(np.clip(2.2 * green / max(green + bare, 1), 0.012, 1))

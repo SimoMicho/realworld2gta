@@ -288,7 +288,7 @@ def _stain_quads(w, put, rng):
 
 def build(w, tiles, meshes) -> None:
     """Add the layers to the ground meshes."""
-    rng, tree = np.random.default_rng(zlib.crc32(f"{w.lat0:.5f},{w.lon0:.5f} decals".encode())), shapely.STRtree(tiles)
+    rng, tree = np.random.default_rng(zlib.crc32((f"{w.lat0:.5f},{w.lon0:.5f} decals" + ("" if w.core is w.extent else f" {w.x0:.0f} {w.y0:.0f}")).encode())), shapely.STRtree(tiles)
 
     def put(mat, pos, uv):
         i, t = tree.query(shapely.points(pos[..., :2].mean(1)), predicate="intersects")

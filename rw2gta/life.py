@@ -24,21 +24,40 @@ def surface_of(w):
     return lambda x, y: w.height(x, y) - CURB * shapely.contains_xy(road, np.asarray(x, float), np.asarray(y, float))
 
 
-def build(w, tiles, name: str, progress=lambda *_: None) -> dict[str, bytes]:
-    """Return extra files for the pack, by file name (.ynd, .ynv, .ymap). Positions are GTA coordinates."""
+def block(w, name: str, progress=lambda *_: None) -> dict[str, bytes]:
+    """Plants, street furniture, parked cars and grass of one block of the map, by file name."""
     from .export import ORIGIN
-    surface, graph, files = surface_of(w), traffic.Graph(w), {}
+    surface, files = surface_of(w), {}
     if not {"props", "cars"} <= DISABLED:
         progress("Planting trees and street furniture", 0.0)
-        files |= props.build(w, graph, surface, ORIGIN, name,
+        files |= props.build(w, traffic.Graph(w), surface, ORIGIN, name,
                              props="props" not in DISABLED, cars="cars" not in DISABLED)
     if "grass" not in DISABLED:
         progress("Growing grass", 0.0)
         files |= grass.build(w, surface, ORIGIN, name)
-    if "ynd" not in DISABLED:
-        progress("Building traffic paths", 0.0)
-        files |= traffic.build(w, graph, surface, ORIGIN)
-    if "ynv" not in DISABLED:
-        progress("Building navigation mesh", 0.0)
-        files |= navmesh.build(w, surface, ORIGIN)
     return files
+
+
+def walkable(w, progress=lambda *_: None):
+    """The navigation mesh of one block, a `navmesh.Part`."""
+    from .export import ORIGIN
+    if "ynv" in DISABLED:
+        return None
+    progress("Building navigation mesh", 0.0)
+    return navmesh.part(w, surface_of(w), ORIGIN)
+
+
+def traffic_files(w, progress=lambda *_: None) -> dict[str, bytes]:
+    """The paths of the cars, always for the whole map. Without the finished ground, the heights of the streets have to do."""
+    from .export import ORIGIN
+    if "ynd" in DISABLED:
+        return {}
+    progress("Building traffic paths", 0.0)
+    surface = surface_of(w) if getattr(w, "strata", True) else lambda x, y: w.sample(w.land, x, y) - CURB
+    return traffic.build(w, traffic.Graph(w), surface, ORIGIN)
+
+
+def build(w, tiles, name: str, progress=lambda *_: None) -> dict[str, bytes]:
+    """All files of a map that is a single block (.ynd, .ynv, .ymap). Positions are GTA coordinates."""
+    part = walkable(w, progress)
+    return block(w, name, progress) | traffic_files(w, progress) | (navmesh.files(part) if part else {})

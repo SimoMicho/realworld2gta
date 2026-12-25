@@ -82,7 +82,7 @@ class Graph:
     def __init__(self, w):
         self.xy: list[tuple[float, float]] = []
         self.links: list[Link] = []
-        decks = {id(d.road): d for d in getattr(getattr(w, "strata", None), "decks", ())}    # bridges that get built
+        decks = {id(d.road): d for d in getattr(getattr(w, "strata", None), "decks", None) or getattr(w, "decks", ())}    # bridges that get built
         roads = [r for r in w.roads if r.drivable and not r.tunnel and len(r.line) > 1 and (not r.bridge or id(r) in decks)]
         self.deck: dict[int, object] = {}       # nodes on a bridge
         # connectors used by several roads, or in the middle of one, become shared nodes

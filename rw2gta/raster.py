@@ -15,6 +15,7 @@ import math
 import struct
 import urllib.error
 import zlib
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -114,6 +115,13 @@ class Picture:
     def __init__(self, data, column, row):
         self.data, self.column, self.row = data, column, row        # functions of local x and of local y
 
+    def crop(self, x0, y0, x1, y1, pad=6) -> "Picture":
+        """The pixels around a part of the map; positions stay the same."""
+        a, b = np.sort(np.floor(self.row(np.array((y0, y1), float))).astype(int))
+        c, d = np.sort(np.floor(self.column(np.array((x0, x1), float))).astype(int))
+        i, j = (int(np.clip(v - pad, 0, n - 2)) for v, n in ((a, self.data.shape[0]), (c, self.data.shape[1])))
+        return Picture(self.data[i:max(b + pad, i + 2), j:max(d + pad, j + 2)].copy(), partial(_moved, self.column, j), partial(_moved, self.row, i))
+
     def value(self, x, y):
         i = np.clip(np.floor(self.row(np.asarray(y, float))).astype(int), 0, self.data.shape[0] - 1)
         j = np.clip(np.floor(self.column(np.asarray(x, float))).astype(int), 0, self.data.shape[1] - 1)
@@ -125,6 +133,19 @@ class Picture:
         i, j = r.astype(int), c.astype(int)
         v, u = r - i, c - j
         return (a[i, j] * (1 - u) + a[i, j + 1] * u) * (1 - v) + (a[i + 1, j] * (1 - u) + a[i + 1, j + 1] * u) * v
+
+
+# Positions in pixels as functions that can be sent to another process.
+def _moved(f, by, v):
+    return f(v) - by
+
+
+def _along(start, per_metre, scale, v):
+    return (start + v / per_metre) * scale
+
+
+def _mercator_row(lat0, per_degree, whole, v):
+    return (EARTH - _mercator(lat0 + v / per_degree)) / (2 * EARTH) * whole
 
 
 def _mosaic(files, px0, py0, px1, py1, width, height, cache):
@@ -158,21 +179,20 @@ def canopy(w, cache: Path) -> Picture | None:
     """Height of trees in metres, None where there is no such map."""
     from .world import M_LAT
     n, whole = 32768, 32768 * 1024
-    col = lambda x: (w.lon0 + x / w.kx + 180) / 360 * whole
-    row = lambda y: (EARTH - _mercator(w.lat0 + y / M_LAT)) / (2 * EARTH) * whole
+    col, row = partial(_along, w.lon0 + 180, w.kx, whole / 360), partial(_mercator_row, w.lat0, M_LAT, whole)
     x0, x1, y0, y1 = int(col(-w.half_w)) - 4, int(col(w.half_w)) + 5, int(row(w.half_h)) - 4, int(row(-w.half_h)) + 5
     data = _mosaic(lambda i, j: CANOPY.format(_quadkey(j, i, 10)), x0, y0, x1, y1, n, n, cache)
     if data is None:
         return None
-    return Picture(np.where(data > 90, 0, data), lambda x: col(x) - x0, lambda y: row(y) - y0)       # 255 is "unknown"
+    return Picture(np.where(data > 90, 0, data), partial(_moved, col, x0), partial(_moved, row, y0))       # 255 is "unknown"
 
 
 def _degrees(w, per: int, pad: int, across: int | None = None):
     """Window and pixel functions on a grid of `per` pixels a degree (`across` along a parallel), counted from 90 N 180 W."""
     from .world import M_LAT
-    col, row = lambda x: (w.lon0 + x / w.kx + 180) * (across or per), lambda y: (90 - w.lat0 - y / M_LAT) * per
+    col, row = partial(_along, w.lon0 + 180, w.kx, across or per), partial(_along, 90 - w.lat0, -M_LAT, per)
     x0, x1, y0, y1 = int(col(-w.half_w)) - pad, int(col(w.half_w)) + pad + 1, int(row(w.half_h)) - pad, int(row(-w.half_h)) + pad + 1
-    return (x0, y0, x1, y1), lambda x: col(x) - x0, lambda y: row(y) - y0
+    return (x0, y0, x1, y1), partial(_moved, col, x0), partial(_moved, row, y0)
 
 
 def _corner(lat: int, lon: int, digits=(2, 3)) -> tuple[str, str]:
@@ -198,4 +218,4 @@ def dem30(w, cache: Path) -> Picture | None:
     name = lambda i, j: "Copernicus_DSM_COG_10_{}_00_{}_00_DEM".format(*_corner(89 - i, j - 180))
     data = _mosaic(lambda i, j: DEM30.format(name(i, j)), x0, y0, x1, y1, wide, 3600, cache)
     # their pixels are centred on whole seconds, half a pixel off from the others
-    return None if data is None else Picture(data.astype(float), lambda x: col(x) + 0.5, lambda y: row(y) + 0.5)
+    return None if data is None else Picture(data.astype(float), partial(_moved, col, -0.5), partial(_moved, row, -0.5))

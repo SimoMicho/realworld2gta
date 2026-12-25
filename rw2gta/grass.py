@@ -48,7 +48,7 @@ def _spots(w, area, step, rng):
 
 def plant(w, surface):
     """(model, xy, z, normal, size 0-1, tone) groups of all plants, for the files and for tests."""
-    rng = np.random.default_rng(zlib.crc32(f"{w.lat0:.5f},{w.lon0:.5f} grass".encode()))
+    rng = np.random.default_rng(zlib.crc32((f"{w.lat0:.5f},{w.lon0:.5f} grass" + ("" if w.core is w.extent else f" {w.x0:.0f} {w.y0:.0f}")).encode()))
     step, out = STEP.get(w.options.name, 1.15), []
     kinds = ((LAWN, "grass", step), (WILD, "forest", step * 1.5), (WILD, "meadow", step * 1.2), (DRY, "scrub", step * 2.2), (DRY, "moss", step * 3.0),
              (WILD, "marsh", step * 1.3))
@@ -57,10 +57,10 @@ def plant(w, surface):
     if drylands.community(climate.of(w)) is not None:        # its own plants instead of green weeds
         kinds = tuple(k for k in kinds if k[1] != "scrub")
         found = drylands.small(w, rng)
-        most = MOST_PLANTS.get(w.options.name, 350_000) / 2
+        most = MOST_PLANTS.get(w.options.name, 350_000) * w.options.share / 2
         few = min(1.0, most / max(sum(map(len, found.values())), 1))
         for model, q in found.items():
-            q = q[rng.random(len(q)) < few]
+            q = q[(rng.random(len(q)) < few) & w.mine(q[:, 0], q[:, 1])]
             z = surface(q[:, 0], q[:, 1])
             dx, dy = (surface(q[:, 0] + a, q[:, 1] + b) - z for a, b in ((0.4, 0), (0, 0.4)))
             n = np.column_stack((-dx / 0.4, -dy / 0.4, np.ones(len(q))))
@@ -68,11 +68,12 @@ def plant(w, surface):
             k = np.maximum(np.abs(dx), np.abs(dy)) < 0.4
             if k.any():
                 out.append((model, q[k], z[k], n[k], rng.random(k.sum()), 1 + rng.normal(0, 0.07, k.sum())))
-    total = sum(cover(w, layer).area / apart ** 2 for _, layer, apart in kinds)
-    thin = max(1.0, math.sqrt(total / MOST_PLANTS.get(w.options.name, 350_000)))        # whole valleys of meadow get fewer blades
+    own = lambda layer: cover(w, layer) if w.core is w.extent else cover(w, layer).intersection(w.core)
+    total = sum(own(layer).area / apart ** 2 for _, layer, apart in kinds)
+    thin = max(1.0, math.sqrt(total / (MOST_PLANTS.get(w.options.name, 350_000) * w.options.share)))        # whole valleys of meadow get fewer blades
     for names, layer, apart in kinds:
         apart = apart * (thin if layer != "grass" else min(thin, 1.5))
-        area = cover(w, layer).buffer(-0.22, quad_segs=1)    # blades lean over the edge as it is
+        area = own(layer).buffer(-0.22, quad_segs=1)    # blades lean over the edge as it is
         pitches = [a.poly for a in w.areas if a.cls == "pitch"]
         if pitches:                                          # mown short, and the lines stay visible
             area = area.difference(shapely.union_all(pitches))
@@ -105,7 +106,7 @@ def build(w, surface, origin, name: str) -> dict[str, bytes]:
     c = climate.of(w)
     tint = np.array(TINT) * (np.array(c.look[0]) / climate.BASE["grass"])          # yellower where summers are dry
     for model, q, z, n, size, tone in groups:
-        key = np.floor((q + (w.half_w, w.half_h)) / TILE).astype(int)
+        key = np.floor((q - (w.x0, w.y0)) / TILE).astype(int)
         order = np.lexsort((key[:, 1], key[:, 0]))
         cut = np.flatnonzero(np.any(np.diff(key[order], axis=0) != 0, axis=1)) + 1
         for k in np.split(order, cut):

@@ -371,7 +371,7 @@ def _metres(text) -> float | None:
 
 
 def _jitter(w, step, rng):
-    xs, ys = np.arange(-w.half_w, w.half_w, step), np.arange(-w.half_h, w.half_h, step)
+    xs, ys = np.arange(w.x0, w.x1, step), np.arange(w.y0, w.y1, step)
     g = np.stack(np.meshgrid(xs, ys), -1).reshape(-1, 2)
     return g + rng.random(g.shape) * step
 
@@ -484,6 +484,7 @@ def _parking(w, rng):
                 ok = shapely.covers(inner, shapely.buffer(car, 0.8, cap_style="flat")) if car else []
                 for k in np.flatnonzero(ok & (rng.random(len(s)) < 0.45)):
                     out.append((*at[k], math.atan2(*(v * side)[::-1]) + (math.pi if rng.random() < 0.3 else 0.0)))
+    out = [c for c in out if w.mine(c[0], c[1])]
     return [out[i] for i in np.sort(rng.permutation(len(out))[:w.options.cars])]
 
 
@@ -504,7 +505,7 @@ def _finish(m: Ymap, lo, hi, reach) -> bytes:
 
 
 def place(w, graph) -> Placer:
-    rng = np.random.default_rng(jenk_hash(f"{w.lat0:.5f},{w.lon0:.5f},{w.half_w:.0f}") & 0xFFFFFFFF)
+    rng = np.random.default_rng(jenk_hash(f"{w.lat0:.5f},{w.lon0:.5f},{w.x1:.0f}" + ("" if w.core is w.extent else f",{w.y1:.0f}")) & 0xFFFFFFFF)
     pal, p = climate.palette(climate.of(w), -w.z_shift + 5.0), Placer(w)
     shops = shapely.STRtree([b.poly for b in w.buildings if b.kind in ("commercial", "office", "civic")])
 
@@ -531,6 +532,8 @@ def place(w, graph) -> Placer:
     _parks(w, p, rng)
     _green(w, p, rng, pal)
     p.cars = _parking(w, rng)
+    keep = w.mine([i[1] for i in p.items], [i[2] for i in p.items])
+    p.items = [i for i, k in zip(p.items, keep) if k]
     return p
 
 
@@ -550,7 +553,7 @@ def build(w, graph, surface, origin, name: str, props: bool = True, cars: bool =
         for i, (x, y) in enumerate(xy):
             if drop[i] > (0.7 if MODELS[p.items[i][0]].kind == "bush" else 1.1) and MODELS[p.items[i][0]].kind in ("tree", "bush"):
                 continue                    # on the edge of a wall
-            cells.setdefault((int((x + w.half_w) // CELL), int((y + w.half_h) // CELL)), []).append(i)
+            cells.setdefault((int((x - w.core.bounds[0]) // CELL), int((y - w.core.bounds[1]) // CELL)), []).append(i)
         guid = jenk_hash(name) & 0x7FFF0000
         for k, (_, members) in enumerate(sorted(cells.items())):
             m, box, reach = Ymap(name=f"{name}_props_{k:02d}"), [], 0.0
