@@ -72,7 +72,7 @@ or in the Chicago suburb, where all signs come from Overture or from the rules.
 
 ## State
 
-Version 0.6.6 (25 December 2026) on `claude/project-thread-pnsap4`: all branches combined and on `main`.
+Version 0.7.0 (24 December 2026, evening) on `claude/project-thread-pnsap4`: large maps and room to turn. `main` holds 0.6.6 until VLAD agrees.
 
 **Seen in the game** (pictures in `/mnt/project-files/shots/0.6`), always at 60 frames per second and without a crash: Kirchoff/Wilke 450 m, Chicago suburb
 600 m (summer, winter, night), Paris `48.8500 2.3535` 800 m, the Marais with 106 rooms, Zermatt, the Los Angeles freeway, Old Delhi `28.6560 77.2300` (before
@@ -83,7 +83,7 @@ windows, shops and signs, the F10 map with waypoint, route, directions, a new wa
 **Not seen in the game yet:** extra street lamps in narrow streets, date palms of oases, mapped signs in Helsinki, arctic, Shanghai,
 Istanbul, deep forests (Hallstatt `47.562 13.649`), mosques and temples, sports fields and pools close up.
 
-**Room to turn (`turns.py`, built after 0.6.6, not seen in the game):** a car turning right on Bali hit a house corner at the kerb and blocked the crossing for good.
+**Room to turn (`turns.py`, seen in the game on Bali, the old jam is gone; Old Delhi not driven yet):** a car turning right on Bali hit a house corner at the kerb and blocked the crossing for good.
 Now houses lose the corner (at most 3 m deep, 30 m2, a quarter of the house) or a strip that stands in the curve or in the lane, fences and props stay out of the curves
 (`w.turns`), and traffic leaves streets where it cannot fit (`Graph`, 0.8 m around houses). `turns.LEG` is how early a car starts to turn: estimated from that one accident, so raise it if
 cars still hit corners. Turns blocked in the calculation before and after: Bali 41 and 9, Old Delhi 41 and 4, Marais 7 and 0, Hong Kong 11 and 7; the Chicago suburb changes nothing.
@@ -127,7 +127,13 @@ a bad pair of outlines (Merzouga). F9 ends the scripts of the story and the phon
   hall; without a word in the data it guesses from the region. `streets.small_homes`: tiny buildings are homes where the map is full of them.
 - Still open here: roof colours outside the ten countries (idea: Sentinel-2, 10 m pixels), Flanders' photo terms were not read (the page did not load).
 
-## Large maps (branch `claude/project-thread-t4ethr`, not seen in the game yet)
+## Large maps (in 0.7.0, seen in the game up to 3.6 km)
+
+**Seen in the game on 24 December:** suburb 900 m, 1.8 km and 3.6 km, Paris 1.8 km. All loaded to the edges, no holes where simple models take over (still pictures; not watched
+for flicker while driving), always 60 frames per second, also in a car at up to 37 m/s. The ground carried the player at ten places spread over 3.6 km, and the F10 map worked. The game then
+used 4.4 GB of memory and 4.1 GB on the graphics card. Generation on VLAD's PC (6 cores, low priority, game menu open): 900 m 140 s, 1.8 km 234 s, 3.6 km 701 s, Paris 1.8 km 453 s.
+Not checked: people crossing seams, console windows and cancelling in the app.
+`devtools/cam.sh` moves the game's streaming focus. If it is not cleared (`31B73D1EA9F01DA2`, now in `go.sh` and `drive.sh`), collision loads only around the camera and the player falls through the ground.
 
 VLAD wants areas about as large as the map of GTA V itself. Above 800 m, `blocks.tidy` rounds the size to a multiple of 300 m and the map is
 built in squares of 600 m by several processes (`blocks.run`; `RW2GTA_WORKERS` sets how many). Up to 800 m everything runs as before, in one piece.
@@ -157,10 +163,10 @@ to be hidden. **VLAD chose that square on 25 December** (option "Square that rep
 
 **Next: hide Los Santos** while a map is installed. Original files stay untouched and removing the map brings everything back; that was promised. Nothing is built or tested yet.
 Idea: a second pack in `mods` that overrides the game's own placements (.ymap), collision (.ybn), walking mesh and path nodes with empty files of the same name, made at
-installation from the names in the player's own archives. `devtools/vanilla/map_files.py` lists them; run it on the PC first. Open: does a later pack win for .ybn as
+installation from the names in the player's own archives. `devtools/vanilla/map_files.py` listed them on 24 December: 18,813 .ymap, 13,237 .ybn, 9687 .ynv, 1027 .ynd (`/mnt/project-files/build/map_files.json`). Open: does a later pack win for .ybn as
 well, water.xml, interiors, where story mode puts the player, and `ORIGIN` (then about 1500, 1500; both grids allow about 14 km).
 
-A script that generates maps above 800 m needs `if __name__ == "__main__":`, because each new process reads it again. `TEST BUILD/run.py` on the PC has to be changed.
+A script that generates maps above 800 m needs `if __name__ == "__main__":`, because each new process reads it again.
 
 Not done: forests are only painted on the ground in the distance, stadiums and tanks are plain boxes; no lit windows there at night.
 
@@ -252,7 +258,7 @@ access for GTA, deleting files there if needed, and the GitHub repository if it 
 may test the game itself. Still ask before taking the mouse or screen, since VLAD may be using the PC.
 
 On the PC: the game folder holds the `mods` folder with the last installed map, `rw2gta.asi`, `rw2gta.txt`,
-`rw2gta_dev.asi` and `rw2gta_dev`. The project folder holds `APP 0.2` to `APP 0.5` and `APP 0.6.4`, `APP 0.6.5`, `APP 0.6.6` (current); `NEW APP`, `app`,
+`rw2gta_dev.asi` and `rw2gta_dev`. The project folder holds `APP 0.2` to `APP 0.5` and `APP 0.6.4`, `APP 0.6.5`, `APP 0.6.6`, `APP 0.7.0` (current); `NEW APP`, `app`,
 `RealWorld2GTA.zip` and `preview` are old leftovers. Maps and caches are in `%LOCALAPPDATA%\RealWorld2GTA`.
 
 ## Other open feedback and next steps
@@ -260,7 +266,7 @@ On the PC: the game folder holds the `mods` folder with the last installed map, 
 1. Ask VLAD about the unconfirmed list above, people and grass first.
 2. Large villas get flat roofs (Florida). Better roof shapes, perhaps from LiDAR where it is open data.
 3. No people, props or navmesh on bridge decks. Cars sometimes take shortcuts through courtyards.
-4. See whether large maps run well in the game ("Large maps").
+4. Narrow two-way streets on Bali still see minor accidents; a long car stopped askew in front of the house that stands in the road at 6125 -1420, others pass.
 5. A newer Overture release needs a new index (about 1 GB to download); the app ships one for a fixed release.
 6. Barber shop at game position 6136 -1454 of `48.8580 2.3580` 350 m: the second barber cuts at an empty chair, the customer beside has nobody.
 7. Boulders stay pale on red ground (Uluru); they should take the colour of the soil.

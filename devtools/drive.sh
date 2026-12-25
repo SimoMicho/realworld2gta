@@ -3,6 +3,7 @@
 # measuring the frame rate; prints position, speed and frame time every 5 seconds. See console.sh.
 here="$(dirname "$0")"
 bash "$here/console.sh" 25 <<C >/dev/null
+n 31B73D1EA9F01DA2
 n 07E5B515DB0636FC i0 i0 i0 i1 i0 i0
 n 239528EACDC3E7DE i0 i1
 n AA5F02DB48D704B9 i0
