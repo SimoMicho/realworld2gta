@@ -187,6 +187,9 @@ at about 4300 (from memory). Larger maps, up to 6 km (`blocks.LARGEST`), lie aro
   names with "ped" (sanpedro); fixed, not seen yet. Files of GTA Online are left out on purpose: they would be new names for story mode.
 - `game._water` puts a copy of common.rpf into `mods`, whose water.xml is nothing but sea at z = 0. Removing the map, or installing a small one, deletes the copy, or puts the old
   list back if another mod had its own common.rpf. Alternative without that copy: native `LOAD_GLOBAL_WATER_FILE(1)`, the sea of Cayo Perico; not tried.
+- `game._heights` writes the heights of the map into heightmap.dat, in the `mods` copies of update.rpf and common.rpf (`santos.heights`), and removing the map puts the old one back. Reason: VLAD's pictures of
+  25 December (ice cream shop near Kirchoff Road and Wilke Road) show the same wall once with all shadows and once with none, depending on the camera. The game most likely asks this file where shadows are needed, and it
+  still had the hills of Los Santos above a low map (cells of 50 m, x -4050 to 5100, y -4050 to 8400, z 0 to 816). **Not proven and not seen in the game.** It works with finished maps: install them again. If it does not help, the shader change at 300 m below was not the cause either.
 - The plugin reads the line `alone`: it holds the player in the air at the start, takes them to the map by itself, and again after a death, an arrest or a fall below z = -40. F9 leads
   to the starting point. Old trains, distant car lights and scenario people are off.
 
@@ -208,7 +211,7 @@ For more than 6 km: fewer files per block (one model of far trees per tile inste
 the game start? (2) Is Los Santos gone: models, distant models, invisible walls, lakes, street lights at night? Write down names of what is left. (3) Does the player arrive without
 pressing F9? (4) People and cars on the map? (5) After `game.uninstall`: is everything back? Then 4.5 km, then larger. `devtools/vanilla/pools.py` prints how many files the game has room for:
 compare DrawableStore, TxdStore, StaticBounds, MapDataStore and the archetypes with the counts of a large map.
-Not hidden, because no way was found yet: the names of the old districts and their gangs, sounds, scenario points (only switched off), heightmap.dat, the pause map.
+Not hidden, because no way was found yet: the names of the old districts and their gangs, sounds, scenario points (only switched off), the pause map.
 
 A script that generates maps above 800 m needs `if __name__ == "__main__":`, because each new process reads it again.
 

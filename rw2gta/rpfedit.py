@@ -42,6 +42,15 @@ class Rpf:
                 raise KeyError(path)
         return at
 
+    def files(self, at: int = 0, where: str = "") -> set[str]:
+        """Paths of all files, in small letters."""
+        _, _, first, n = self._entry(at)
+        out = set()
+        for i in range(first, first + n):
+            name, low, _, _ = self._entry(i)
+            out |= self.files(i, f"{where}{name}/") if low >> 32 == 0x7FFFFF00 else {where + name}
+        return out
+
     def read(self, path: str) -> bytes:
         name, low, size, encrypted = self._entry(self.find(path))
         stored = low >> 16 & 0xFFFFFF
