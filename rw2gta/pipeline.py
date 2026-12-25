@@ -133,7 +133,7 @@ def _generate(w, out: Path, name: str, progress) -> dict:
     info = {"place": w.place, "lat": w.lat0, "lon": w.lon0, "size_m": [2 * w.half_w, 2 * w.half_h],
             "quality": w.options.name, "blocks": len(made), "reach": round(min(m.reach for m in made)),
             "spawn": spawn_point(w), "chart": [w.origin[0] + x0, w.origin[1] + y1, x1 - x0], "buildings": len(w.buildings),
-            "alone": w.alone, "rooms": sum(m.rooms for m in made), "roads": len(w.roads),
+            "alone": w.alone, "heights": [float(w.dem.min()), float(w.dem.max()) + max((b.height for b in w.buildings), default=0.0)], "rooms": sum(m.rooms for m in made), "roads": len(w.roads),
             "triangles": sum(m.triangles for m in made),
             "far_triangles": sum(m.far_triangles for m in made), "pack": str(path.relative_to(out)),
             "attribution": "Map data (c) OpenStreetMap contributors, Overture Maps Foundation (ODbL). "

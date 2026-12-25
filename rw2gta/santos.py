@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import functools
 import lzma
+import math
 import re
 from pathlib import Path
 
@@ -111,3 +112,29 @@ def water(xml: str, side: int = 500) -> str:
     for key in ("CalmingQuads", "WaveQuads"):                # the plugin calms the sea; waves of the old coast would cross the map
         xml = re.sub(rf"(<{key}>).*?(</{key}>)", r"\1\n  \2", xml, flags=re.S)
     return xml
+
+
+def heights(data: bytes, info: dict) -> bytes:
+    """The game's coarse list of the lowest and highest point everywhere, for a map in the place of Los Santos. The game looks there for what can
+    get shadows. With the hills of Los Santos in it, all shadows of a lower map come and go with every turn of the camera."""
+    from fivefury.heightmap import build_heightmap_bytes, read_heightmap
+    if "chart" not in info:
+        return data
+    try:
+        h = read_heightmap(data)
+    except ValueError:                                       # another form: rather poor shadows than no map
+        return data
+    b, (west, north, size) = h.bounds, info["chart"]
+    low, high = info.get("heights") or (0.0, info["spawn"][2] + 120.0)         # maps made before 0.8.3 do not say
+    most = {1: 255, 2: 65535}[int(h.cell_format)]
+    code = lambda z: min(max((z - b.min_z) / (b.max_z - b.min_z), 0.0), 1.0) * most
+    wide, tall = (b.max_x - b.min_x) / h.columns, (b.max_y - b.min_y) / h.rows
+    lowest, highest = math.floor(code(low - 5)), max(1, math.ceil(code(high + 5)))
+    lows, highs = [0] * (h.columns * h.rows), [0] * (h.columns * h.rows)        # nothing: how the game writes open sea
+    for r in range(h.rows):
+        for c in range(h.columns):
+            x, y = b.min_x + c * wide, b.min_y + r * tall
+            if x + wide > west and x < west + size and y + tall > north - size and y < north:
+                lows[r * h.columns + c], highs[r * h.columns + c] = lowest, highest
+    h.minimum_cells, h.maximum_cells = lows, highs
+    return build_heightmap_bytes(h, byte_order=h.source_byte_order)
