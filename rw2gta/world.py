@@ -98,6 +98,7 @@ class Building:
     wall_seen: tuple = ()       # wall colour in a street photo
     scan: object = None         # lidar.Scan: the roof as a laser saw it
     special: str = ""           # not a building with walls and windows, see `special`
+    cut: bool = False           # lost a corner that stood in the way of turning cars, see `turns`
 
 
 @dataclasses.dataclass
@@ -231,6 +232,7 @@ class World:
         v.water = shapely.make_valid(self.water.intersection(v.extent))
         v.water = shapely.union_all(_polys(v.water)) if not v.water.is_empty else Polygon()
         v.lakes = [(q, level) for p, level in self.lakes if p.intersects(v.extent) for q in _polys(p.intersection(v.extent))]
+        v.turns = near(getattr(self, "turns", None) or [], lambda p: p)
         v.obstacles = near(getattr(self, "obstacles", ()), lambda p: p)
         for name in ("canopy", "landcover"):
             if getattr(self, name) is not None:
@@ -766,7 +768,7 @@ def finalize_heights(w: World) -> None:
 
 
 def load(lat: float, lon: float, size: float, cache: Path, progress=lambda *_: None, place: str = "") -> World:
-    from . import nature, terrain  # need the classes above
+    from . import nature, terrain, turns  # need the classes above
     from .blocks import tidy
     w = World.around(lat, lon, tidy(size))
     w.place = place
@@ -776,5 +778,6 @@ def load(lat: float, lon: float, size: float, cache: Path, progress=lambda *_: N
     progress("Downloading elevation", 0.95)
     load_dem(w, cache)
     finalize_heights(w)
+    turns.clear(w)
     terrain.grade(w)
     return w

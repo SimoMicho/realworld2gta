@@ -83,8 +83,13 @@ windows, shops and signs, the F10 map with waypoint, route, directions, a new wa
 **Not seen in the game yet:** extra street lamps in narrow streets, date palms of oases, mapped signs in Helsinki, arctic, Shanghai,
 Istanbul, deep forests (Hallstatt `47.562 13.649`), mosques and temples, sports fields and pools close up.
 
-Known weak spots: in narrow old streets a car turning right can hit the corner of a house that stands at the kerb (no pavement to cut across)
-and blocks the crossing for good. Seen on Bali at game position 6135 -1427 of `-8.5069 115.2625` 600 m. Idea: cut such corners off, or widen the turn.
+**Room to turn (`turns.py`, built after 0.6.6, not seen in the game):** a car turning right on Bali hit a house corner at the kerb and blocked the crossing for good.
+Now houses lose the corner (at most 3 m deep, 30 m2, a quarter of the house) or a strip that stands in the curve or in the lane, fences and props stay out of the curves
+(`w.turns`), and traffic leaves streets where it cannot fit (`Graph`, 0.8 m around houses). `turns.LEG` is how early a car starts to turn: estimated from that one accident, so raise it if
+cars still hit corners. Turns blocked in the calculation before and after: Bali 41 and 9, Old Delhi 41 and 4, Marais 7 and 0, Hong Kong 11 and 7; the Chicago suburb changes nothing.
+What is left would cost too much of a house. `ground.plan` was not touched. Look first at game position 6135 -1427 of `-8.5069 115.2625` 600 m, then drive around Old Delhi `28.6560 77.2300`.
+Known weak spots: turns that stay too tight, see above.
+Boulders stay pale on red ground (Uluru).
 
 **What limits the size of a map:** see "Large maps" below.
 
