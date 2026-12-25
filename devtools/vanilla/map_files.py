@@ -23,7 +23,7 @@ def walk(archive, where, depth=0):
     for e in list(archive.iter_entries()):
         name = e.name.lower()
         if name.endswith(".rpf"):
-            if depth < 4 and not any(k in name for k in SKIP):
+            if depth < 4 and ("/levels/" in f"/{e.path.lower()}" or "/levels/" in where.lower() or not any(k in name for k in SKIP)):      # sanpedro is no "ped"
                 try:
                     walk(archive.load_nested_archive(e), f"{where}/{e.path}", depth + 1)
                 except Exception as x:

@@ -194,15 +194,22 @@ def export(name: str, assets: list[Asset], collisions: dict[str, list[MeshBuilde
 MOST_BYTES, MOST_NAMES = 1 << 30, 48_000
 
 
-def write_pack(name: str, stream: Path, out: Path) -> Path:
-    """Put all files of a folder into out/dlcpacks/<name>/dlc.rpf. They are copied piece by piece, never held in memory together."""
+def _shelves(folder: Path) -> list[list[Path]]:
     shelves, size, names = [[]], 0, 0
-    for f in sorted(stream.iterdir()):
+    for f in sorted(folder.iterdir()):
         size, names = size + f.stat().st_size, names + len(f.name) + 1
         if shelves[-1] and (size > MOST_BYTES or names > MOST_NAMES):
             shelves.append([])
             size, names = f.stat().st_size, len(f.name) + 1
         shelves[-1].append(f)
+    return shelves
+
+
+def write_pack(name: str, stream: Path, out: Path, hidden: Path | None = None) -> Path:
+    """Put all files of a folder into out/dlcpacks/<name>/dlc.rpf. They are copied piece by piece, never held in memory together.
+    `hidden` is a folder of files that take the place of the game's own of the same name (santos.py). The game does that only for archives marked
+    as overlay, and among several packs the one with the lowest `order` wins: with 90 the patches of the game beat ours, with 0 ours beat them (seen in the game)."""
+    shelves = _shelves(stream) + (_shelves(hidden) if hidden else [])
     path = out / "dlcpacks" / name / "dlc.rpf"
     path.parent.mkdir(parents=True, exist_ok=True)
     need = 2.1 * sum(f.stat().st_size for s in shelves for f in s)
@@ -219,13 +226,13 @@ def write_pack(name: str, stream: Path, out: Path) -> Path:
                 inner.file_path(f.name, RpfFileSource(f, kind))
             made.append(path.with_name(f"{title}.part"))
             inner.save(made[-1])
-            pack.platform_rpf(f"levels/gta5/{title}.rpf", RpfFileSource(made[-1], RpfSourceKind.RPF7), map_data=True)
+            pack.platform_rpf(f"levels/gta5/{title}.rpf", RpfFileSource(made[-1], RpfSourceKind.RPF7), map_data=True, overlay=bool(hidden))
         pack.ityp(f"%PLATFORM%/levels/gta5/{name}_types.ityp")  # loaded for good, so no _manifest.ymf is needed
         # Registered like Rockstar's own map patches (patchday27ng, dt_additions). A pack enabled in
         # GROUP_STARTUP loads its models, but the game never adds its placements and collision to the world.
         pack.change_set(f"{name.upper()}_AUTOGEN", group="GROUP_UPDATE_STREAMING")
         pack.setup.pack_type, pack.setup.is_level_pack = "EXTRACONTENT_LEVEL_PACK", True
-        pack.setup.order = 90
+        pack.setup.order = 0 if hidden else 90
         pack.save_dlc_rpf(path)
     finally:
         for f in made:

@@ -550,7 +550,8 @@ static void stay_on_map() {
         call(0x80D9F74197EA47D9, 0);                                // SET_RANDOM_TRAINS
         call(0x736A718577F39C7D);                                   // DELETE_ALL_TRAINS
     }
-    if (!playing()) { gone = true; return; }
+    if ((*call(0xD9D2CFFF49FAB35F) & 1) || !(*call(0x5E9564D8246B909A, *call(0x4F8644AF03D0E0D6)) & 1)) gone = true;      // switched, dead or arrested
+    if (!playing()) return;                                         // a dark screen alone means nothing: go() makes one itself
     u64 ped = *call(0xD80958FC74E988A6);
     if (gone || real(call(0x3FEF770D40960D5A, ped, 1)[2]) < -40) { gone = false; go(target); }                    // fell through the ground
 }
