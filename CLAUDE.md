@@ -72,7 +72,7 @@ or in the Chicago suburb, where all signs come from Overture or from the rules.
 
 ## State
 
-Version 0.7.0 (24 December 2026, evening) on `claude/project-thread-pnsap4`: large maps and room to turn. `main` holds 0.6.6 until VLAD agrees.
+Version 0.7.0 (24 December 2026, evening) on `claude/project-thread-pnsap4`: large maps and room to turn. Also on `main`.
 
 **Seen in the game** (pictures in `/mnt/project-files/shots/0.6`), always at 60 frames per second and without a crash: Kirchoff/Wilke 450 m, Chicago suburb
 600 m (summer, winter, night), Paris `48.8500 2.3535` 800 m, the Marais with 106 rooms, Zermatt, the Los Angeles freeway, Old Delhi `28.6560 77.2300` (before
