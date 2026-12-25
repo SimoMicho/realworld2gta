@@ -50,6 +50,13 @@ How it fits together:
 - `lanes.py` turns tags into a `Layout` for every road, `roads.py` paints it, `traffic.py` gives it to the cars.
 - `junctions.py` decides lights and stop signs: mapped ones where they are mapped, a regional habit only elsewhere.
 - `signs.py` makes our own signs (speed, give way, no entry, one way, crossing, street names); they have no collision.
+- Street names hang on the traffic lights (`signs._hang`, since 25 December, not seen in the game): each light shows the street that is coming up, 2.4 m wide.
+  Poles with names stand only where there are no lights, one per crossing. `props.lights` places the lights before the signs for that. `signs.ARM` (5.35 m, upper edge) was
+  estimated from one screenshot: if plates float below the arm or cut through it, measure `prop_traffic_01a` and `01d` (`devtools/vanilla/model_sizes.py`).
+- `junctions._groups`: divided streets make two or four places in the map that are one crossing for a driver (`Junction.group`, `Arm.inner`). `middles` paves the square
+  between four carriageways: it used to become a round slab of sidewalk (Arlington Heights Road and Central Road, `42.0665 -87.9799`), with stop lines around it.
+- Letters: the font inside Pillow has no ß, Cyrillic or Greek, so whole countries had no name signs. `assets/fonts` holds Overpass and Noto Sans (OFL); other scripts show
+  the English name from the data, or no sign. Chart and shop signs still use Pillow's font.
 - `devtools/checks/plan.py` draws a plan from above in seconds. Use it on many countries before generating anything.
 
 To check in the game, with places that show it:

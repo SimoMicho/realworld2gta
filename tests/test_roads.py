@@ -294,6 +294,62 @@ def test_room_to_turn():
     assert g.links and not any(-59 < g.xy[i][0] < -41 for l in g.links for i in (l.a, l.b))      # nobody drives through it
 
 
+def _divided(size=14.0):
+    """Two divided streets that cross: four places in the map where the driver sees one crossing."""
+    w, h = crossing(), size / 2
+    halves = [("e", [(-200, -h), (-h, -h), (h, -h), (200, -h)], "Main Street"), ("w", [(200, h), (h, h), (-h, h), (-200, h)], "Main Street"),
+              ("n", [(h, -200), (h, -h), (h, h), (h, 200)], "Oak Avenue"), ("s", [(-h, 200), (-h, h), (-h, -h), (-h, -200)], "Oak Avenue")]
+    at = {(-h, -h): "a", (h, -h): "b", (h, h): "c", (-h, h): "d"}
+    w.roads = [Road(k, np.array(line, float), "secondary", 7.0, 2, True, name,
+                    connectors=[(at.get(p, f"{k}{i}"), float(np.hypot(*np.subtract(p, line[0])) / 400)) for i, p in enumerate(line)]) for k, line, name in halves]
+    w.buildings, w.features = [], [Feature(x, y, "traffic_signals") for x, y in at]
+    lanes.assign(w)
+    return w
+
+
+def test_divided_streets_cross():
+    w = planned(_divided())
+    found = junctions.find(w)
+    assert len(found) == 4 and len({j.group for j in found}) == 1 and all(j.signals for j in found)
+    assert shapely.box(-7, -7, 7, 7).within(w.layers["road"].buffer(0.01))                 # no island in the middle
+    paint, _ = roads.markings(w, w.layers["road"])
+    assert paint["mark_white"].intersection(shapely.box(-3.4, -10, 3.4, 10)).area < 0.1      # and nobody has to stop there
+    hung = signs.hung(w)
+    assert len(hung) == 4 and all(names == ["Oak Avenue" if abs(t[0]) > 0.5 else "Main Street"] for _, _, t, names in hung)
+    assert not [s for s in signs.plan(w) if isinstance(s[3], tuple)]                        # no poles with names any more
+    w = _divided()
+    w.features = []
+    assert len({s[:2] for s in signs.plan(planned(w)) if isinstance(s[3], tuple)}) == 1      # one pole for all four
+
+
+def test_roundabout_keeps_its_island():
+    w = _divided()
+    for r in w.roads:
+        r.tags["junction"] = "roundabout"
+    assert not junctions.middles(w)
+
+
+def test_names_hang_on_lights():
+    w = planned(crossing(features=[Feature(0, 0, "traffic_signals")]))
+    meshes = [mesh.MeshBuilder() for _ in pipeline.tiles_for(w)]
+    signs.build(w, pipeline.tiles_for(w), meshes)
+    lights = [i for i in props.place(w, traffic.Graph(w)).items if props.MODELS[i[0]].kind == "signal"]
+    names = [s for s in w.signs if isinstance(s[2], tuple)]
+    assert len(lights) == 4 and {s[:2] for s in names} == {i[1:3] for i in lights} and "names0" in w.sheets
+    for m in meshes:
+        for (kind, _), items in m.parts.items():
+            if kind == "names0":
+                z = np.concatenate([np.asarray(pos) for pos, *_ in items])[:, 2]
+                assert z.min() > 8 + 4.5 and z.max() < 8 + 5.6                              # over the lorries, under the arm
+
+
+def test_letters():
+    assert signs._plate("South Arlington Heights Road", "us") == "S Arlington Heights Rd"
+    for name in ("Straße des 17. Juni", "Улица Пушкина", "Λεωφόρος Αθηνών", "Đường Nguyễn Huệ", "Łódzka"):
+        assert signs._plate(name, "") == name
+    assert signs._plate("宮益坂", "", "Miyamasu-zaka Avenue") == "Miyamasu-zaka Avenue" and signs._plate("宮益坂", "") is None
+
+
 if __name__ == "__main__":
     for name, test in list(globals().items()):
         if name.startswith("test_"):

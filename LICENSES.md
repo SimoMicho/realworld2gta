@@ -10,6 +10,7 @@
 | Pillow | MIT-CMU |
 | trimesh | MIT |
 | lazrs | MIT |
+| Overpass Bold and Noto Sans Bold (fonts, fewer letters) | SIL Open Font License 1.1, `rw2gta/assets/fonts/OFL.txt` |
 | Leaflet | BSD 2-Clause, `rw2gta/app/web/leaflet-LICENSE.txt` |
 
 The licence texts of the Python packages are in `python/Lib/site-packages/*.dist-info`.

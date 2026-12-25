@@ -261,8 +261,17 @@ def _streets(w, p, rng, pal, busy):
                 p.add(tree, x, y, chance[k, 0] * 6.283, 0.75 + 0.3 * chance[k, 1], room=3.5, same=10.0)
 
 
-def _junctions(p, w):
-    """Lights and stop signs at the junctions. North America hangs its lights beyond a crossing, elsewhere they stand at the stop line."""
+def lights(w):
+    """Traffic lights are placed before anything else, so that street names can hang on them. Sets `w.lights`: [(x, y, direction of
+    the traffic, names of the streets it comes to, junction or None)]."""
+    if getattr(w, "lights", None) is None:
+        w.lights, w.placer = [], Placer(w)
+        _lights(w.placer, w)
+    return w.lights
+
+
+def _lights(p, w):
+    """Traffic lights. North America hangs its lights beyond a crossing, elsewhere they stand at the stop line."""
     found, beyond = junctions.find(w), -170 < w.lon0 < -52
 
     def corner(at, step):
@@ -270,9 +279,10 @@ def _junctions(p, w):
         pts = at + step * np.arange(0.0, 9.0, 0.4)[:, None]
         return pts[p.clear(pts, wall=0.4, road=0.4)][:8]
 
-    def put(model, at, step, travel, same):
+    def put(model, at, step, travel, same, j=None, names=()):
         for q in corner(at, step / max(np.hypot(*step), 1e-6)):
             if p.add(model, *map(float, q), math.atan2(travel[1], travel[0]) - math.pi / 2, room=0.9, same=same):
+                w.lights.append((float(q[0]), float(q[1]), travel, names, j))
                 break
 
     lit = [j for j in found if j.signals]
@@ -285,12 +295,14 @@ def _junctions(p, w):
                 continue                               # between the halves of a divided street
             model = "prop_traffic_01a" if a.road.width > 9 else "prop_traffic_01d"
             edge = junctions.trim(a, j)
+            names = [o.road.name for k in lit if k.group == j.group for o in k.arms if abs(o.direction @ travel) < 0.87]
+            names = [n for n in dict.fromkeys(names) if n and n != a.road.name]
             if beyond:
                 depth = max([v @ travel for v in near if abs(v @ right) < 14] or [0.0])
                 across = max([o.road.width for o in j.arms if abs(o.direction @ travel) < 0.7] or [6.0]) / 2
-                put(model, j.point + travel * (max(depth, 0.0) + across) + right * a.road.width / 2, travel + right, travel, 1.5)
+                put(model, j.point + travel * (max(depth, 0.0) + across) + right * a.road.width / 2, travel + right, travel, 1.5, j, names)
             elif a.free > edge:
-                put(model, j.point - travel * (edge + 0.5) + right * (a.road.width / 2 + 0.5), right, travel, 1.5)
+                put(model, j.point - travel * (edge + 0.5) + right * (a.road.width / 2 + 0.5), right, travel, 1.5, j, names)
     for r, at, travel in w.midblock:                   # lights for people crossing between junctions
         line = shapely.LineString(r.line)
         q, o = (np.array(line.interpolate(float(np.clip(at + d, 0, line.length))).coords[0]) for d in (-1, 1))
@@ -299,7 +311,17 @@ def _junctions(p, w):
             if travel is None or t @ travel > 0:
                 right = np.array((t[1], -t[0]))
                 put("prop_traffic_01a" if r.width > 9 else "prop_traffic_01d", (q + o) / 2 + t * 2.0 + right * (r.width / 2 + 0.5), right, t, 1.5)
-    for j in found:
+
+
+def _stops(p, w):
+    """Stop signs at the junctions."""
+    def put(at, step, travel):
+        pts = at + step / max(np.hypot(*step), 1e-6) * np.arange(0.0, 9.0, 0.4)[:, None]
+        for q in pts[p.clear(pts, wall=0.4, road=0.4)][:8]:
+            if p.add("prop_sign_road_01a", *map(float, q), math.atan2(travel[1], travel[0]) - math.pi / 2, room=0.9, same=3.0):
+                break
+
+    for j in junctions.find(w):
         for a in j.arms:
             if j.signals or a.control != "stop" or not a.inbound:
                 continue
@@ -308,11 +330,11 @@ def _junctions(p, w):
             line = shapely.LineString(a.road.line)
             q = np.array(line.interpolate(float(np.clip(a.at + a.way * back, 0, line.length))).coords[0])
             right = np.array((travel[1], -travel[0]))
-            put("prop_sign_road_01a", q + right * (a.road.width / 2 + 0.6), right, travel, 3.0)
+            put(q + right * (a.road.width / 2 + 0.6), right, travel)
     for r, at, travel, kind in w.exits:
         if kind == "stop":
             right = np.array((travel[1], -travel[0]))
-            put("prop_sign_road_01a", np.array(shapely.LineString(r.line).interpolate(at).coords[0]) + right * (r.width / 2 + 0.6), right, travel, 3.0)
+            put(np.array(shapely.LineString(r.line).interpolate(at).coords[0]) + right * (r.width / 2 + 0.6), right, travel)
 
 
 MAPPED = {"fire_hydrant": "prop_fire_hydrant_1", "bench": "prop_bench_01a", "waste_basket": "prop_bin_05a",
@@ -507,7 +529,9 @@ def _finish(m: Ymap, lo, hi, reach) -> bytes:
 
 def place(w, graph) -> Placer:
     rng = np.random.default_rng(jenk_hash(f"{w.lat0:.5f},{w.lon0:.5f},{w.x1:.0f}" + ("" if w.core is w.extent else f",{w.y1:.0f}")) & 0xFFFFFFFF)
-    pal, p = climate.palette(climate.of(w), -w.z_shift + 5.0), Placer(w)
+    lights(w)
+    pal, p = climate.palette(climate.of(w), -w.z_shift + 5.0), w.placer
+    w.lights = w.placer = None                               # it gets filled now
     shops = shapely.STRtree([b.poly for b in w.buildings if b.kind in ("commercial", "office", "civic")])
 
     def busy(xy):
@@ -518,7 +542,7 @@ def place(w, graph) -> Placer:
 
     for x, y in getattr(w, "poles", ()):                     # signs of our own stand there already
         p.grid.setdefault((int(x // 10), int(y // 10)), []).append((x, y, 0.8, "sign"))
-    _junctions(p, w)
+    _stops(p, w)
     for model, x, y, yaw in getattr(w, "pumps", ()):          # gas pumps stand on their islands, whatever is around
         p.items.append((model, x, y, yaw, 1.0))
         p.grid.setdefault((int(x // 10), int(y // 10)), []).append((x, y, 2.0, "pump"))

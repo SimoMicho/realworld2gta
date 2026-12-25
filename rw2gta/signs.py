@@ -5,7 +5,10 @@ collides with them, so nobody gets stuck on a pole. Stop signs and lights are th
 """
 from __future__ import annotations
 
+import functools
 import math
+import unicodedata
+from pathlib import Path
 
 import numpy as np
 import shapely
@@ -19,6 +22,8 @@ SHEET, CELL, ROW, COLS = 1024, 128, 40, 4
 SYMBOLS = 3                  # rows of symbols at the top of the first sheet
 POLE = 0.035
 BLADE = (1.25, 0.195)        # size of a street name plate
+HUNG = (2.4, 0.375)          # the same on a traffic light, to be read from a car
+ARM = 5.35                   # upper edge of those: just under the arm of the game's light, which was measured on a picture (about 5.8 m at the pole)
 WHITE, RED, BLACK, BLUE, GREEN, YELLOW = (240, 240, 236), (176, 24, 30), (22, 22, 22), (20, 66, 150), (0, 96, 60), (240, 184, 20)
 
 
@@ -39,19 +44,35 @@ def keeps_left(w) -> bool:
 
 # ---------------------------------------------------------------- pictures
 
-def _font(size):
-    return ImageFont.load_default(size)
+FONTS = [Path(__file__).with_name("assets") / "fonts" / f for f in ("overpass-bold.ttf", "noto-sans-bold.ttf")]     # drawn after road signs; more letters
+
+
+@functools.lru_cache(256)
+def _font(size, which=0):
+    return ImageFont.truetype(FONTS[which], size)
+
+
+@functools.lru_cache(4096)
+def _writes(text) -> int | None:
+    """Number of the font that has all letters of a text, or None."""
+    for k in range(len(FONTS)):
+        font = _font(24, k)
+        blank = bytes(font.getmask("\uffff"))
+        if all(bytes(font.getmask(c)) not in (blank, b"") for c in set(text) - {" "}):
+            return k
+    return None
 
 
 def _text(d, box, text, colour, size):
     """Centred text, shrunk to fit."""
     x0, y0, x1, y1 = box
+    which = _writes(text) or 0
     while size > 6:
-        a, b, c, e = d.textbbox((0, 0), text, font=_font(size))
+        a, b, c, e = d.textbbox((0, 0), text, font=_font(size, which))
         if c - a <= x1 - x0 and e - b <= y1 - y0:
             break
         size -= 1
-    d.text(((x0 + x1 - a - c) / 2, (y0 + y1 - b - e) / 2), text, colour, font=_font(size), stroke_width=1 if size > 24 else 0)
+    d.text(((x0 + x1 - a - c) / 2, (y0 + y1 - b - e) / 2), text, colour, font=_font(size, which))
 
 
 def _symbol(kind: str) -> Image.Image:
@@ -114,24 +135,30 @@ SHORT = {"Street": "St", "Avenue": "Ave", "Road": "Rd", "Drive": "Dr", "Boulevar
          "Highway": "Hwy", "Terrace": "Ter", "Circle": "Cir", "North": "N", "South": "S", "East": "E", "West": "W"}
 
 
-def _plate(name: str, land: str) -> str | None:
-    """Text on a street name plate, or None if the built-in font cannot write it."""
+def _plate(name: str, land: str, english: str = "") -> str | None:
+    """Text on a street name plate. Scripts the fonts do not have are replaced by the English name, None if there is none."""
+    name = unicodedata.normalize("NFC", name)
+    if _writes(name) is None:
+        name = unicodedata.normalize("NFC", english)
+        if not name or _writes(name) is None:
+            return None
     if land in ("us", "ca"):
         name = " ".join(SHORT.get(t, t) for t in name.split())
-    font = _font(24)
-    blank = font.getmask("\uffff").getbbox(), bytes(font.getmask("\uffff"))
-    for c in set(name) - {" "}:
-        m = font.getmask(c)
-        if m.getbbox() is None or (m.getbbox(), bytes(m)) == blank:
-            return None
-    return name
+    return name or None
+
+
+def _english(w) -> dict[str, str]:
+    return {r.name: r.tags["name:en"] for r in w.roads if r.name and r.tags.get("name:en")}
 
 
 class Sheets:
     """Pictures of a map's signs side by side on as few textures as possible."""
 
-    def __init__(self, land):
+    def __init__(self, land, english):
+        self.english = english                               # {name of a street: the same in English}
         self.land, self.images, self.cells = land, [], {}
+        self.large = []                                      # sheets of the names on traffic lights
+        self.hung = 0
         self.symbols = self.names = 0
 
     def _page(self, i):
@@ -151,10 +178,36 @@ class Sheets:
             self.cells[kind] = "signs0", (x + 1) / SHEET, (y + 1) / SHEET, (x + CELL - 1) / SHEET, (y + CELL - 1) / SHEET
         return self.cells[kind]
 
+    def _draw(self, label, wide, high):
+        k = high / ROW
+        im = Image.new("RGB", (wide * 4, high * 4), GREEN if self.land in ("us", "ca") else BLUE)
+        d = ImageDraw.Draw(im)
+        d.rectangle((10 * k, 10 * k, wide * 4 - 10 * k - 1, high * 4 - 10 * k - 1), None, WHITE, int(5 * k))
+        _text(d, (36 * k, 20 * k, wide * 4 - 36 * k, high * 4 - 20 * k), label, WHITE, int(100 * k))
+        return im.resize((wide, high), Image.LANCZOS)
+
+    def big(self, text):
+        """A name twice as sharp, for traffic lights."""
+        key = "big", text
+        if key not in self.cells:
+            label = _plate(text, self.land, self.english.get(text, ""))
+            wide, high = SHEET // 2, ROW * 2
+            page, k = divmod(self.hung, 2 * (SHEET // high))
+            if label is None or page > 2:
+                self.cells[key] = None
+                return None
+            self.hung += 1
+            if page == len(self.large):
+                self.large.append(Image.new("RGB", (SHEET, SHEET), GREEN if self.land in ("us", "ca") else BLUE))
+            x, y = k % 2 * wide, k // 2 * high
+            self.large[page].paste(self._draw(label, wide, high), (x, y))
+            self.cells[key] = f"names{page}", (x + 0.5) / SHEET, (y + 0.5) / SHEET, (x + wide - 0.5) / SHEET, (y + high - 0.5) / SHEET
+        return self.cells[key]
+
     def name(self, text):
         key = "name", text
         if key not in self.cells:
-            label = _plate(text, self.land)
+            label = _plate(text, self.land, self.english.get(text, ""))
             if label is None:
                 self.cells[key] = None
                 return None
@@ -167,11 +220,7 @@ class Sheets:
             self.names += 1
             x, y = k % COLS * (SHEET // COLS), k // COLS * ROW + (top if page == 0 else 0)
             wide = SHEET // COLS
-            im = Image.new("RGB", (wide * 4, ROW * 4), GREEN if self.land in ("us", "ca") else BLUE)
-            d = ImageDraw.Draw(im)
-            d.rectangle((10, 10, wide * 4 - 11, ROW * 4 - 11), None, WHITE, 5)
-            _text(d, (36, 20, wide * 4 - 36, ROW * 4 - 20), label, WHITE, 100)
-            self._page(page).paste(im.resize((wide, ROW), Image.LANCZOS), (x, y))
+            self._page(page).paste(self._draw(label, wide, ROW), (x, y))
             self.cells[key] = f"signs{page}", (x + 0.5) / SHEET, (y + 0.5) / SHEET, (x + wide - 0.5) / SHEET, (y + ROW - 0.5) / SHEET
         return self.cells[key]
 
@@ -182,12 +231,14 @@ class Ground:
     """Finds dry spots beside the carriageway."""
 
     def __init__(self, w):
+        from . import props
         from .traffic import cover
         self.w = w
         self.road = cover(w, "road", "parking", "lot", "drive", "zebra", "mark_white", "mark_yellow")
         self.near = self.road.buffer(0.35, quad_segs=2)
         self.area = w.extent.buffer(-1).difference(w.water.buffer(0.5))
         self.walls = shapely.STRtree([b.poly for b in w.buildings])
+        self.lights = np.array([l[:2] for l in props.lights(w)]).reshape(-1, 2)
         for g in (self.near, self.area):
             shapely.prepare(g)
 
@@ -196,7 +247,8 @@ class Ground:
         for d in np.arange(0.0, 3.6, 0.3):
             q = at + step * d
             if shapely.contains_xy(self.area, *q) and not shapely.contains_xy(self.near, *q) \
-                    and not len(self.walls.query(shapely.Point(q), predicate="dwithin", distance=0.45)):
+                    and not len(self.walls.query(shapely.Point(q), predicate="dwithin", distance=0.45)) \
+                    and not (np.hypot(*(self.lights - q).T) < 0.8).any():
                 return q
         return None
 
@@ -287,12 +339,7 @@ def plan(w) -> list[tuple]:
                             got = spot(r, a.at + a.way * (edge + 0.8), a.way, ground, left=c > 0)
                             if got:
                                 put(got[0], "one_way_r" if c < 0 else "one_way_l", o.direction, 2.3)
-        names = {}
-        for a in j.arms:
-            if a.road.name:
-                names.setdefault(a.road.name, a.direction)
-        if len(names) > 1:
-            _names(j, names, ground, put)
+    _name_posts(w, found, ground, put)
     for k, at in getattr(w, "zebras", ()):                   # painted crossings without lights
         r = w.roads[k]
         if MAIN[r.cls] >= 2 and not any(j.signals and np.hypot(*(j.point - _point(r, at))) < 32 for j in found):
@@ -359,26 +406,50 @@ def _paired(w) -> set[int]:
     return out
 
 
-def _names(j, names, ground, put) -> None:
-    """Plates of two streets on one pole in the widest corner."""
-    turn = sorted((math.atan2(*a.direction[::-1]), a) for a in j.arms)
-    gaps = [((turn[(i + 1) % len(turn)][0] - t) % (2 * math.pi), t, a, turn[(i + 1) % len(turn)][1]) for i, (t, a) in enumerate(turn)]
-    corner = [g for g in gaps if 0.5 < g[0] < 2.6 and g[2].road.name != g[3].road.name] or [g for g in gaps if 0.5 < g[0] < 2.6]
-    if not corner:
-        return
-    gap, t, a, b = min(corner, key=lambda g: abs(g[0] - math.pi / 2))
-    d = np.array((math.cos(t + gap / 2), math.sin(t + gap / 2)))
-    start = (a.road.width + b.road.width) / 4 / max(math.sin(gap / 2), 0.35)
-    for more in np.arange(0.5, 9.0, 1.0):
-        q = ground.beside(j.point + d * (start + more), d)
-        if q is not None:
-            break
-    else:
-        return
-    first = [a.road.name, b.road.name, *names]
-    for i, name in enumerate(list(dict.fromkeys(n for n in first if n))[:2]):
-        u = names[name]
-        put(q, ("name", name), np.array((-u[1], u[0])), 2.75 + 0.25 * i)
+def hung(w) -> list[tuple]:
+    """Street names on traffic lights: (x, y, direction of the traffic, names). A driver reads the street that is coming up."""
+    from . import props
+    return [(x, y, travel, names[:2]) for x, y, travel, names, _ in props.lights(w) if names]
+
+
+def _name_posts(w, found, ground, put) -> None:
+    """One pole with the names at every crossing where they do not hang on the lights."""
+    from . import props
+    land, english = country(w), _english(w)
+    done = {j.group for _, _, _, names, j in props.lights(w) if any(_plate(n, land, english.get(n, "")) for n in names[:2])}
+    groups: dict[int, list] = {}
+    for j in found:
+        if j.group not in done:
+            groups.setdefault(j.group, []).append(j)
+    for all_ in groups.values():
+        names = {}
+        for j in all_:
+            for a in j.arms:
+                if a.road.name:
+                    names.setdefault(a.road.name, a.direction)
+        if len(names) > 1:
+            for _, j, d, start, first in sorted((c for j in all_ for c in _corners(j)), key=lambda c: c[0]):
+                q = next((q for more in np.arange(0.5, 9.0, 1.0) if (q := ground.beside(j.point + d * (start + more), d)) is not None), None)
+                if q is None:
+                    continue
+                for i, name in enumerate(list(dict.fromkeys(n for n in [*first, *names] if n))[:2]):
+                    u = names[name]
+                    put(q, ("name", name), np.array((-u[1], u[0])), 2.75 + 0.25 * i)
+                break
+
+
+def _corners(j) -> list[tuple]:
+    """Corners of a crossing where names can stand, as (how bad, junction, direction, distance, names beside it). Never between two halves."""
+    turn = sorted(((math.atan2(*a.direction[::-1]), a) for a in j.arms), key=lambda t: t[0])
+    out = []
+    for i, (t, a) in enumerate(turn):
+        u, b = turn[(i + 1) % len(turn)]
+        gap = (u - t) % (2 * math.pi)
+        if 0.5 < gap < 2.6 and not a.inner and not b.inner:
+            d = np.array((math.cos(t + gap / 2), math.sin(t + gap / 2)))
+            start = (a.road.width + b.road.width) / 4 / max(math.sin(gap / 2), 0.35)
+            out.append((abs(gap - math.pi / 2) + 2 * (a.road.name == b.road.name), j, d, start, (a.road.name, b.road.name)))
+    return out
 
 
 def _apart(signs, room=1.1):
@@ -426,7 +497,7 @@ def _fan(mb, mat, pts, uv, normal):
 
 def build(w, tiles, meshes) -> None:
     """Add all signs to the ground meshes. Sets `w.sheets` {texture name: picture} and `w.poles`."""
-    sheets, tree = Sheets(country(w)), shapely.STRtree(tiles)
+    sheets, tree = Sheets(country(w), _english(w)), shapely.STRtree(tiles)
     w.poles, w.signs, tops = [], [], {}
     for x, y, high, what, face in plan(w):
         named = isinstance(what, tuple)
@@ -446,21 +517,58 @@ def build(w, tiles, meshes) -> None:
             across, down = (shape[:, 0] - 0.5) * size, shape[:, 1] * size
         top = z + high + (BLADE[1] if named else size)
         uv = np.column_stack((u0 + shape[:, 0] * (u1 - u0), v0 + shape[:, 1] * (v1 - v0)))
-        off = 0.0 if named else POLE + 0.01
+        off = 0.012 if named else POLE + 0.01
         pts = np.column_stack((x + right[0] * across + f[0] * off, y + right[1] * across + f[1] * off, top - down))
         front = np.array((*f, 0.0))
         _fan(mb, tex, pts, uv, front)
         if named:                                            # the same from behind
             uv = np.column_stack((u1 - shape[:, 0] * (u1 - u0), uv[:, 1]))
-            _fan(mb, tex, pts - front * 0.02, uv, -front)
+            _fan(mb, tex, pts - front * 0.024, uv, -front)
         else:
             _fan(mb, "steel", pts - front * 0.02, uv, -front)
         key = round(x, 2), round(y, 2)
-        tops[key] = home[0], z, max(top - 0.03, tops.get(key, (0, 0, 0))[2])
+        _, _, pole, rod = tops.get(key, (0, 0, 1e9, 0.0) if named else (0, 0, 0.0, 0.0))
+        if named:                                            # the pole ends under the plates, or it would hide the text
+            pole, rod = min(pole, top - BLADE[1] + 0.02), max(rod, top - 0.03)
+        else:
+            pole = max(pole, top - 0.03) if pole < 1e9 else top - 0.03
+        tops[key] = home[0], z, pole, rod
         w.signs.append((x, y, what))
-    for (x, y), (t, z, top) in tops.items():
+    for (x, y), (t, z, pole, rod) in tops.items():
         w.poles.append((x, y))
-        c = [(x + a * POLE, y + b * POLE) for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
-        for p, q in zip(c, c[1:] + c[:1]):
-            meshes[t].quad("steel", (*p, z - 0.3), (*q, z - 0.3), (*q, top), (*p, top), (0, 0), (0.05, (top - z) / 2), collide=None)
-    w.sheets = {f"signs{i}": np.asarray(im) for i, im in enumerate(sheets.images)}
+        _bar(meshes[t], (x, y), z - 0.3, pole, POLE)
+        if rod > pole:
+            _bar(meshes[t], (x, y), pole, rod, 0.008)
+    for x, y, travel, names in hung(w):
+        home = tree.query(shapely.Point(x, y), predicate="intersects")
+        if len(home):
+            _hang(w, sheets, meshes[home[0]], x, y, travel, names)
+    w.sheets = {f"{kind}{i}": np.asarray(im) for kind, ims in (("signs", sheets.images), ("names", sheets.large)) for i, im in enumerate(ims)}
+
+
+def _bar(mb, at, low, high, half) -> None:
+    c = [(at[0] + a * half, at[1] + b * half) for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+    for p, q in zip(c, c[1:] + c[:1]):
+        mb.quad("steel", (*p, low), (*q, low), (*q, high), (*p, high), (0, 0), (0.05, (high - low) / 2), collide=None)
+
+
+def _hang(w, sheets, mb, x, y, travel, names) -> None:
+    """Large plates under the arm of a traffic light, held by two brackets on its pole, readable from both sides."""
+    travel = np.asarray(travel, float) / np.hypot(*travel)
+    left, top = np.array((-travel[1], travel[0])), float(w.surface(x, y)) + ARM
+    for name in names:
+        cell = sheets.big(name)
+        if cell is None:
+            continue
+        tex, u0, v0, u1, v1 = cell
+        point = lambda s, z, off: (x + left[0] * s + travel[0] * off, y + left[1] * s + travel[1] * off, z)
+        far, near, low = 0.3 + HUNG[0], 0.3, top - HUNG[1]
+        for off, a, b, face in ((-0.02, far, near, -travel), (0.02, near, far, travel)):       # a: left edge for the reader
+            _fan(mb, tex, np.array((point(a, top, off), point(b, top, off), point(b, low, off), point(a, low, off))),
+                 np.array(((u0, v0), (u1, v0), (u1, v1), (u0, v1))), np.array((*face, 0.0)))
+        for z in (top - 0.07, low + 0.03):
+            for off, face in ((-0.015, -travel), (0.015, travel)):
+                _fan(mb, "steel", np.array((point(0.0, z + 0.04, off), point(near + 0.05, z + 0.04, off), point(near + 0.05, z, off), point(0.0, z, off))),
+                     np.zeros((4, 2)), np.array((*face, 0.0)))
+        w.signs.append((x, y, ("name", name)))
+        top = low - 0.06
