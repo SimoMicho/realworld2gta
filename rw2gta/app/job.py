@@ -20,6 +20,8 @@ def main() -> None:
         if message != last[0]:
             last[0] = message
             say(step=message)
+        if message.startswith("Building the map in"):
+            say(share=round(fraction, 3))
 
     try:
         progress("Starting")

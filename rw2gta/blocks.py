@@ -33,6 +33,7 @@ WHOLE = 800.0         # maps up to this size are built in one piece
 UNIT = 300.0          # larger ones have sides that are a multiple of this
 SIDE = 600.0
 MARGIN = 75.0
+LARGEST = 3600.0      # room in the sea east of Los Santos, inside the game's grid for traffic
 DISTANT = 1500.0      # from this size on, far blocks are drawn as simple models
 WEIGHT = 130.0        # megabytes of models to keep loaded around the player
 LAMPS = 250           # the plugin holds 256 lamps
@@ -74,7 +75,7 @@ def cores(w) -> list:
     """The squares a map is built in."""
     if max(w.x1 - w.x0, w.y1 - w.y0) <= WHOLE:
         return [w.extent]
-    cuts = lambda a, b: [*np.arange(a, b - SIDE / 2 + 1, SIDE)[:max(1, math.floor((b - a) / SIDE + 0.01))], b]
+    cuts = lambda a, b: [*np.arange(a, b - 1, SIDE).tolist(), b]
     xs, ys = cuts(w.x0, w.x1), cuts(w.y0, w.y1)
     return [box(a, b, c, d) for b, d in zip(ys, ys[1:]) for a, c in zip(xs, xs[1:])]
 
@@ -228,9 +229,9 @@ def _memory() -> float:
 
 
 def workers(jobs: int) -> int:
-    """Processes to use: one core stays free for the person at the computer, and each gets two gigabytes."""
+    """Processes to use: one core stays free for the person at the computer, and each gets two and a half gigabytes: Paris takes two."""
     told = os.environ.get("RW2GTA_WORKERS")
-    return int(told) if told else max(1, min(jobs, (os.cpu_count() or 2) - 1, 16, int(_memory() / 2.0)))
+    return int(told) if told else max(1, min(jobs, (os.cpu_count() or 2) - 1, 16, int(_memory() / 2.5)))
 
 
 def _start() -> None:

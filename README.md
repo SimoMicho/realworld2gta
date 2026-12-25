@@ -13,8 +13,8 @@ Rockstar Games.
 
 1. Unpack the ZIP and start `RealWorld2GTA.exe`. Nothing else has to be installed to generate and view maps.
 2. Search for a place or click the map, choose the area and quality, and press **Generate map**. **Enterable buildings**
-   opens shops, cafes, barbers, police stations and more; switch it off for a lighter map. A 1.5 km area takes about
-   two minutes. The 3D preview opens when it is done.
+   opens shops, cafes, barbers, police stations and more; switch it off for a lighter map. A 1.8 km area takes about
+   three minutes, 3.6 km more than ten. The 3D preview opens when it is done.
 3. Press **Install in GTA V**. The game folder needs [ScriptHookV](http://www.dev-c.com/gtav/scripthookv/) and, from
    OpenIV > Tools > ASI Manager, the ASI Loader and OpenIV.ASI. The app tells you what is missing.
 4. Start Story Mode and press **F9** to visit the map. F9 again takes you back.
@@ -28,7 +28,7 @@ Generated maps are stored in `%LocalAppData%\RealWorld2GTA`.
     pip install -r requirements.txt
     python -m rw2gta.app                                              # the app
     python devtools/generate.py 46.1885 -123.8313 1500 out            # only the pipeline
-    python tests/test_ground.py                                       # also test_roads, test_buildings, test_life, test_look, test_nature, test_app
+    python tests/test_ground.py                                       # also test_roads, test_buildings, test_life, test_look, test_nature, test_blocks, test_app
     python tools/build_windows.py dist                                # portable Windows app, built on Linux
 
 | Part | Files in `rw2gta/` |
@@ -41,6 +41,7 @@ Generated maps are stored in `%LocalAppData%\RealWorld2GTA`.
 | Rooms one can enter | `rooms.py`, `people.py` |
 | Living world | `props.py`, `traffic.py`, `navmesh.py`, `life.py` |
 | Big map with directions | `chart.py`, `routes.py`, `plugin/route.h` |
+| Large maps in blocks | `blocks.py` (one block, several processes), `skyline.py` (simple models for the distance), `pipeline.py` |
 | Game files | `export.py`, `rsc.py`, `rpfedit.py`, `game.py` |
 | App | `app/`, `preview.py`; in-game F9 plugin and launcher in `plugin/` |
 

@@ -7,6 +7,7 @@ the real ones, so nothing flickers where both are drawn for a while.
 from __future__ import annotations
 
 import functools
+from types import SimpleNamespace
 
 import numpy as np
 import shapely
@@ -15,6 +16,7 @@ from shapely.geometry import box
 
 from . import climate, plans
 from .mesh import MeshBuilder, triangulate
+from .styles import Look
 
 SIDE = 300.0                 # metres of a block
 SIZE, GROUND = 512, 448      # picture, and the rows of it that show the ground; walls are below
@@ -81,10 +83,15 @@ def _picture(w, cell, made, tones, trees) -> np.ndarray:
 
 
 def _low(w, x, y, reach=STEP / 2):
-    """Lowest ground around each point, so that the sheet never comes up through the real ground."""
+    """Lowest ground around each point, so that the sheet never comes up through the real ground. Banks stay where they are:
+    a dry point does not look at the bed of the water next to it."""
     o = np.array((-1.0, -0.5, 0.0, 0.5, 1.0)) * reach
     x, y = np.asarray(x, float)[..., None, None] + o[:, None], np.asarray(y, float)[..., None, None] + o
-    return w.sample(w.dem, np.clip(x, w.x0, w.x1), np.clip(y, w.y0, w.y1)).min((-2, -1)) - SINK
+    x, y = np.clip(x, w.x0, w.x1), np.clip(y, w.y0, w.y1)
+    z = w.sample(w.dem, x, y)
+    wet = w.sample(w.land, x, y) - z > 0.3
+    dry = ~wet[..., 2:3, 2:3]
+    return np.where(dry & wet, np.inf, z).min((-2, -1)) - SINK
 
 
 def _sheet(w, cell, name, mb) -> None:
@@ -167,7 +174,8 @@ def _bridges(w, cell, name, mb) -> None:
 def build(w, prefix: str):
     """[(name, cell, mesh, picture)] for the squares of `w.core`. Needs the finished ground, buildings and trees of `w`."""
     c, out = climate.of(w), []
-    every = plans.all_plans(w)[1]
+    plain = Look(wall="stucco_grey", deck="flat_light")      # stadiums, tanks and the like have no plan
+    every = plans.all_plans(w)[1] + [SimpleNamespace(b=b, look=plain, wings=(), sheet=None, attic=None, raised=b.min_height > 2) for b in w.buildings if b.special]
     spots = shapely.points([p.b.poly.representative_point().coords[0] for p in every]) if every else np.array([], object)
     placed = [(x, y, 0.22 * h * s) for kind, _, x, y, _, s, h in getattr(w, "placed", ()) if kind == "tree"]
     xy = np.array([t[:2] for t in placed]).reshape(-1, 2)

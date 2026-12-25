@@ -23,5 +23,5 @@ None of this ships with the app. These are quick scripts, kept because they answ
 (where a script ignores the argument, set `PYTHONPATH` instead). Do not commit anything they extract.
 
 `shading_and_tangents` (vertex colours, normal maps), `shader_registers`, `grass_batches`, `where_is_model`,
-`path_lanes`, `path_nodes`, `navmesh_density`, `pool_water`, `procedural_plants`, `minimap`.
+`map_files` (everything Los Santos consists of), `path_lanes`, `path_nodes`, `navmesh_density`, `pool_water`, `procedural_plants`, `minimap`.
 - `cam.sh`, `go.sh`, `drive.sh`: camera, player and a self-driving car in the running game, through `console.sh`.

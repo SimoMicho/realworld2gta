@@ -125,5 +125,6 @@ def _pin(d, s):
     d.ellipse((0.38 * s, 0.22 * s, 0.62 * s, 0.46 * s), fill=0)
 
 
-def files(w, size=SIZE) -> dict[str, bytes]:
+def files(w, size=0) -> dict[str, bytes]:
+    size = size or (SIZE if w.x1 - w.x0 <= 2100 else 2 * SIZE)          # large maps need more points, or alleys disappear
     return {f"{NAME}.ytd": rsc.ytd({"chart": textures.to_gta(draw(w, size))}), f"{NAME}_arrow.ytd": rsc.ytd({"arrow": _shape(_arrow), "dot": _shape(_dot), "pin": _shape(_pin)})}

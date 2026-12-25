@@ -17,7 +17,7 @@ things stand and what cost time. Keep it current: change it in the same commit a
 ## Get going (Linux, a fresh container)
 
     python3.13 -m venv /tmp/venv && /tmp/venv/bin/pip install -r requirements.txt
-    for t in ground roads buildings life look app nature route; do /tmp/venv/bin/python tests/test_$t.py; done       # no network needed
+    for t in ground roads buildings life look app nature route people blocks; do /tmp/venv/bin/python tests/test_$t.py; done       # no network needed
     /tmp/venv/bin/python devtools/generate.py 42.0623567 -87.9777002 600 /tmp/out /tmp/geo         # about 45 s
 
 Two test places: VLAD's Chicago suburb `42.06235670106840 -87.97770023345947` (houses, parks, a pond, a school) and
@@ -87,11 +87,7 @@ Known weak spots: in narrow old streets a car turning right can hit the corner o
 and blocks the crossing for good. Seen on Bali at game position 6135 -1427 of `-8.5069 115.2625` 600 m. Idea: cut such corners off, or widen the turn.
 Boulders stay pale on red ground (Uluru).
 
-**What limits the size of a map** (measured 25 December, suburb of Chicago): the app allows 400 to 3000 m (`app/server.py`, `web/index.html`).
-Up to 1000 m were seen in the game. `ground.plan` is the bottleneck: 27 s for 1000 m (791 buildings), more than 80 s for 1500 m (1775), not done
-after 20 minutes for 3000 m on VLAD's PC. Every shape is subtracted from one growing outline (`claim`), and it runs on one core. Hong Kong with 600 m already has 1.26 million
-triangles and 161 MB, and everything stays loaded and drawn at any distance, near buildings in full and the rest as one simpler model (`export.make_drawable`). The directions hold 60,000 nodes, 90,000 edges and
-400,000 points (`plugin/route.h`), people 3000 (`plugin/people.h`). No simpler models for whole blocks exist yet. The sea east of Los Santos has room for about 5 km.
+**What limits the size of a map:** see "Large maps" below.
 
 **Light at night (`night.py`):** lit windows, shop windows, signs and offices are pictures 3 cm before the dark ones with the shader
 `emissivenight_geomnightonly`, which exists only at night. Rooms use `emissivenight`, and the plugin puts a real lamp into the rooms near the player (`room` lines).
@@ -126,6 +122,43 @@ a bad pair of outlines (Merzouga). F9 ends the scripts of the story and the phon
 - `styles.py` picks a look by country (`COUNTRIES`), else by place on the globe (`_region`). `faith` decides church, mosque, Indian temple or
   hall; without a word in the data it guesses from the region. `streets.small_homes`: tiny buildings are homes where the map is full of them.
 - Still open here: roof colours outside the ten countries (idea: Sentinel-2, 10 m pixels), Flanders' photo terms were not read (the page did not load).
+
+## Large maps (branch `claude/project-thread-t4ethr`, not seen in the game yet)
+
+VLAD wants areas about as large as the map of GTA V itself. Above 800 m, `blocks.tidy` rounds the size to a multiple of 300 m and the map is
+built in squares of 600 m by several processes (`blocks.run`; `RW2GTA_WORKERS` sets how many). Up to 800 m everything runs as before, in one piece.
+
+- `World.view(core, margin)` is the part of the map a block sees: same coordinates, 75 m of surroundings, `w.core` is what gets built. Generators
+  must use `w.x0 .. w.y1` instead of `half_w` (a view has none), `w.mine(x, y)` to keep only their own things, and seeds from map coordinates.
+- Only the whole map knows: elevation, lanes, path nodes (`life.traffic_files`), town map, directions, lists of models (`export.write_lists`).
+- The navigation mesh is linked in a second step (`blocks.link`), because polygons at a border need the numbers of those next to them.
+- From 1800 m on, `skyline.py` makes one model for every 300 m: ground sheet with a picture from above, buildings as boxes. It uses the trick of `far_trees`: near
+  the player its drawable is a speck under the ground, from `reach - 165` m on the simple model. Full models are listed up to `reach` (450 to 950 m,
+  less in dense cities, `blocks._reach`).
+- The pack is split into several archives inside `dlc.rpf` (names have 16-bit offsets, `export.MOST_NAMES`) and written from disk.
+
+Measured in the container, 3 processes: suburb of Chicago 1.8 km 156 s and 147 MB; 3.6 km (36 blocks, 7926 buildings, 12.3 million triangles) 10 minutes plus 2.5 for loading,
+509 MB pack, about 1.1 GB on disk while it is made, 23 MB of downloads, up to 1.2 GB of memory in each process. Before, 2 km spent 5 minutes on
+street planning alone (with the profiler on) and 3 km did not finish. Paris 1.8 km (4968 buildings, 14.3 million triangles): 6 minutes plus 2 for loading, 358 MB, 2 GB in each process, full models up to 530 m in the densest blocks.
+Seams compared on real data: ground within 4 cm, 61 of 64 walking links across a seam answered.
+
+**Check in the game first:** 1.8 km, then 3.6 km. (1) Does everything load, also far from the middle? (2) Does the change from simple to full models leave holes or
+flicker, at about 450 to 900 m? (3) Frames per second and memory in the middle and while driving fast across the seams. (4) Do people and cars cross the seams (multiples of 600 m from the
+west and south edge)? (5) Does the F10 map show (its picture is 4096 points wide above 2.1 km)? (6) The name signs, which have their own texture files per block.
+If models are missing, suspect the number of models in the one .ytyp (about 7000 files at 3.6 km).
+
+**Where the size ends:** the map sits in the sea at x = 6300. The game's traffic grid ends at 8192 and Los Santos begins at about 4300, so 3.6 km is the widest. North to south the walking grid
+goes from -6000 to 9000, so a strip of 3.6 x 12 km (43 km2) would fit. GTA's own map is given as 75.8 km2 with its water. A square of that size needs Los Santos
+to be hidden. **VLAD chose that square on 25 December** (option "Square that replaces Los Santos"), knowing that it is risky and may not work. The east coast of Los Santos is from memory, not measured.
+
+**Next: hide Los Santos** while a map is installed. Original files stay untouched and removing the map brings everything back; that was promised. Nothing is built or tested yet.
+Idea: a second pack in `mods` that overrides the game's own placements (.ymap), collision (.ybn), walking mesh and path nodes with empty files of the same name, made at
+installation from the names in the player's own archives. `devtools/vanilla/map_files.py` lists them; run it on the PC first. Open: does a later pack win for .ybn as
+well, water.xml, interiors, where story mode puts the player, and `ORIGIN` (then about 1500, 1500; both grids allow about 14 km).
+
+A script that generates maps above 800 m needs `if __name__ == "__main__":`, because each new process reads it again. `TEST BUILD/run.py` on the PC has to be changed.
+
+Not done: forests are only painted on the ground in the distance, stadiums and tanks are plain boxes; no lit windows there at night.
 
 ## Lessons that cost time
 
@@ -223,5 +256,5 @@ On the PC: the game folder holds the `mods` folder with the last installed map, 
 1. Ask VLAD about the unconfirmed list above, people and grass first.
 2. Large villas get flat roofs (Florida). Better roof shapes, perhaps from LiDAR where it is open data.
 3. No people, props or navmesh on bridge decks. Cars sometimes take shortcuts through courtyards.
-4. Dense areas over about 1.5 km are heavy for the game.
+4. See whether large maps run well in the game ("Large maps").
 5. A newer Overture release needs a new index (about 1 GB to download); the app ships one for a fixed release.

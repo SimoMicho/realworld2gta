@@ -53,7 +53,7 @@ def traffic_files(w, progress=lambda *_: None) -> dict[str, bytes]:
     if "ynd" in DISABLED:
         return {}
     progress("Building traffic paths", 0.0)
-    surface = surface_of(w) if getattr(w, "strata", True) else lambda x, y: w.sample(w.land, x, y) - CURB
+    surface = surface_of(w) if getattr(w, "strata", None) or getattr(w, "land", None) is None else lambda x, y: w.sample(w.land, x, y) - CURB
     return traffic.build(w, traffic.Graph(w), surface, ORIGIN)
 
 

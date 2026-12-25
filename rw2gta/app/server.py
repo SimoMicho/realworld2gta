@@ -101,10 +101,11 @@ class App:
             self.job = {"kind": kind, "state": "running", "step": "Starting", "fraction": 0.0, "started": time.time(), **more}
 
     def generate(self, lat: float, lon: float, size: float, quality: str, place: str = "", rooms: bool = True, winter: bool = False) -> None:
+        from .. import blocks
         from ..world import QUALITY
         lat, lon, size = float(lat), float(lon), float(size)
-        if not (abs(lat) <= 80 and abs(lon) <= 180 and 400 <= size <= 3000 and quality in QUALITY):
-            raise ValueError("Pick a place between 80° south and 80° north and a size from 400 m to 3 km.")
+        if not (abs(lat) <= 80 and abs(lon) <= 180 and 400 <= size <= blocks.LARGEST and quality in QUALITY):
+            raise ValueError(f"Pick a place between 80° south and 80° north and a size from 400 m to {blocks.LARGEST / 1000:.1f} km.")
         self.begin("generate", place=place)
         threading.Thread(target=self._generate, args=(lat, lon, size, quality, place, bool(rooms), bool(winter)), daemon=True).start()
 
@@ -131,6 +132,8 @@ class App:
                         job["step"] = message["step"]
                         if message["step"] in STEPS:
                             job["fraction"] = STEPS.index(message["step"]) / (len(STEPS) - 1)
+                    if "share" in message:                  # blocks of a large map, most of the work
+                        job["fraction"] = 0.15 + 0.7 * message["share"]
                     job.update({k: message[k] for k in ("error", "done") if k in message})
                 self.process.wait()
             if job["state"] == "cancelled":
