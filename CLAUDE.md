@@ -171,6 +171,14 @@ at about 4300 (from memory). Larger maps, up to 8.4 km (the app stops at `blocks
 - The plugin reads the line `alone`: it holds the player in the air at the start, takes them to the map by itself, and again after a death, an arrest or a fall below z = -40. F9 leads
   to the starting point. Old trains, distant car lights and scenario people are off.
 
+VLAD walked the 900 m map on 25 December: city gone, no invisible walls, people and cars normal, arrival and waking up after a death work, and removing it in the app brought Los Santos and its lakes back.
+Left were (fixed in the plugin, not seen yet): red and white lights over the sea at night (`DISABLE_VEHICLE_DISTANTLIGHTS`; if that fails, `distantlights*.dat` can be filled with zeros), and Los Santos
+on the game's own map (`SET_MINIMAP_IN_PROLOGUE`). Things also flashed lighter at 300 m by day: far buildings had plain shaders, now they have those of the near ones (`export._mesh_inputs`). Likely cause, not proven.
+
+**8.4 km around the Chicago suburb** in the container, 3 processes: 64 minutes (5 of them loading), 196 blocks, 37,094 buildings, 14,481 roads, 57.5 million triangles, pack 2.5 GB, about 24,700 models, 3136 collision files,
+4.5 GB of memory in the main process. That is about 70 KB of pack per building; an archive ends at 4 GB, so about 55,000 buildings are the most (Paris at 8.4 km would have twice that and needs
+several packs, or a smaller size). Room in the game (gameconfig.xml): 10,020 .ymap (Los Santos has 4485, a block about 10), 14,700 collision files (8377 and 16), 64,000 archetypes, 81,000 drawables.
+
 **Check in the game**, first with a small map: `generate.py 42.0623567 -87.9777002 900 OUT CACHE alone`, installed with `game.install` (it needs the water, not only the pack and the plugin). (1) Does
 the game start? (2) Is Los Santos gone: models, distant models, invisible walls, lakes, street lights at night? Write down names of what is left. (3) Does the player arrive without
 pressing F9? (4) People and cars on the map? (5) After `game.uninstall`: is everything back? Then 4.5 km, then larger. `devtools/vanilla/pools.py` prints how many files the game has room for:
