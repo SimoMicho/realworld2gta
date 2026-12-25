@@ -80,7 +80,7 @@ the new heights), Merzouga in the Sahara `31.0990 -4.0117`, Rio `-22.9840 -43.20
 Tucson `32.2900 -111.0300`. That covers lanes, turn arrows, stop signs, lights with queues, people, grass, Jussieu on its pillars, rooms by day and night, lit
 windows, shops and signs, the F10 map with waypoint, route, directions, a new way after a wrong turn and the arrival.
 
-**Not seen in the game yet:** the words "Turn around", extra street lamps in narrow streets, date palms of oases, mapped signs in Helsinki, arctic, Shanghai,
+**Not seen in the game yet:** extra street lamps in narrow streets, date palms of oases, mapped signs in Helsinki, arctic, Shanghai,
 Istanbul, deep forests (Hallstatt `47.562 13.649`), mosques and temples, sports fields and pools close up.
 
 Known weak spots: Tucson is too bare (few cacti and bushes); far trees in the tropics are smooth cones; bridges are nearly black from below; a short yellow
