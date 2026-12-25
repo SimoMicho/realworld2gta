@@ -25,7 +25,7 @@ WATER = ('<?xml version="1.0" encoding="UTF-8"?>\r\n<WaterData>\r\n <WaterQuads>
 
 
 def test_where_maps_lie(_):
-    for size, alone in ((900, False), (3600, False), (3900, True), (blocks.LARGEST, True)):
+    for size, alone in ((900, False), (3600, False), (3900, True), (8400, True)):
         w = world.World.around(42.0, -88.0, size)
         assert w.alone == alone and w.origin == (santos.MIDDLE if alone else santos.SEA)
         for axis in (0, 1):

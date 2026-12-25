@@ -159,7 +159,7 @@ If models are missing, suspect the number of models in the one .ytyp (about 7000
 
 **In the place of Los Santos (`santos.py`, after 0.7.0, seen in the game once with a 900 m map on 25 December: city and mountains gone, the stadium left):** VLAD chose this on 25 December for a square about as large as GTA's own map (given as
 75.8 km2 with its water), knowing that it is risky and may not work. The sea east of Los Santos holds 3.6 km at most (`santos.BESIDE`): the traffic grid ends at 8192 and the city begins
-at about 4300 (from memory). Larger maps, up to 8.4 km (`blocks.LARGEST`), lie around (1500, 1500) instead: `w.origin`, `w.alone`; the option `alone` does the same for a small map, for tests.
+at about 4300 (from memory). Larger maps, up to 8.4 km (the app stops at `blocks.LARGEST` = 3.6 km until one was seen in the game; `generate.py` does not), lie around (1500, 1500) instead: `w.origin`, `w.alone`; the option `alone` does the same for a small map, for tests.
 
 - `santos.hide` adds 17,500 empty files (8 MB, 6 s) to the pack of the map, named like the placements, collision, walking mesh and paths of Los Santos in story mode. The game
   takes ours only if the archive is marked `overlay` and the pack has a lower `order` than Rockstar's patches (0; with 90 every patched district stayed). `loadCompletely`,

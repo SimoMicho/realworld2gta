@@ -14,14 +14,13 @@ Rockstar Games.
 1. Unpack the ZIP and start `RealWorld2GTA.exe`. Nothing else has to be installed to generate and view maps.
 2. Search for a place or click the map, choose the area and quality, and press **Generate map**. **Enterable buildings**
    opens shops, cafes, barbers, police stations and more; switch it off for a lighter map. A 1.8 km area takes about
-   three minutes, 3.6 km more than ten. Larger ones (experimental) take the place of Los Santos until you remove them. The 3D preview opens when it is done.
+   three minutes, 3.6 km more than ten. The 3D preview opens when it is done.
 3. Press **Install in GTA V**. The game folder needs [ScriptHookV](http://www.dev-c.com/gtav/scripthookv/) and, from
    OpenIV > Tools > ASI Manager, the ASI Loader and OpenIV.ASI. The app tells you what is missing.
 4. Start Story Mode and press **F9** to visit the map. F9 again takes you back.
 
 The original game files are never changed. The app writes `mods\update\update.rpf` (a copy),
-`mods\update\x64\dlcpacks\rw2gta\dlc.rpf`, `rw2gta.asi` and `rw2gta.txt`,
-and for maps above 3.6 km `mods\common.rpf` (a copy). **Remove from GTA V** takes the map out again.
+`mods\update\x64\dlcpacks\rw2gta\dlc.rpf`, `rw2gta.asi` and `rw2gta.txt`. **Remove from GTA V** takes the map out again.
 Generated maps are stored in `%LocalAppData%\RealWorld2GTA`.
 
 ## Develop
