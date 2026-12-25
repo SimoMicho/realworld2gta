@@ -44,6 +44,9 @@ def _split(length, bay, margin):
     return [margin + step * (i + 0.5) for i in range(n)], step
 
 
+HEADROOM = 2.1                                               # metres free under an awning
+
+
 class Elevation:
     """Draws one wall of one tier."""
 
@@ -401,7 +404,7 @@ class Elevation:
         units = self.plan.units(self.edge)
         if len(self.tier.levels) == 2:                       # leave the cornice clear of the sign
             top -= {"bracket": 0.5, "plain": 0.25}.get(look.cornice, 0.0)
-        full, cap = min(2.9, top - 0.75), top
+        full, cap = max(min(2.9, top - 0.75), min(2.4, top - 0.5)), top      # under a low roof the sign gives way first
         door_col = self.leaf
         paints = ("b_t_dark", "b_t_black", "b_t_green", "b_t_blue", "b_t_red", "b_t_bronze", "b_t_wood")
         alive = bool(getattr(self.site.w, "places", None))
@@ -437,7 +440,7 @@ class Elevation:
             if use:
                 self._sign(use, (a + b) / 2, z0, min((z1 - z0) * 8, b - a, 6.4), 0.115)
             if look.awning != "none" and self.rnd.random() < 0.6 and self.edge.street > 0.9:
-                self._awning(a, b, head + 0.02, min(1.3, self.edge.street - 0.3))
+                self._awning(a, b, head + 0.02, min(1.3, self.edge.street - 0.3), level)
             for s in (start, end):
                 p, q = max(0.0, s - 0.24), min(ln, s + 0.24)
                 f.box(self.trim if self.wooden else self.base, p, min(self.edge.ground[0], 0) - 0.3, 0, q, top - 0.12, 0.11, "flrt")
@@ -447,10 +450,14 @@ class Elevation:
         mat, row = places.sign(self.site.w, use)
         self.f.front(mat, s - wide / 2, z, s + wide / 2, z + wide / 8, d, cell(mat, 0, row))
 
-    def _awning(self, a, b, z, deep):
+    def _awning(self, a, b, z, deep, floor):
+        """People walk under it: a low one is flatter, and where even that is too low there is none."""
         f = self.f
         mat = "b_awn_" + self.look.awning
-        drop, val = 0.62, 0.22
+        val = 0.22
+        drop = min(0.62, z + 0.1 - val - floor - HEADROOM)
+        if drop < 0.15:
+            return
         z0, z1 = z - drop + 0.1, z + 0.1
         run = math.hypot(drop, deep)
         self.sink.face(mat, [f.at(a, z0, deep), f.at(b, z0, deep), f.at(b, z1, 0.12), f.at(a, z1, 0.12)], [(a, run), (b, run), (b, 0), (a, 0)])

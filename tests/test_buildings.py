@@ -270,6 +270,31 @@ def test_rooms():
     assert not any(m.startswith("i_") for m, _ in near[0].parts)
 
 
+def test_low_shops():
+    """However low a shop is, one can walk through its door and under its awning."""
+    seen = 0
+    for high in (2.6, 3.4, 4.35, 5.0, 7.0):
+        w = world()
+        w.dem = np.full_like(w.dem, 5.0)
+        w.places, w.buildings = [1], []
+        for i in range(24):
+            x, y = -330 + 28 * i, -292
+            w.buildings.append(Building(f"{high} {i}", box(x, y, x + 14, y + 12), high, 1, "commercial", True, roof_shape="flat", shops=[(x + 7, y + 1, "ice")]))
+        near = buildings.build(w, [w.extent])
+        plans_ = w.building_plans[1]
+        assert all(p.tiers[0].top >= 3.3 for p in plans_), high
+        assert all(abs(p.tiers[-1].top + p.parapet - high) < 0.35 for p in plans_ if high > 4), high      # still as high as measured
+        doors = [r.door[2] - r.floor for p in plans_ for r in p.rooms]
+        assert doors and min(doors) >= 2.25, (high, doors)
+        floor = min(p.z for p in plans_)
+        for mb in near:
+            for (mat, _), items in mb.parts.items():
+                if mat.startswith("b_awn_"):
+                    seen += 1
+                    assert min(q[0][:, 2].min() for q in items) - floor > 2.05, high
+    assert seen > 2
+
+
 def test_raised_and_special():
     """Buildings above the ground stand on something, and everything that is no house is drawn in both versions."""
     w = world()

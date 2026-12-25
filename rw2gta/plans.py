@@ -197,6 +197,9 @@ def _rings(poly) -> list[np.ndarray]:
     return [np.asarray(r.coords)[:-1, :2].copy() for r in (poly.exterior, *poly.interiors)]
 
 
+LOW = 3.9                                                    # walls below this leave a shop front no room to spare
+
+
 def _levels(kind: str, height: float, floors: int) -> list[float]:
     """Storey floors from 0 to `height`, with a taller ground floor for shops and offices."""
     if kind in ("religious", "shed"):                        # high naves have a second row of windows
@@ -377,6 +380,14 @@ def make(site: Site, b: Building) -> Plan | None:
         height = max(total - rise, 0.3)
     if scan and scan.shape:                                   # eaves where they were measured, whatever the floor level is
         height = max(scan.eave - max(z - (lo + hi) / 2, 0.0) - (parapet if not rise else 0.0), 2.3)
+    if kind in ("commercial", "civic") and look.roof == "flat" and parapet and not raised:
+        walls = height + parapet                              # a low roof hides behind a low edge, or no shop window fits below it
+        parapet = min(parapet, max(0.3, walls - LOW))
+        height = walls - parapet
+        if height < LOW and look.cornice == "bracket":
+            look.cornice = "plain"
+    if b.shops and kind == "commercial" and not b.parent and not raised:
+        height = max(height, 3.0 if rise else 3.3)            # door, sign and the edge of the roof
     levels = _levels("commercial" if b.shops and kind == "apartments" else kind, height, b.floors - bool(attic)) if height > 2 else [0.0, height]
     tiers = []
     body = Polygon(rings[0], rings[1:]) if not wings else None
