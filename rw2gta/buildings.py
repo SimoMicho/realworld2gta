@@ -457,6 +457,9 @@ def _simple(sink: Sink, site: Site, plan: Plan):
 
 def _per_tile(w, tiles, progress, message, draw) -> list[MeshBuilder]:
     site, made = plans.all_plans(w, progress)
+    detail = draw is _detailed
+    if detail:
+        w.doors = []                                         # both ends of every door at the ground: nothing is put in front
     rooms.design(site, made)
     sinks = [Sink() for _ in tiles]
     tree = shapely.STRtree(tiles)
@@ -466,7 +469,6 @@ def _per_tile(w, tiles, progress, message, draw) -> list[MeshBuilder]:
         hit = tree.query(plan.b.poly.representative_point(), predicate="intersects")
         if len(hit):
             draw(sinks[hit[0]], site, plan)
-    detail = draw is _detailed
     for b in w.buildings:
         if b.special:
             for i in tree.query(b.poly.representative_point(), predicate="intersects")[:1]:

@@ -123,6 +123,8 @@ class Elevation:
         self._corners(max(bottom, -BASEMENT * below - 0.02) if self.ground_tier else lv[0], top_real if painted else lv[-1])
         for o in self.openings:
             self._fill(o)
+            if self.ground_tier and o.kind in ("glassdoor", "gate", "door", "garage", "dock") and hasattr(self.site.w, "doors"):
+                self.site.w.doors.append([self.f.at(s, 0, 0)[:2] for s in (o.s0, o.s1)])
 
     def _skin(self, bottom, wall_top, lv, below=0, top_real=1e9):
         """Wall faces with the openings cut out, split where the material changes."""

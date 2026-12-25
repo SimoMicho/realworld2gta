@@ -126,6 +126,8 @@ class Placer:
         decks = [d.outline.buffer(1.5) for d in getattr(getattr(w, "strata", None), "decks", ())]
         if decks:                                            # crowns and lamps would come up through a bridge
             self.area = self.area.difference(shapely.union_all(decks))
+        doors = getattr(w, "doors", ())
+        self.doors = shapely.STRtree(shapely.linestrings(np.array(doors))) if len(doors) else None
         shapely.prepare(self.road)
         shapely.prepare(self.area)
         self.items: list[tuple[str, float, float, float, float]] = []   # model, x, y, yaw, scale
@@ -138,7 +140,7 @@ class Placer:
             return np.zeros(0, bool)
         pts = shapely.points(xy)
         ok = shapely.contains_xy(self.area, xy[:, 0], xy[:, 1]) & ~shapely.contains_xy(self.road, xy[:, 0], xy[:, 1])
-        for tree, gap in ((self.walls, wall), (self.edge, road), (self.fences, 0.45)):
+        for tree, gap in ((self.walls, wall), (self.edge, road), (self.fences, 0.45), (self.doors, 1.1)):
             if tree is not None:
                 ok[tree.query(pts, predicate="dwithin", distance=gap)[0]] = False
         return ok
@@ -231,8 +233,12 @@ def _streets(w, p, rng, pal, busy):
         if r.id in rows:
             xy, to = _along(r.line, 2.0, r.width / 2 + 0.4)
             ok = p.clear(xy, wall=0.3, road=0.2)
-            for (x, y), a in zip(xy[ok], to[ok]):
-                p.add("prop_streetlight_03", x, y, a - FRONT, room=1.0, same=38.0)
+            xy, to = xy[ok], to[ok]
+            city = np.zeros(len(xy), bool)                   # between house fronts they alternate from side to side
+            if len(xy) and p.walls is not None:
+                city[p.walls.query(shapely.points(xy), predicate="dwithin", distance=4.0)[0]] = True
+            for (x, y), a, c in zip(xy, to, city):
+                p.add("prop_streetlight_03", x, y, a - FRONT, room=1.0, same=19.0 if c else 38.0)
     known = any(f.cls == "fire_hydrant" for f in w.features)
     for r, xy, tight, to in rows.values():
         xy, to = xy[~tight], to[~tight]

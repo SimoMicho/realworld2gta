@@ -137,7 +137,7 @@ def build(w: World, strata, tiles, out: list[MeshBuilder]) -> None:
                 p, q = rail[n], rail[(n + 1) % len(prof)]
                 here = k[~gap[1 if o > 0 else -1][k]] if max(h, prof[(n + 1) % len(prof)][1]) > 0.5 else k
                 for m, use in ((mat, here[here % 2 == 0]), ("road", here[here % 2 != 0])) if dashed else ((mat, here),):
-                    _loft(out[tile], m, col, p, q, s, across[n], across[n + 1], use)
+                    _loft(out[tile], m, col, p, q, s, across[n], across[n + 1], use, below=n == len(prof) - 1)
             if not d.solid:
                 for side in (d.edge - 0.05, 0.05 - d.edge):
                     _railing(out[tile], offset(line, side), z, s, k)
@@ -174,13 +174,20 @@ def _abutments(w, strata, d, tree, out, thick=1.4):
             out[home[0]].quad("wall", (*q, low), (*p, low), (*p, top[i]), (*q, top[(i + 1) % 4]), (0, 0), (u, v), collide="CONCRETE")
 
 
-def _loft(mb, mat, col, p, q, s, v0, v1, k):
+def _loft(mb, mat, col, p, q, s, v0, v1, k, below=False):
+    """Faces between two edges. Those `below` a deck get normals that lean to the side: the game gives faces that look
+    straight down almost no light, and in the shadow of the deck nobody sees the difference in direction."""
     if not len(k):
         return
     pos = np.stack((p[k], q[k], q[k + 1], p[k + 1]), 1).reshape(-1, 3)
     uv = np.stack([np.column_stack((s[k + e], np.full(len(k), v))) for e, v in ((0, v0), (0, v1), (1, v1), (1, v0))], 1)
     base = np.arange(len(k))[:, None] * 4
-    mb.add(mat, pos, uv.reshape(-1, 2) / 3, np.concatenate((base + (0, 1, 2), base + (0, 2, 3))), collide=col)
+    lean = None
+    if below:
+        side = (q[k] - p[k]) * (1, 1, 0)
+        side /= np.maximum(np.hypot(*side[:, :2].T), 1e-9)[:, None]
+        lean = np.repeat(0.95 * side - (0, 0, 0.31), 4, 0)
+    mb.add(mat, pos, uv.reshape(-1, 2) / 3, np.concatenate((base + (0, 1, 2), base + (0, 2, 3))), collide=col, normals=lean)
 
 
 def _railing(mb, line, z, s, k):

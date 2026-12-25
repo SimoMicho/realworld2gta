@@ -13,7 +13,7 @@ from shapely.geometry import LineString, Point, box
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parents[1] / "tools")]
 import index_signs  # noqa: E402
-from rw2gta import ground, junctions, lanes, mesh, osm, pipeline, props, roads, signs, terrain, traffic  # noqa: E402
+from rw2gta import bridges, ground, junctions, lanes, look, mesh, osm, pipeline, props, roads, signs, terrain, traffic  # noqa: E402
 from rw2gta.world import Building, Feature, Road, World, add_signs  # noqa: E402
 
 
@@ -184,6 +184,46 @@ def test_lines_open_where_a_road_divides():
         assert len(cut) == 2 and max(cut) - min(cut) > 0.1, (x, cut)
         assert x > 20 or max(cut) - min(cut) >= before - 0.05, (x, cut, before)
         before = max(cut) - min(cut)
+
+
+def test_turn_lane_line_joins():
+    """The yellow line of a carriageway runs on along the turn lane that leaves it, without a stub beside it."""
+    w = crossing()
+    both = dict(cls="secondary", name="Main Street", oneway=True)
+    w.roads = [Road("a", np.array([(0.0, 0), (60, 0)]), width=8.0, lanes=2, connectors=[("s", 0.0), ("p", 1.0)], **both),
+               Road("b", np.array([(60.0, 0), (75, 3), (160, 3)]), width=3.6, lanes=1, connectors=[("p", 0.0), ("q", 1.0)], **both),
+               Road("c", np.array([(60.0, 0), (75, -2), (160, -2)]), width=8.0, lanes=2, connectors=[("p", 0.0), ("e", 1.0)], **both),
+               Road("d", np.array([(160.0, 9), (0, 9)]), width=8.0, lanes=2, connectors=[("e2", 0.0), ("s2", 1.0)], **both)]
+    lanes.assign(w)
+    ends = {}
+    for k, (at, by, along), opposed in roads._dividers(w, [0, 1, 2, 3]):
+        line = LineString(w.roads[k].line)
+        for i, name in ((0, "start"), (-1, "end")):
+            p, q = (np.array(line.interpolate(s).coords[0]) for s in ((0, 0.5) if i == 0 else (line.length - 0.5, line.length)))
+            t = (q - p) / 0.5
+            ends[w.roads[k].id, name, opposed] = (p if i == 0 else q) + np.array((-t[1], t[0])) * by[i] + t * along[i]
+    assert np.hypot(*(ends["a", "end", True] - ends["b", "start", True])) < 0.01, ends
+
+
+def test_underside_of_bridges_is_lit():
+    w = crossing(water=box(-200, 30, 200, 90))
+    w.roads[1].bridge = True
+    planned(w)
+    tiles = pipeline.tiles_for(w)
+    meshes = [mesh.MeshBuilder() for _ in tiles]
+    bridges.build(w, w.strata, tiles, meshes)
+    look.shade(w, meshes, [], [])
+    faces = [(nrm, col) for m in meshes for (mat, _), items in m.parts.items() if mat == "bridge" for _, _, nrm, col, _ in items]
+    normals, colours = (np.concatenate(v) for v in zip(*faces))
+    below = normals[:, 2] < -0.2
+    assert below.any() and normals[:, 2].min() > -0.5 and colours[below, 0].min() == 1.0 and colours[below, 1].min() > look.INDOOR
+
+
+def test_nothing_in_front_of_doors():
+    w = planned(crossing())
+    w.doors = [((20.0, y), (21.0, y)) for y in (-8.0, 8.0)]
+    p = props.Placer(w)
+    assert not p.clear([(20.5, 7.4), (20.5, -7.4)], wall=0, road=0).any() and p.clear([(24.0, 7.4)], wall=0, road=0).all()
 
 
 def test_narrow_sidewalks_stay_free():

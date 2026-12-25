@@ -131,6 +131,9 @@ a bad pair of outlines (Merzouga). F9 ends the scripts of the story and the phon
   which `world._without_towers` removes. A tile that also names a fine survey is fine (`world.is_coarse`): Manhattan was once taken for coarse.
 - Overture has no lane counts (`osm.py` reads them elsewhere), few surfaces and few building styles; those are guessed by rules.
 - fivefury reads grass instances wrongly (they sit in the graphics segment) but writes them correctly.
+- The game gives faces that look straight down almost no light. The underside of bridges (`bridges._loft`, `below`) has normals that
+  lean to the side, full sky light and some indoor light (`look.UNDER`). Lower `UNDER` if decks glow at night.
+- Car parks tagged `underground` or `rooftop`, or below level 0, are left out: courtyards and parks lie on top of them (Jussieu).
 - The sandbox cannot run GTA. Only VLAD can confirm things in the game, unless they allow using their screen.
 
 ## Land and nature (branch `claude/project-thread-dkri4c`)

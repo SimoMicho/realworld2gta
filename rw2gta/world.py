@@ -601,6 +601,8 @@ def load_vectors(w: World, cache: Path, release: str | None = None, progress=lam
         g = geom(r)
         if g.geom_type == "Point" and ext.contains(g):
             w.features.append(Feature(g.x, g.y, r["class"] or "", dict(r.get("source_tags") or {})))
+        elif r["class"] == "parking" and ((r.get("level") or 0) < 0 or dict(r.get("source_tags") or {}).get("parking") in ("underground", "rooftop")):
+            continue                                         # courtyards and parks lie on top of these
         elif g.geom_type.endswith("Polygon") and r["class"] in ("parking", "pier", "platform"):
             w.areas += [Area(p, r["class"]) for p in _polys(g.intersection(ext))]
         elif g.geom_type == "LineString" and r["class"] in ("fence", "hedge", "wall", "city_wall", "retaining_wall"):

@@ -467,8 +467,40 @@ def _dividers(w: World, main):
         for seam, opposed in ((gap, True), (lane, False)):
             for run in np.split(np.arange(len(p)), np.flatnonzero(np.diff(np.isnan(seam))) + 1):
                 if len(run) > 2 and not np.isnan(seam[run[0]]):
-                    out.append((k, (at[run], seam[run]), opposed))
+                    out.append((k, (at[run], seam[run], np.zeros(len(run))), opposed))
+    _join(w, out)
     return out
+
+
+def _join(w: World, seams, reach=2.0) -> None:
+    """Let the line of one road end where that of the next begins, as where a turn lane leaves a carriageway."""
+    def end(k, seam, last):
+        line, i = LineString(w.roads[k].line), -1 if last else 0
+        if abs(seam[0][i] - (line.length if last else 0.0)) > 0.01:
+            return None
+        p, q = (np.array(line.interpolate(s).coords[0]) for s in ((line.length - 0.5, line.length) if last else (0.0, 0.5)))
+        t = (q - p) / max(np.hypot(*(q - p)), 1e-9)
+        n = np.array((-t[1], t[0]))
+        return (q if last else p), t, n, (q if last else p) + n * seam[1][i]
+
+    lines = [(k, seam) for k, seam, opposed in seams if opposed]
+    starts = [(k, seam, got) for k, seam in lines if (got := end(k, seam, False))]
+    pairs = []
+    for i, (k, seam) in enumerate(lines):
+        here = end(k, seam, True)
+        for j, (m, other, there) in enumerate(starts):
+            if here and m != k and np.hypot(*(there[0] - here[0])) < 0.5 and there[1] @ here[1] > 0.8:
+                pairs.append((float(np.hypot(*(there[3] - here[3]))), i, j, here))
+    ended, begun = set(), set()
+    for far, i, j, here in sorted(pairs, key=lambda x: x[:3]):       # the closest first, and each only once
+        if far > reach or i in ended or j in begun:
+            continue
+        ended.add(i)
+        begun.add(j)
+        there = starts[j][2]
+        meet = (here[3] + there[3]) / 2
+        for (p, t, n, _), (_, by, along), at in ((here, lines[i][1], -1), (there, starts[j][1], 0)):
+            by[at], along[at] = n @ (meet - p), t @ (meet - p)
 
 
 def _arrows(r: Road, plan, arm, line_at):
@@ -544,15 +576,16 @@ def _lane_lines(r: Road, blocks, yellow, plan=None):
     for shift, dashed, colour in plan or lane_plan(r, yellow):
         for a, b in free:
             if isinstance(shift, tuple):                     # an offset that varies along the road
-                at, by = shift
+                at, by, *along = shift
                 a, b = max(a, at[0]), min(b, at[-1])
                 if b - a > 2:
                     s = np.concatenate(([a], at[(at > a + 0.1) & (at < b - 0.1)], [b]))
+                    ahead = np.interp(s, at, along[0]) if along else np.zeros(len(s))
                     line = LineString(r.line)
                     p = shapely.get_coordinates(shapely.line_interpolate_point(line, s))
                     t = np.gradient(p, axis=0)
                     n = np.column_stack((-t[:, 1], t[:, 0])) / np.maximum(np.hypot(*t.T), 1e-9)[:, None]
-                    out[colour].append(LineString(p + n * np.interp(s, at, by)[:, None]).buffer(0.065, cap_style="flat", join_style="mitre"))
+                    out[colour].append(LineString(p + n * np.interp(s, at, by)[:, None] + t / np.maximum(np.hypot(*t.T), 1e-9)[:, None] * ahead[:, None]).buffer(0.065, cap_style="flat", join_style="mitre"))
                 continue
             if b - a < 2:
                 continue
@@ -646,8 +679,8 @@ def stalls(region, lanes, rows=()):
     return bays, islands
 
 
-def parking(w: World, roadway, blocked):
-    """(asphalt lots, marked bays, planted islands) of the mapped car parks. Bays follow the mapped aisles."""
+def parking(w: World, roadway, blocked, walks=EMPTY):
+    """(asphalt lots, marked bays, planted islands) of the mapped car parks. Bays follow the mapped aisles and keep clear of `walks`."""
     lots = unary_union([a.poly for a in w.areas if a.cls == "parking"])
     aisles = sorted((r for r in w.roads if _aisle(r) and not r.bridge and not r.tunnel), key=lambda r: -stations(r.line)[-1])
     paved = unary_union([lots] + [_corridor(r, AISLE - r.width / 2) for r in aisles])
@@ -658,6 +691,7 @@ def parking(w: World, roadway, blocked):
         flat = lambda g: shapely.union_all([p for p in shapely.get_parts(shapely.get_parts(shapely.make_valid(g))) if p.geom_type == "Polygon"], grid_size=0.001)
         paved = shapely.difference(flat(paved), shapely.union(flat(roadway), flat(blocked), grid_size=0.001), grid_size=0.001)
     free = unary_union([lots, *[LineString(r.line).buffer(AISLE, cap_style="flat") for r in aisles]]).intersection(paved)
+    free = free.difference(walks.buffer(0.6, quad_segs=2))
     rows = []
     for r in aisles:
         c = shapely.get_coordinates(LineString(r.line).simplify(0.8))

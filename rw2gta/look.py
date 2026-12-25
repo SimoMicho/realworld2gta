@@ -14,6 +14,7 @@ from . import facades
 from .textures import mipmaps  # noqa: F401  (same chain for all maps)
 
 INDOOR, BLUE = 0.06, 0.47
+UNDER = 0.18                 # indoor light for the underside of bridges
 GROUND_RELIEF = {"y_fence": 1.8, "y_hedge": 3.0, "road": 1.3, "lot": 1.3, "parking": 1.0, "zebra": 0.8, "sidewalk": 1.6, "drive": 1.4, "concrete": 1.4, "paving": 2.2,
                  "cobble": 3.0, "gravel": 3.0, "rock": 3.0, "wall": 2.4, "bridge": 1.2, "curb": 1.0, "grass": 1.6, "forest": 2.2,
                  "dirt": 1.8, "snow": 0.7, "meadow": 2.4, "scrub": 2.0, "field": 2.6, "marsh": 2.0, "moss": 2.4, "desert": 1.4, "sand": 1.2, "seabed": 1.2, "bark": 3.0, "planks": 2.0, "pool": 0.8}
@@ -108,8 +109,13 @@ def shade(w, ground, near, far) -> None:
             out[i] = d
         return out
 
-    def paint(mb, light):
+    def paint(mb, light, bridges=False):
         for key, items in mb.parts.items():
+            if bridges and key[0] == "bridge":               # the light a deck gets back from the ground, or it is black from below
+                for k, (pos, uv, nrm, col, tris) in enumerate(items):
+                    lamp = np.where(nrm[:, 2] < -0.2, UNDER, INDOOR)
+                    items[k] = (pos, uv, nrm, np.column_stack((np.ones(len(pos)), lamp, np.full(len(pos), BLUE), np.ones(len(pos)))), tris)
+                continue
             for k, (pos, uv, nrm, col, tris) in enumerate(items):
                 sky = np.clip(light(pos, nrm), 0.0, 1.0)
                 mb.parts[key][k] = (pos, uv, nrm, np.column_stack((sky, np.full(len(pos), INDOOR), np.full(len(pos), BLUE), np.ones(len(pos)))), tris)
@@ -125,7 +131,7 @@ def shade(w, ground, near, far) -> None:
         return np.where(nrm[:, 2] < -0.35, 0.3, out)
 
     for mb in ground:
-        paint(mb, on_ground)
+        paint(mb, on_ground, True)
     for mb in (*near, *far):
         if mb is not None:
             paint(mb, on_building)
