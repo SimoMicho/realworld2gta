@@ -110,7 +110,12 @@ a bad pair of outlines (Merzouga). F9 ends the scripts of the story and the phon
 - `rooms.py`: places one can walk into (checkbox in the app, `Options.rooms` is how many at most). The far version is also the collision,
   so walls with a doorway get theirs from `solid_wall` (material `x_solid`, never drawn). Check first in the game: walking
   through a door, how bright rooms are by day and night (`rooms.SKY`, `INDOOR`), whether shop glass (`d_glass`, decal shader) looks
-  right, frames per second downtown. No people inside, no navmesh, no lights of their own yet; door leaves are only a picture.
+  right, frames per second downtown. No navmesh; door leaves are only a picture.
+- `people.py` and `plugin/people.h`: people in those rooms (built after 0.6.6, not seen in the game yet). `rooms` marks spots (`n.spot`, `n.stand`),
+  `people.fill` gives them to staff and visitors that suit the place and the country, `people.lines` writes `person ...` into `rw2gta.txt`, and the plugin
+  creates at most 16 of them within 45 m. They do not walk about. Staff greet, everybody cowers when the player shoots. All native hashes and model names were
+  looked up; names of scenarios and the barber's animation (`people.CUT`) come from memory, and the plugin copes with wrong ones. Check in the game: height
+  and direction of those who sit (`z` in `n.spot`, `people.BENCH` and others), the barber's hands, people pushed into furniture. `tests/test_people.py` runs the plugin's part.
 - `styles.py` picks a look by country (`COUNTRIES`), else by place on the globe (`_region`). `faith` decides church, mosque, Indian temple or
   hall; without a word in the data it guesses from the region. `streets.small_homes`: tiny buildings are homes where the map is full of them.
 - Still open here: roof colours outside the ten countries (idea: Sentinel-2, 10 m pixels), Flanders' photo terms were not read (the page did not load).

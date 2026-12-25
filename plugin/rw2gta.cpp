@@ -3,7 +3,7 @@
 // While the player is there, a minimap of the town covers the game's empty radar. F10 opens a map over the whole screen, where a
 // click sets a waypoint; the fastest way there is drawn on both maps, with directions at every turn.
 // Reads <GTA>\rw2gta.txt: "x y z heading", the name of the place, "west north size" of the map picture, then optional lines
-// ("miles", "weather NAME", "room X Y Z REACH") and the streets as rw2gta/routes.py writes them.
+// ("miles", "weather NAME", "room X Y Z REACH", "person ..." as in people.h) and the streets as rw2gta/routes.py writes them.
 // Built without a Windows SDK: see plugin/build.sh.
 typedef unsigned long long u64;
 typedef unsigned long DWORD;
@@ -87,6 +87,8 @@ static char* numbers(char* p, float* out, int count) {
 
 static bool starts(const char* p, const char* word) { while (*word) if (*p++ != *word++) return false; return true; }
 
+#include "people.h"
+
 static bool load() {
     char path[640]; int n = 0;
     for (const char* p = dir; *p; p++) path[n++] = *p;
@@ -114,6 +116,7 @@ static bool load() {
         q = route::cut(q);
         if (starts(line, "miles")) miles = true;
         if (starts(line, "weather ")) weather = line + 8;
+        if (starts(line, "person ")) people::add(line + 7);
         if (starts(line, "room ") && rooms < 256) numbers(line + 5, room[rooms++], 4);
     }
     return true;
@@ -533,6 +536,7 @@ static void main_loop() {
         guide();
         calm_water();
         light_rooms();
+        people::update();
         if (!key(0x78)) continue;
         if (!away) {
             u64* p = call(0x3FEF770D40960D5A, *call(0xD80958FC74E988A6), 1);         // GET_ENTITY_COORDS

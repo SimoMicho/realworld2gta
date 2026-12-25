@@ -10,7 +10,7 @@ import numpy as np
 import shapely
 from shapely.geometry import Point, Polygon
 
-from . import boats, night, plans, roofs, rooms, special, styles, supports
+from . import boats, night, people, plans, roofs, rooms, special, styles, supports
 from .elevations import Elevation, Opening, bay_texture, mouldings
 from .facades import cell, pattern
 from .mesh import MeshBuilder
@@ -393,7 +393,7 @@ def _detailed(sink: Sink, site: Site, plan: Plan):
     _tower(sink, plan, True)
     _shrine(sink, plan, True)
     for r in plan.rooms:
-        rooms.draw(sink, plan, r)
+        rooms.draw(sink, plan, r, people.crowd(site.w))
     _underside(sink, site.w, plan)
 
 

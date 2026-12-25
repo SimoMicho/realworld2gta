@@ -10,7 +10,7 @@ import shapely
 import shapely.ops
 from shapely.geometry import box
 
-from . import buildings, chart, climate, decals, facades, ground, life, look, nature, night, preview, rooms, routes, signs, textures, world
+from . import buildings, chart, climate, decals, facades, ground, life, look, nature, night, people, preview, rooms, routes, signs, textures, world
 from .export import ORIGIN, Asset, export
 from .mesh import MeshBuilder
 
@@ -137,7 +137,7 @@ def _generate(w, out: Path, name: str, progress) -> dict:
     info["climate"] = {"zone": c.zone, "kind": c.group, "weather": c.weather, "snow": c.winter}
     if c.weather:
         info["plugin"] = info.get("plugin", []) + ["weather " + c.weather]
-    info["plugin"] = info.get("plugin", []) + rooms.lamps(w, ORIGIN)
+    info["plugin"] = info.get("plugin", []) + rooms.lamps(w, ORIGIN) + people.lines(w, ORIGIN)
     (out / "streets.txt").write_text(routes.text(w, ORIGIN), "ascii")
     (out / "map.json").write_text(json.dumps(info, indent=2))
     progress("Done", 1.0)

@@ -11,9 +11,10 @@ import dataclasses
 
 import numpy as np
 from PIL import Image, ImageDraw
-from shapely.geometry import Polygon, box
-from shapely.ops import unary_union
+from shapely.geometry import Point, Polygon, box
+from shapely.ops import nearest_points, unary_union
 
+from . import people
 from .elevations import ROOM_WALL as WALL
 from .elevations import Elevation
 from .facades import TRIMS, cell, pattern, rng_for
@@ -57,6 +58,7 @@ class Room:
     door: tuple[float, float, float]                         # start, end and top of the doorway
     panes: list                                              # openings of shop windows
     seed: int = 0
+    people: list = dataclasses.field(default_factory=list)   # people.Person, once it is drawn
 
 
 # ---------------------------------------------------------------- where
@@ -155,10 +157,30 @@ class Inside:
         self.x0, self.x1, self.deep, self.high = r.x0, r.x1, r.deep, r.high - r.floor
         self.door = (r.door[0] + r.door[1]) / 2
         self.busy: list[Polygon] = []
+        self.back = r.deep                                   # visitors stay in front of this
+        self.spots: list[people.Spot] = []
         self.keep(r.door[0] - 0.3, 0, r.door[1] + 0.3, min(1.8, r.deep / 2))
 
     def keep(self, x0, y0, x1, y1):
         self.busy.append(box(x0, y0, x1, y1))
+
+    def spot(self, kind, x, y, look, z=0.0):
+        """Somebody could stand or sit here, see `people`."""
+        self.spots.append(people.Spot(kind, float(x), float(y), z, look))
+
+    def stand(self, kind, x, y, look) -> bool:
+        """The same for a place on the floor, if nothing is there. It is taken then."""
+        q = people.APART / 2
+        if not self.free(x - q, y - q, x + q, y + q):
+            return False
+        self.keep(x - q, y - q, x + q, y + q)
+        self.spot(kind, x, y, look)
+        return True
+
+    def place(self, x, y, z, look):
+        """Position on the map and heading of a spot."""
+        (ux, uy), (nx, ny) = self.f.u, self.f.n
+        return self.f.at(x, z, -WALL - y), people.heading(ux * look[0] - nx * look[1], uy * look[0] - ny * look[1])
 
     def free(self, x0, y0, x1, y1, gap=0.0) -> bool:
         spot = box(x0 - gap, y0 - gap, x1 + gap, y1 + gap)
@@ -184,7 +206,7 @@ class Inside:
             self.f.quad("i_" + mat, (x, z0, d(b)), (x, z0, d(a)), (x, z1, d(a)), (x, z1, d(b)), uv)
 
 
-def draw(sink: Sink, plan: Plan, r: Room) -> None:
+def draw(sink: Sink, plan: Plan, r: Room, town=None) -> None:
     layout, floor, wall, stock = KINDS[r.use]
     n = Inside(sink, plan, r)
     f, d1, h = n.f, -WALL - r.deep, n.high
@@ -216,6 +238,25 @@ def draw(sink: Sink, plan: Plan, r: Room) -> None:
             x, y = x0 + (x1 - x0) * (i + 0.5) / nx, r.deep * (j + 0.5) / ny
             n.box("lamp", x - 0.6, y - 0.15, h - 0.07, x + 0.6, y + 0.15, h - 0.01, faces="fklrb")
     LAYOUTS[layout](n, stock)
+    _browsers(n)
+    r.people = people.fill(r.use, n.spots, n.place, town, r.seed) if town else []
+
+
+def _browsers(n: Inside, most=5) -> None:
+    """Places in front of the furniture where a visitor may stand, away from the door."""
+    things = unary_union(n.busy[1:])
+    if things.is_empty or KINDS[n.r.use][0] not in ("shop", "clothes", "library", "gallery", "laundry"):      # nobody stares at people who eat
+        return
+    rnd = np.random.default_rng((n.r.seed, 5))
+    n.keep(n.door - 0.6, 0, n.door + 0.6, min(2.6, n.deep * 0.6))
+    for x, y in rnd.uniform((n.x0 + 0.35, 0.5), (n.x1 - 0.35, n.back - 0.35), (80, 2)):
+        here = Point(x, y)
+        d = things.distance(here)
+        if 0.3 < d < 0.75:
+            q = nearest_points(things, here)[0]
+            most -= n.stand("browse", x, y, ((q.x - x) / d, (q.y - y) / d))
+        if not most:
+            return
 
 
 # ---------------------------------------------------------------- furniture
@@ -253,12 +294,19 @@ def _counter(n: Inside, x0, x1, y, till=True, body="c_wood", deep=0.7, high=1.02
     if not n.free(x0, y, x1, y + deep):
         return False
     n.keep(x0, y, x1, y + deep + 0.9)                        # room for whoever works there
+    if x1 - x0 > 0.5 * (n.x1 - n.x0):
+        n.back = y
     n.box(body, x0, y, 0, x1, y + deep, high - 0.05, True)
     n.box("c_dark", x0 - 0.04, y - 0.05, high - 0.05, x1 + 0.04, y + deep + 0.03, high, faces="fklrtb")
     if till:
         x = x0 + (x1 - x0) * 0.3
         n.box("c_black", x - 0.2, y + 0.2, high, x + 0.2, y + 0.55, high + 0.12)
         n.box("screen", x - 0.17, y + 0.36, high + 0.14, x + 0.17, y + 0.4, high + 0.42)
+        if y + deep + 0.65 < n.deep:                         # behind the till, and in front of it
+            n.spot("staff", x + 0.35, y + deep + 0.38, (0, -1))
+            if x1 - x0 > 4:
+                n.spot("staff", x1 - 0.8, y + deep + 0.38, (0, -1))
+        n.stand("queue", x + 0.2, y - 0.45, (0, 1))
     return True
 
 
@@ -270,6 +318,7 @@ def _seat(n: Inside, x, y, tone="c_darkwood", back=None):
             n.box("c_dark", x + i * 0.18 - 0.02, y + j * 0.18 - 0.02, 0, x + i * 0.18 + 0.02, y + j * 0.18 + 0.02, 0.42, faces="fklr")
     if back:
         bx, by = back
+        n.spot("chair", x, y, (-bx, -by), 0.48)
         cx, cy = x + bx * 0.2, y + by * 0.2
         ex, ey = (0.02, 0.21) if bx else (0.21, 0.02)
         n.box(tone, cx - ex, cy - ey, 0.48, cx + ex, cy + ey, 0.92)
@@ -299,6 +348,10 @@ def _bench(n: Inside, side, a, b, tone="c_dark"):
     n.box("c_steel", x0 + 0.1, y0 + 0.1, 0, x1 - 0.1, y1 - 0.1, 0.3, faces="fklr")
     p = {"l": (x0 + 0.02, y0, x0 + 0.1, y1), "r": (x1 - 0.1, y0, x1 - 0.02, y1), "k": (x0, y1 - 0.1, x1, y1 - 0.02)}[side]
     n.box(tone, p[0], p[1], 0.46, p[2], p[3], 0.92)
+    look, seats = {"l": (1, 0), "r": (-1, 0), "k": (0, -1)}[side], int((b - a) / 0.75)
+    for i in range(seats):
+        m = a + (b - a) * (i + 0.5) / seats
+        n.spot("bench", *{"l": (x0 + 0.3, m), "r": (x1 - 0.3, m), "k": (m, y0 + 0.25)}[side], look, 0.46)
 
 
 def _art(n: Inside, side, a, b, z=1.45, wide=0.8):
@@ -389,6 +442,8 @@ def _barber(n: Inside, stock):
         n.box("c_black", p, y - 0.14, 1.27, q, y + 0.14, 1.45, faces="fklrtb")
         for e in (-0.31, 0.25):
             n.box("c_steel", c - 0.22, y + e, 0.74, c + 0.2, y + e + 0.06, 0.79, faces="fklrtb")
+        if n.stand("cutter", c + s * 0.78, y + 0.12, (-s, 0)):
+            n.spot("cut", c, y, (-s, 0), 0.6)
     other = "r" if side == "l" else "l"
     _bench(n, other, n.deep * 0.25, n.deep * 0.65)
     _shelf(n, stock, other, n.deep * 0.68, n.deep)
@@ -410,6 +465,7 @@ def _bar(n: Inside, stock):
         if n.deep >= 4.4 and n.free(x - 0.18, y - 0.45, x + 0.18, y - 0.1):
             n.box("c_steel", x - 0.03, y - 0.33, 0, x + 0.03, y - 0.27, 0.72, faces="fklr")
             n.box("c_red", x - 0.18, y - 0.48, 0.72, x + 0.18, y - 0.12, 0.8, True, "fklrtb")
+            n.spot("stool", x, y - 0.3, (0, 1), 0.8)
     n.keep(n.x0, y - 0.6, n.x1, y)
     for x in np.arange(n.x0 + 0.75, n.x1 - 0.5, 1.9):
         for q in np.arange(1.15, y - 1.4, 2.4):
@@ -433,6 +489,7 @@ def _station(n: Inside, stock):
         n.box("x", a, c, 0, b, c + 0.05, 2.4, True, "fk")
         n.box("x", a, c, 0, a + 0.05, n.deep, 2.4, True, "lr")
         n.box("c_grey", b - 0.75, c + 0.2, 0.35, b - 0.02, n.deep - 0.1, 0.5, True, "fklrtb")
+        n.spot("cell", b - 0.45, (c + n.deep) / 2, (-1, 0), 0.5)
     _shelf(n, stock, "k", n.x0 + 0.2, n.x1 - 0.2)
     _bench(n, "l", 0.6, min(y - 0.3, 3.2))
     _bench(n, "r", 0.6, min(y - 0.3, 3.2))
@@ -479,7 +536,15 @@ def _laundry(n: Inside, stock):
     _bench(n, "k", n.x0 + 0.9, n.x1 - 0.9)
 
 
+def _keeper(n: Inside):
+    """Whoever looks after a room without a counter stands beside the door."""
+    for x, look in ((n.door + 1.2, (-0.6, 0.8)), (n.door - 1.2, (0.6, 0.8)), (n.x1 - 0.4, (-1, 0)), (n.x0 + 0.4, (1, 0))):
+        if any(n.stand("staff", x, y, look) for y in (0.5, 1.2, 1.9)):
+            return
+
+
 def _gym(n: Inside, stock):
+    _keeper(n)
     n.picture("mirror", "k", n.x0 + 0.3, 0.3, n.x1 - 0.3, 2.2, (0, 0, 1, 1))
     for x in np.arange(n.x0 + 0.9, n.x1 - 0.6, 1.7):
         for y in np.arange(2.2, n.deep - 1.2, 2.3):
@@ -492,10 +557,12 @@ def _gym(n: Inside, stock):
                 n.box("c_steel", x - 0.68, y + 0.45, 1.05, x + 0.68, y + 0.48, 1.08, faces="fklrtb")
                 for e in (-0.66, 0.58):
                     n.box("c_black", x + e, y + 0.27, 0.87, x + e + 0.08, y + 0.66, 1.26, faces="fklrtb")
+                n.stand("train", x, y - 1.05, (0, 1))
     _bench(n, "l", 0.5, 1.7)
 
 
 def _gallery(n: Inside, stock):
+    _keeper(n)
     for side, b in (("l", n.deep), ("r", n.deep), ("k", n.x1 - 0.4)):
         _art(n, side, 0.4 if side != "k" else n.x0 + 0.4, b, 1.2, 1.3)
     for x in np.arange(n.x0 + 1.6, n.x1 - 1.0, 2.6):
