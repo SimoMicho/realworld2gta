@@ -80,7 +80,7 @@ def test_water(_):
         pass
 
 
-HILLS = build_heightmap_bytes(create_heightmap([[150.0] * 41] * 61, [[700.0] * 41] * 61, bounds=(-4000, -4000, -200, 4200, 8200, 830)))
+HILLS = build_heightmap_bytes(create_heightmap([[150.0] * 41] * 61, [[700.0] * 41] * 61, bounds=(-4000, -4000, 0, 4200, 8200, 816)))
 
 
 def test_heights(_):
@@ -90,8 +90,8 @@ def test_heights(_):
         assert (new.columns, new.rows, new.bounds) == (old.columns, old.rows, old.bounds)
         z = lambda v: old.bounds.min_z + v / 255 * (old.bounds.max_z - old.bounds.min_z)
         at = lambda x, y: int((y + 4000) // 200) * 41 + int((x + 4000) // 200)
-        for x, y in ((-1450, -1450), (1500, 1500), (4100, 4450)):                 # below the lowest ground, just above the highest roof
-            assert z(new.minimum_cells[at(x, y)]) < 0 and top <= z(new.maximum_cells[at(x, y)]) < top + 15
+        for x, y in ((-1450, -1450), (1500, 1500), (4100, 4450)):                 # down to the sea, just above the highest roof
+            assert new.minimum_cells[at(x, y)] == 0 and top <= z(new.maximum_cells[at(x, y)]) < top + 15
         for x, y in ((-2100, 0), (0, 4900), (0, -3900)):
             assert new.minimum_cells[at(x, y)] == new.maximum_cells[at(x, y)] == 0
 
