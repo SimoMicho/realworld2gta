@@ -13,7 +13,7 @@ from shapely.geometry import LineString, Point, box
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parents[1] / "tools")]
 import index_signs  # noqa: E402
-from rw2gta import access, aerial, bridges, ground, guide, junctions, lanes, look, lots, mesh, osm, pavements, pipeline, props, roads, signs, terrain, traffic, turns  # noqa: E402
+from rw2gta import access, aerial, bridges, ground, guide, junctions, lanes, look, lots, mesh, osm, pavements, pipeline, props, rail, roads, signs, terrain, traffic, turns  # noqa: E402
 from rw2gta.world import Area, Building, Feature, Road, World, add_signs, split_road  # noqa: E402
 
 
@@ -612,6 +612,56 @@ def test_turn_lane_out_of_the_median():
     planned(w)
     road = w.layers["road"]
     assert not road.contains(Point(-50, 7.2)) and road.contains(Point(-50, 4.0)) and road.contains(Point(-6, 7.2))        # the turn lane, and what is left of the slab
+
+
+def test_no_loose_kerbs():
+    """A car park that misses the street by a hand's breadth left a kerb with asphalt on both sides. A real island stays."""
+    left = np.array([box(0, 0, 0.2, 30), box(10, 0, 12, 30), box(20, 0, 20.3, 30).union(box(20, 0, 40, 5))], object)
+    low = box(-20, -20, 60, 50).difference(shapely.union_all(left))
+    got = ground._ribbons(left, low)
+    assert got.contains(box(0.05, 1, 0.15, 29)) and got.contains(box(20.05, 6, 20.25, 29)) and not got.intersects(box(10.1, 0.1, 11.9, 29)) and got.area < 15
+    assert ground._ribbons(left[:1], box(-20, 0, 0, 30)) is None                            # lawn on the other side: a kerb belongs there
+
+
+def _railroad():
+    """Two tracks from west to east over a street, with a station nobody mapped platforms for."""
+    w = _flat(400.0)
+    way = lambda i, p, cls, wide, name="": Road(i, np.array(p, float), cls, wide, 1, False, name, connectors=[(i + "a", 0.0), (i + "b", 1.0)])
+    w.roads = [way("s", [(0, -190), (0, 190)], "secondary", 8.0, "Main Street"), way("t", [(-190, 60), (190, 60)], "residential", 7.0, "Side Street")]
+    w.rails = [way("r1", [(-190, 0), (190, 0)], "rail", 4.4), way("r2", [(-190, 4.5), (190, 4.5)], "rail", 4.4)]
+    w.stations = [(70.0, 12.0, "Testville")]
+    lanes.assign(w)
+    rail._missing(w)
+    rail.join(w)
+    return w
+
+
+def test_railroad_crossing():
+    w = _railroad()
+    got = rail.stops(w)
+    assert sorted(way for _, _, way, _ in got) == [-1, 1] and {r.name for r, *_ in got} == {"Main Street"}
+    assert all(not 185 < at < 199 for _, at, _, _ in got)                                    # before the rails, never between them
+    planned(w)
+    s = w.strata
+    at = lambda x, y: {p.material for p in s.patches if p.geom.distance(Point(x, y)) < 1.2}
+    assert at(0, 0) >= {"concrete", "rail"} and "gravel" not in at(0, 0) and "gravel" in at(-60, 0)      # slabs in the street, ballast beside it
+    height = s.z(np.array([0.0, 0.0, 0.0]), np.array([-8.0, 2.2, 12.0]))
+    assert np.ptp(height) < 0.12                                                             # no bump for cars
+    assert len(rail.posts(w, signs.Ground(w))) == 2
+    g = traffic.Graph(w)
+    assert not [p for p in g.xy if abs(p[0]) < 5 and -3 < p[1] < 8] and g.slow                                                                 # nobody waits on the tracks, all slow down
+
+
+def test_platforms():
+    w = _railroad()
+    assert len(w.platforms) == 2 and all(tall for _, tall in w.platforms)
+    planned(w)
+    for p, _ in w.platforms:
+        c = p.centroid
+        rise = w.strata.z(np.array([c.x]), np.array([c.y]))[0] - w.strata.z(np.array([c.x]), np.array([-25.0]))[0]
+        assert 0.15 < rise < 0.7 and p.distance(LineString(w.rails[0].line)) > 1.6
+        assert w.layers["sidewalk"].contains(c)                                              # people may stand there
+    assert {name for _, name, _ in rail.boards(w)} == {"Testville"}
 
 
 def test_wide_car_park_without_photo():

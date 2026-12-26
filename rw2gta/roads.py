@@ -13,7 +13,7 @@ import shapely
 from shapely.geometry import LineString, Polygon
 from shapely.ops import unary_union
 
-from . import junctions, lanes, yards
+from . import junctions, lanes, rail, yards
 from .world import STREETS, Road, World
 
 SIDEWALK = 2.2
@@ -421,6 +421,7 @@ def markings(w: World, roadway) -> tuple[dict, list]:
     tree = shapely.STRtree([lines[k] for k in main])
     zebra, surveyed, lean = _crossings(w, main, lines, tree)
     white, painted = [], {"mark_white": [], "mark_yellow": []}
+    tracks, busy = rail.spans(w), {k: [] for k in main}      # `busy`: junctions, where no stop line for a railroad has room
     for j in junctions.find(w):
         for arm in j.arms:
             k, r = number[id(arm.road)], arm.road
@@ -428,8 +429,13 @@ def markings(w: World, roadway) -> tuple[dict, list]:
                 continue
             edge = junctions.trim(arm, j)
             room = arm.free - edge
+            over = sorted(tuple(sorted(((a - arm.at) * arm.way, (b - arm.at) * arm.way))) for a, b in tracks.get(id(r), ()))
+            over = next((c for c in over if c[1] > 0), None)
+            if over and over[0] > edge + 13:
+                over = None                                  # room for a car between the tracks and the crossing
+            busy[k].append(sorted((arm.at, arm.at + arm.way * (edge + 5))))
             own = [(at - arm.at) * arm.way for at, _ in zebra[k] if 0 < (at - arm.at) * arm.way < edge + 13]
-            if not own and room > 12 and not arm.inner and r.cls in STREETS and not r.bridge \
+            if not own and room > 12 and not (over and over[0] < edge + 5) and not arm.inner and r.cls in STREETS and not r.bridge \
                     and (j.signals and not surveyed or not surveyed and j.top >= 2 and RANK[r.cls] >= 2):
                 own = [edge + 0.4 + ZEBRA / 2]
                 zebra[k].append((arm.at + arm.way * own[0], "zebra"))
@@ -437,8 +443,10 @@ def markings(w: World, roadway) -> tuple[dict, list]:
             line_at = max(edge, max(shown) + ZEBRA / 2 + 1.0) if shown else edge
             slant = lean.get((k, min((at for at, _ in zebra[k]), key=lambda at: abs(arm.at + arm.way * max(shown) - at))), 0.0) if shown else 0.0
             plan = r.layout or lanes.Layout(*traffic_lanes(r)[:2], lane=(r.width - 2 * lanes.GUTTER) / max(1, sum(traffic_lanes(r)[:2])))
+            if over and arm.inbound:                         # wait before the tracks, not on them
+                line_at, slant = over[1] + rail.STOP - 0.4, 0.0
             stops = False
-            if arm.inbound and room > 8 and not (arm.inner and j.signals) and (stops := j.signals or arm.control not in ("", "wait") or shown) and not r.bridge:
+            if arm.inbound and line_at + 1 < arm.free and room > 8 and not (arm.inner and j.signals) and (stops := j.signals or arm.control not in ("", "wait") or shown) and not r.bridge:
                 lo, hi = (plan.right, plan.divide[0]) if arm.way < 0 else (plan.divide[1], plan.divide[1] + plan.backward * plan.lane)
                 a, b = sorted((arm.at + arm.way * line_at, arm.at + arm.way * (line_at + (0.4 if arm.control != "give_way" else 0.3))))
                 bar = _band(r.line, a, b, lo + 0.125, hi - 0.125, slant) if slant else strip(r.line, a, b, (lo + hi) / 2, hi - lo - 0.25)
@@ -448,12 +456,25 @@ def markings(w: World, roadway) -> tuple[dict, list]:
                     n = max(2, round((hi - lo) / 1.0))
                     bar = unary_union([strip(r.line, a, b, lo + (hi - lo) * (i + 0.5) / n, 0.55 * (hi - lo) / n) for i in range(n)])
                 white.append(bar)
+                if over:
+                    busy[k].append(sorted((arm.at, arm.at + arm.way * (line_at + 1))))
                 line_at += 0.4 + far
             if arm.inbound and arm.free - line_at > 9 and not r.bridge:
                 white += _arrows(r, plan, arm, line_at)
             blocked[k].append(tuple(sorted((arm.at, arm.at + arm.way * line_at))))
             if r.oneway and (beside := junctions.left_of(arm, j)):      # streets on the right leave the median closed
                 left[k].append(tuple(sorted((arm.at, arm.at + arm.way * (line_at if stops else junctions.trim(arm, j, beside))))))
+    for r, at, way, (a, b) in rail.stops(w):                 # stop lines at railroads
+        k = number.get(id(r))
+        if k is None:
+            continue
+        blocked[k].append((a - rail.STOP, b + rail.STOP))
+        left[k].append((a - 1.0, b + 1.0))
+        if r.cls not in STREETS or any(lo - 0.5 < at < hi + 0.5 for lo, hi in busy[k]):
+            continue
+        plan = r.layout or lanes.Layout(*traffic_lanes(r)[:2], lane=(r.width - 2 * lanes.GUTTER) / max(1, sum(traffic_lanes(r)[:2])))
+        lo, hi = (plan.right, plan.divide[0]) if way > 0 else (plan.divide[1], plan.divide[1] + plan.backward * plan.lane)
+        white.append(strip(r.line, *sorted((at, at - way * 0.4)), (lo + hi) / 2, hi - lo - 0.25))
     bends = []
     for k, at, way, long, _, shift in tapers(w):             # only the line between the directions runs through
         a, b = sorted((at, at + way * long))

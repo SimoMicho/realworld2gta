@@ -15,7 +15,7 @@ import shapely
 from PIL import Image, ImageDraw, ImageFont
 from shapely.geometry import LineString
 
-from . import guide, junctions, osm
+from . import guide, junctions, osm, rail
 from .lanes import MAIN
 
 SHEET, CELL, ROW, COLS = 1024, 128, 40, 4
@@ -128,6 +128,36 @@ def _symbol(kind: str) -> Image.Image:
         d.ellipse((n * 0.46, n * 0.26, n * 0.56, n * 0.36), ink)
         for a, b in (((0.5, 0.38), (0.48, 0.56)), ((0.48, 0.56), (0.40, 0.78)), ((0.48, 0.56), (0.6, 0.78)), ((0.5, 0.42), (0.40, 0.54)), ((0.5, 0.42), (0.61, 0.53))):
             d.line([(n * x, n * y) for x, y in (a, b)], ink, int(n * 0.045))
+    elif name in ("cross", "cross_a_us", "cross_b_us"):          # one plank of a crossbuck
+        if name == "cross":
+            d.rectangle((0, 0, n * 0.27, n), RED)
+            d.rectangle((n * 0.73, 0, n, n), RED)
+        elif name == "cross_a_us":                            # the other plank covers the middle
+            _text(d, (n * 0.03, n * 0.42, n * 0.38, n * 0.58), "RAIL", BLACK, 80)
+            _text(d, (n * 0.62, n * 0.42, n * 0.97, n * 0.58), "ROAD", BLACK, 80)
+        else:
+            _text(d, (n * 0.03, n * 0.42, n * 0.97, n * 0.58), "CROSSING", BLACK, 80)
+    elif name == "lamps":
+        d.rectangle((0, 0, n, n), (52, 54, 56))
+        for x in (0.2, 0.8):
+            d.ellipse((n * (x - 0.19), n * 0.31, n * (x + 0.19), n * 0.69), BLACK)
+            d.ellipse((n * (x - 0.1), n * 0.4, n * (x + 0.1), n * 0.6), (92, 14, 14))
+    elif name == "gate":
+        for i in range(0, 8, 2):
+            d.rectangle((0, n * i / 8, n, n * (i + 1) / 8), RED)
+    elif name == "tracks_us":
+        d.ellipse((0, 0, n, n), YELLOW, BLACK, n // 40)
+        d.line((n * 0.16, n * 0.16, n * 0.84, n * 0.84), BLACK, n // 12)
+        d.line((n * 0.84, n * 0.16, n * 0.16, n * 0.84), BLACK, n // 12)
+        _text(d, (n * 0.08, n * 0.36, n * 0.32, n * 0.64), "R", BLACK, 200)
+        _text(d, (n * 0.68, n * 0.36, n * 0.92, n * 0.64), "R", BLACK, 200)
+    elif name == "tracks":                                   # a triangle with a fence
+        d.rectangle((0, 0, n, n), RED)
+        d.polygon(((n * 0.5, n * 0.24), (n * 0.84, n * 0.84), (n * 0.16, n * 0.84)), WHITE)
+        for x in (0.36, 0.5, 0.64):
+            d.rectangle((n * (x - 0.025), n * 0.56, n * (x + 0.025), n * 0.8), BLACK)
+        for y in (0.62, 0.72):
+            d.rectangle((n * 0.3, n * (y - 0.02), n * 0.7, n * (y + 0.02)), BLACK)
     return im.resize((CELL, CELL), Image.LANCZOS)
 
 
@@ -234,7 +264,7 @@ class Ground:
         from . import props
         from .traffic import cover
         self.w = w
-        self.road = cover(w, "road", "parking", "lot", "drive", "zebra", "mark_white", "mark_yellow")
+        self.road = cover(w, "road", "parking", "lot", "drive", "zebra", "mark_white", "mark_yellow", "rail")
         self.near = self.road.buffer(0.35, quad_segs=2)
         self.area = w.extent.buffer(-1).difference(w.water.buffer(0.5))
         self.walls = shapely.STRtree([b.poly for b in w.buildings])
@@ -347,6 +377,12 @@ def plan(w) -> list[tuple]:
                 got = spot(r, at - travel * 2.4, travel, ground)
                 if got:
                     put(got[0], "walk_us" if land else "walk", -got[1])
+    for r, at, travel in rail.ahead(w):
+        got = spot(r, at, travel, ground)
+        if got:
+            put(got[0], "tracks_us" if land else "tracks", -got[1])
+    for q, name, face in rail.boards(w):
+        put(q, ("name", name), face, 2.5)
     return _apart(out)
 
 
@@ -475,7 +511,9 @@ def _outline(what):
     ring = np.linspace(0, 2 * np.pi, 21)[:-1]
     if kind == "give_way":
         return np.array(((0.02, 0.02), (0.98, 0.02), (0.5, 0.93))), 0.9
-    if kind in ("speed", "no_entry", "closed", "no_parking", "no_stopping"):
+    if kind == "tracks":
+        return np.array(((0.5, 0.05), (0.99, 0.93), (0.01, 0.93))), 0.95
+    if kind in ("tracks_us", "speed", "no_entry", "closed", "no_parking", "no_stopping"):
         return np.column_stack((0.5 + 0.5 * np.cos(ring), 0.5 + 0.5 * np.sin(ring))), 0.75
     if kind in ("speed_us", "speed_ca"):
         return np.array(((0.12, 0.02), (0.88, 0.02), (0.88, 0.98), (0.12, 0.98))), 0.95
@@ -543,6 +581,7 @@ def build(w, tiles, meshes) -> None:
         home = tree.query(shapely.Point(x, y), predicate="intersects")
         if len(home):
             _hang(w, sheets, meshes[home[0]], x, y, travel, names)
+    rail.equip(w, sheets, tree, meshes, Ground(w))
     w.sheets = {f"{kind}{i}": np.asarray(im) for kind, ims in (("signs", sheets.images), ("names", sheets.large)) for i, im in enumerate(ims)}
     guide.build(w, tiles, meshes)
 
