@@ -200,8 +200,8 @@ def _snow(r):
 
 def _meadow(r):
     """Knee-high grass that nobody mows: longer blades, more straw, a few flowers."""
-    img = _grass(r, (104, 106, 56), 512)
-    img = _mix(img, (142, 130, 80), np.clip(band(r, 512, 14, 50) - 0.7, 0, 1) * 0.45)
+    img = _grass(r, (92, 98, 52), 512)
+    img = _mix(img, (126, 118, 72), np.clip(band(r, 512, 14, 50) - 0.8, 0, 1) * 0.4)
     return _mix(img, (76, 88, 44), np.clip(band(r, 512, 12, 44) - 0.8, 0, 1) * 0.5)
 
 
@@ -303,7 +303,8 @@ GROUND = {
     "snow": _snow, "meadow": _meadow, "scrub": _scrub, "field": _field, "marsh": _marsh, "moss": _moss, "desert": _desert,
     "dirt": _soil((122, 102, 76), 0.09), "sand": _soil((198, 180, 142), 0.045), "seabed": _soil((116, 108, 84), 0.08),
     "chalk": _mark((214, 216, 206)), "bark": _gravel_of((124, 88, 58)),
-    "court_blue": _soil((62, 92, 122), 0.02), "court_green": _soil((66, 104, 78), 0.02), "court_red": _soil((142, 74, 58), 0.03),
+    "court_blue": _soil((62, 92, 122), 0.02), "court_green": _soil((66, 104, 78), 0.02), "track_red": _soil((116, 64, 60), 0.03), "track_blue": _soil((62, 88, 118), 0.03), "track_grey": _soil((92, 92, 94), 0.03),
+    "turf": _soil((54, 84, 50), 0.035), "turf_dark": _soil((44, 70, 44), 0.035), "chalk_yellow": _mark((196, 172, 62)),
     "planks": _planks, "steel": _soil((92, 98, 102), 0.02),
 }
 

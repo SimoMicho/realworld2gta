@@ -18,6 +18,8 @@ from .world import _blur
 BUILT, TREES, SHRUBS, GRASS, CROPS, BARE, SNOW, WET, MANGROVE, MOSS = 50, 10, 20, 30, 40, 60, 70, 90, 95, 100
 ARID = ("desert", "colddesert", "steppe")
 HOME = 26.0                  # ground this close to a house belongs to it
+KEPT = {"school", "college", "university", "education", "kindergarten", "hospital", "clinic", "park", "recreation_ground", "residential", "retail", "commercial", "religious", "place_of_worship",
+        "cemetery", "grave_yard", "golf_course", "stadium", "sports_centre", "playground", "pitch", "track", "village_green", "garden"}       # mown where grass grows by itself
 MANAGED = {"pitch", "golf_course", "fairway", "green", "tee", "cemetery", "grave_yard", "garden", "flowerbed", "playground", "village_green", "grass", "track"}
 
 

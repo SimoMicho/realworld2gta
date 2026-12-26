@@ -125,7 +125,7 @@ class Placer:
         shapely.prepare(self.hard)
         if "rail" in w.layers:                               # nothing stands or hangs over a track
             self.area = self.area.difference(w.layers["rail"].buffer(1.2, quad_segs=2))
-        play = [a.poly for a in w.areas if a.cls in ("pitch", "playground")]
+        play = [a.poly for a in w.areas if a.cls in ("pitch", "playground")] + [v.outline for v in getattr(w, "venues", ())]
         if play:                                             # nothing stands on a sports field but its own goals
             self.area = self.area.difference(shapely.union_all(play).buffer(1.0, quad_segs=2))
         decks = [d.outline.buffer(1.5) for d in getattr(getattr(w, "strata", None), "decks", ())]
@@ -493,7 +493,7 @@ def _parks(w, p, rng):
             elif c > 0.75:
                 p.add("prop_streetlight_03", x, y, a - FRONT, room=1.4, same=30.0)
     for a in w.areas:
-        if a.cls in ("playground", "pitch"):                 # seats facing it
+        if a.cls in ("playground", "pitch") and not any(v.outline.intersects(a.poly) for v in getattr(w, "venues", ())):      # seats facing it
             ring = shapely.LineString(shapely.buffer(a.poly, 1.6).simplify(0.8).exterior.coords)
             for s in np.arange(4.0, ring.length, 19.0):
                 q = ring.interpolate(s)

@@ -101,6 +101,7 @@ class Building:
     special: str = ""           # not a building with walls and windows, see `special`
     trade: bool = False         # stands on land for shops, or is one according to the map
     counted: bool = False       # somebody counted its storeys
+    stand: object = None        # stadiums.Stand: bleachers beside a field
     cut: bool = False           # lost a corner that stood in the way of turning cars, see `turns`
 
 
@@ -109,6 +110,7 @@ class Area:
     poly: Polygon
     cls: str
     sport: str = ""             # of a pitch
+    surface: str = ""           # what the map says about it, for pitches and tracks
 
 
 @dataclasses.dataclass
@@ -245,6 +247,7 @@ class World:
         v.water = shapely.union_all(_polys(v.water)) if not v.water.is_empty else Polygon()
         v.lakes = [(q, level) for p, level in self.lakes if p.intersects(v.extent) for q in _polys(p.intersection(v.extent))]
         v.guides = None if self.guides is None else inside(self.guides)
+        v.venues = near(getattr(self, "venues", ()), lambda q: q.outline.buffer(50))
         v.bare = near(self.bare, lambda p: p)
         v.rails = near([r for r in getattr(self, "rails", ()) if len(r.line) > 1], lambda r: shapely.LineString(r.line), 30.0)
         v.platforms = near(getattr(self, "platforms", ()), lambda p: p[0])
@@ -572,6 +575,9 @@ def split_road(road: Road, fractions) -> list[Road]:
     return out
 
 
+CAMPUS = ("school", "college", "university")
+
+
 def _kind(b: dict, area: float, landuse: str) -> str:
     k = _KINDS.get(b["class"] or "") or _SUB.get(b["subtype"] or "")
     if k == "house" and area > 450:
@@ -584,6 +590,8 @@ def _kind(b: dict, area: float, landuse: str) -> str:
         return "industrial"
     if landuse in ("commercial", "retail"):
         return "commercial"
+    if landuse in CAMPUS:                                    # sheds for equipment, kiosks and class rooms, nobody's home
+        return "civic"
     if landuse == "residential" and area < 800:              # villas
         return "house"
     return "house" if area < 260 else ("commercial" if area < 1500 else "industrial")
@@ -629,7 +637,7 @@ def add_signs(w: World, found) -> None:
 
 
 def load_vectors(w: World, cache: Path, release: str | None = None, progress=lambda *_: None) -> None:
-    from . import aerial, lidar, measured, panorama, places, rail, special, streets as ages                # need the classes above
+    from . import aerial, lidar, measured, panorama, places, rail, special, stadiums, streets as ages      # need the classes above
     release = release or overture.pick_release(cache)
     ext = w.extent
     raw = {}
@@ -665,7 +673,7 @@ def load_vectors(w: World, cache: Path, release: str | None = None, progress=lam
             g = geom(r)
             if g.geom_type.endswith("Polygon"):
                 for p in _polys(g.intersection(ext)):
-                    w.areas.append(Area(p, r["class"] or r["subtype"], dict(r.get("source_tags") or {}).get("sport") or ""))
+                    w.areas.append(Area(p, r["class"] or r["subtype"], *(dict(r.get("source_tags") or {}).get(k) or "" for k in ("sport", "surface"))))
             elif g.geom_type == "Point" and r["class"] == "tree" and ext.contains(g):
                 w.features.append(Feature(g.x, g.y, "tree", dict(r.get("source_tags") or {})))
             elif g.geom_type == "LineString" and r["class"] == "tree_row":
@@ -717,7 +725,7 @@ def load_vectors(w: World, cache: Path, release: str | None = None, progress=lam
             w.roads += roads_of(r)
     around = [q for r in beyond for q in roads_of(r)]
 
-    use = [a for a in w.areas if a.cls in ("industrial", "commercial", "retail", "residential")]
+    use = [a for a in w.areas if a.cls in ("industrial", "commercial", "retail", "residential", *CAMPUS)]
     tree = shapely.STRtree([a.poly for a in use]) if use else None
     parts: dict[str, list] = {}
     for r in raw["building_part"]:
@@ -730,9 +738,11 @@ def load_vectors(w: World, cache: Path, release: str | None = None, progress=lam
             if p.area < 6 or not ext.contains(p):
                 continue
             hit = tree.query(p.representative_point(), predicate="within") if tree is not None else []
-            kind = _kind(r, p.area, use[hit[0]].cls if len(hit) else "")
+            zones = {use[i].cls for i in hit}
+            on = next((c for c in CAMPUS if c in zones), use[hit[0]].cls if len(hit) else "")
+            kind = _kind(r, p.area, on)
             known = r["height"] is not None or r["num_floors"] is not None
-            floors = r["num_floors"] or (max(1, round(r["height"] / 3.3)) if r["height"] else DEFAULT_FLOORS[kind])
+            floors = r["num_floors"] or (max(1, round(r["height"] / 3.3)) if r["height"] else 1 if on in CAMPUS and p.area < 500 else DEFAULT_FLOORS[kind])
             height = r["height"] or floors * 3.3
             whole = Building(
                 r["id"], p, float(np.clip(height, 2.4, 600)), int(floors), kind, known, r["roof_shape"] or "",
@@ -753,6 +763,7 @@ def load_vectors(w: World, cache: Path, release: str | None = None, progress=lam
     progress("Looking at street photos", 1.0)
     panorama.fill(w, cache)
     ages.settle(w)
+    stadiums.find(w, cache, vars(w).pop("_photo", None))
     special.find(w, [(geom(r), r["class"] or "", r.get("height"), dict(r.get("source_tags") or {})) for r in raw["infrastructure"]])
 
 

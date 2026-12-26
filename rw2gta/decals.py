@@ -19,7 +19,7 @@ LIFT = 0.012
 FRINGE, GUTTER = 0.34, 0.75          # how far they reach over the hard side, in metres
 FRINGE_LONG, GUTTER_LONG = 2.4, 4.0  # metres per repeat
 COURSE, SEAM, DUST, FOOT = 0.26, 0.34, 1.1, 0.5     # whole width of what lies on the border of two materials; reach of dirt at a wall
-HARD = ("road", "lot", "parking", "sidewalk", "paving", "cobble", "concrete", "drive", "court_blue", "court_green", "court_red")
+HARD = ("road", "lot", "parking", "sidewalk", "paving", "cobble", "concrete", "drive", "court_blue", "court_green", "track_grey")
 STONES = ("cobble", "paving")
 LOOSE = ("gravel", "dirt", "sand", "bark", "desert")
 

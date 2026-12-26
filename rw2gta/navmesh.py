@@ -47,7 +47,7 @@ def _faces(w, origin):
     closed = walks.buffer(3.0, join_style="mitre").buffer(-3.0, join_style="mitre")
     ground = {"sidewalk": walks.union(drive.intersection(closed)),       # pavements run on across driveways
               "road": cover(w, "road"), "grass": cover(w, *climate.WILD),
-              "concrete": cover(w, "concrete", "paving", "parking", "lot", "drive")}
+              "concrete": cover(w, "concrete", "paving", "parking", "lot", "drive", "turf", "turf_dark", "track_red", "track_blue", "track_grey", "chalk", "chalk_yellow")}
     names = [n for n, g in ground.items() if not g.is_empty]
     walls = shapely.union_all([b.poly.buffer(BODY, join_style="mitre", mitre_limit=2.0) for b in w.buildings
                                if b.min_height < 2.0] + _posts(w)) if w.buildings else None

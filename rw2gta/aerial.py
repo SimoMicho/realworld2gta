@@ -56,8 +56,9 @@ def _wms(url, layer, box, wide, high):
 
 
 def _arcgis(url, layer, box, wide, high):
-    ask = {"bbox": ",".join(map(repr, box)), "bboxSR": 4326, "imageSR": 3857,      # in degrees the server stretches the box to the shape of the picture
-           "size": f"{wide},{high}", "format": "jpg", "f": "image"}
+    # In degrees a square is wider than high, and these servers then show more land in the north and south to fill the picture.
+    # In web mercator the shapes of box and picture agree.
+    ask = {"bbox": ",".join(map(repr, box)), "bboxSR": 4326, "imageSR": 3857, "size": f"{wide},{high}", "format": "jpg", "f": "image"}
     return f"{url}?{urllib.parse.urlencode(ask)}"
 
 
@@ -177,6 +178,7 @@ def fill(w: World, cache: Path) -> int:
     lots.fill(w, img, cache)
     if img is None:
         return 0
+    w._photo = img                                           # for `stadiums`, which lets go of it
     pavements.fill(w, img, STREETS)
     lanes = [shapely.LineString(r.line).buffer(max(r.width / 2 - 1.5, 1.0)) for r in w.roads if r.drivable and not r.tunnel and len(r.line) > 1]
     _, road = _inside(w, img, lanes)
