@@ -368,6 +368,7 @@ New kinds in `places.USES`: store, beauty, dance, insurance (48 signs, the six p
 (`plans.LOW`) the edge of the roof gets lower and the cornice plain, shops get at least 3.3 m, the sign gives way before the door, and an awning leaves 2.1 m free (`elevations.HEADROOM`) or is
 left out. `yards._shop_paths` paves the front of a shop and lays a walk to the street if nothing stands in between.
 
+0. VLAD (26 December, for later): show places one can walk into on the big map (F10), like the icons on the game's own map. The plugin already has them: the `room` lines of `rw2gta.txt`; the kind of business would have to be added.
 1. Ask VLAD about the unconfirmed list above, people and grass first.
 2. Large villas get flat roofs (Florida). Better roof shapes, perhaps from LiDAR where it is open data.
 3. No people, props or navmesh on bridge decks. Cars sometimes take shortcuts through courtyards.
