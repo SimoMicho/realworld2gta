@@ -83,7 +83,8 @@ class Graph:
         self.xy: list[tuple[float, float]] = []
         self.links: list[Link] = []
         decks = {id(d.road): d for d in getattr(getattr(w, "strata", None), "decks", None) or getattr(w, "decks", ())}    # bridges that get built
-        roads = [r for r in w.roads if r.drivable and not r.tunnel and len(r.line) > 1 and (not r.bridge or id(r) in decks)]
+        roads = [r for r in w.roads if r.drivable and not r.tunnel and len(r.line) > 1 and (not r.bridge or id(r) in decks)
+                 and not (r.subclass == "driveway" and LineString(r.line).length < 120)]      # each drive of a house would be a crossing where cars brake
         self.deck: dict[int, object] = {}       # nodes on a bridge
         # connectors used by several roads, or in the middle of one, become shared nodes
         uses: dict[str, int] = {}
@@ -325,13 +326,24 @@ def _heightmap(w, surface, origin, centre, half):
 
 
 def _crossings(g, w):
-    """Pairs of points on both sides of a street where pedestrians cross, one pair per junction arm."""
+    """Pairs of points on both sides of a street where pedestrians cross, one pair per junction arm.
+
+    Cars stop for whoever crosses there. On the street with the right of way that looks as if they stopped for nothing, so there is
+    one only with lights or where a crossing is mapped.
+    """
+    from . import roads
+    main = [k for k, r in enumerate(w.roads) if r.cls in roads.RANK and not r.tunnel and len(r.line) > 1]
+    lines = {k: LineString(w.roads[k].line) for k in main}
+    known = roads._crossings(w, main, lines, shapely.STRtree([lines[k] for k in main]))[0]
+    known = shapely.STRtree([lines[k].interpolate(at) for k, spots in known.items() for at, style in spots if style])
     walks = cover(w, "sidewalk", "drive")
     shapely.prepare(walks)
     out = []
     for i, arms in g.junction.items():
-        reach = max(a.width for a in arms) / 2
+        reach, top = max(a.width for a in arms) / 2, max(a.rank for a in arms)
         for a in arms:
+            if i not in g.signals and a.rank == top and top > 1 and not len(known.query(shapely.Point(g.xy[i] + a.direction * (reach + 4)), predicate="dwithin", distance=7.0)):
+                continue
             side = np.array((-a.direction[1], a.direction[0])) * (a.width / 2 + 1.1)
             for back in (2.0, 4.0, 6.0, 8.0):       # behind the rounding of the corner
                 mid = g.xy[i] + a.direction * (reach + back)

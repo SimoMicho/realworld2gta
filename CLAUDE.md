@@ -63,6 +63,18 @@ How it fits together:
   two. Now a block without a pale line in open lawn on both sides gets none (South Pine Avenue between Central Road and East Magnolia Street, `42.0655 -87.9787`, as VLAD said). Trees hide most, so unclear blocks
   keep the old rule. Compared with 106 mapped sides around Chicago and in Atlanta: 2 wrong, and those stay because they are mapped. Changes 5 % of the sides without data. The American
   photo server often answers 504; then nothing changes. Not seen in the game.
+- **Photos from ArcGIS servers were stretched** until 26 December: asked in degrees, the server changes the box to the shape of the picture, up to 25 % off north and south of the middle. Roof colours and
+  sidewalks in the US were therefore measured in the wrong places. Now asked in web mercator (`aerial._arcgis`), files are called `photo2_`. `USGSNAIPPlus` answers more often than `USGSNAIPImagery`. Sidewalks taken away
+  without data: 16 % of the sides instead of 5; of 23 mapped sides near Pine Avenue one was judged wrongly, and mapped ones stay anyway.
+- `lots.py`: car parks nobody mapped, seen in the same photo as wide asphalt beside service roads, metre by metre; hidden under trees up to 22 m is bridged, unseen stays empty. Example: flats on South Dwyer Avenue `42.0700 -87.9975`.
+  Flats and rows of homes on a private road get no drive of their own (`yards.Ways.shared`). Bays along public streets and car parks without any mapped road are not looked for.
+- Stop signs in car parks: only mapped ones (`w.exits`). VLAD wants them where they really are, not by rule. Rolling Meadows High School has none in OpenStreetMap; the photo is too coarse to see them.
+- Slanted crossings (Kirchhoff and Chestnut, `42.0679 -87.9867`): stop signs found no room in the sharp corner and were dropped while the line stayed. They now move back up to 10 m. Crossings lean with the walk that uses them (`roads._lean`).
+- Turning lanes past a corner (`Junction.slip`, Arlington Heights Road and Northwest Highway, `42.0829 -87.9805`): no lights, stop signs or lines for the street that runs on; before, the main road had to stop there. Paint ends at the
+  carriageway of the other street (`roads._others`), and scraps of ground under 45 m2 between lanes are asphalt.
+- Kerbs (`roads.curves`): the corner radius was 2.5 m and the game's cars need about 7, so they drove over the sidewalk. The kerb now follows `turns.find`, 1.5 m away from houses.
+- Cars that stopped on the main road at Maple Street (`42.0701 -87.9805`): likely the pedestrian crossings that every arm got in the path nodes, and house drives as junctions. Both are gone on streets with the right of way. **Not proven, look at it first.**
+  None of this block was seen in the game yet; plans and photos only.
 - `guide.py`: direction signs of highways. Number, routes and towns are the real words of OpenStreetMap's ramps (`destination`, `destination:ref`, `junction:ref`, read by `osm.py`); layout and place
   follow habit: over the lanes 15 m before an exit, beside the road 1/2 and 1 mile (500 and 1000 m) before, in the gore, and at ramps from a street. Without words a ramp shows the street it leads to.
   `guide.of(w)` plans the whole map once, before it is cut into blocks. Look at I-90 and IL 53, `42.0590 -88.0320` 1200 m, and Frankfurt `50.0530 8.6000`. Seen in the preview, not in the game.

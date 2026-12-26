@@ -186,6 +186,10 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
     land = w.extent.difference(w.water)
     feet = unary_union([b.poly for b in w.buildings if b.special != "canopy"]).buffer(0) if w.buildings else Polygon()
     roadway = _clean(roads.carriageways(w).intersection(land))
+    holes = [Polygon(r) for p in shapely.get_parts(roadway) if p.geom_type == "Polygon" for r in p.interiors]
+    holes = [h for h in holes if h.area < 45]                # scraps between turning lanes: a slab there only stops cars
+    if holes:
+        roadway = _clean(unary_union([roadway, *holes]).intersection(land).difference(feet))
     shopping = _aprons(w).difference(roadway)
     drives, paths = roads.drives(w, roadway, feet)
     apron = drives.intersection(roadway.buffer(RAMP))

@@ -85,8 +85,20 @@ def by_surface(w: World):
 def carriageways(w: World):
     """All carriageways as one polygon with rounded corners."""
     own = [r for r in w.roads if r.drivable and not r.tunnel and not r.bridge]
-    streets = unary_union([_corridor(r) for r in own if not _aisle(r) and r.subclass != "driveway"] + _tapered(w) + junctions.middles(w))
+    streets = unary_union([_corridor(r) for r in own if not _aisle(r) and r.subclass != "driveway"] + _tapered(w) + junctions.middles(w) + [curves(w)])
     return streets.buffer(CORNER, quad_segs=3).buffer(-CORNER, quad_segs=3).intersection(w.extent).simplify(0.12)
+
+
+def curves(w: World):
+    """The ground cars sweep when they turn, see `turns`: kerbs lie outside of it, or traffic would drive over the pavement at every corner."""
+    paths = [p for p in getattr(w, "turns", None) or ()]
+    if not paths:
+        return EMPTY
+    houses = shapely.STRtree([b.poly for b in w.buildings if b.min_height < 4.0])
+    paths = np.array(paths, object)
+    near = np.unique(houses.query(paths, predicate="dwithin", distance=1.5)[1])
+    swept = shapely.union_all(shapely.buffer(paths, -0.25, quad_segs=2))
+    return swept.difference(shapely.union_all(shapely.buffer(houses.geometries[near], 1.5, quad_segs=2))) if len(near) else swept
 
 
 WALK = 2.0                   # width of a mapped sidewalk
@@ -141,6 +153,9 @@ def sidewalks(w: World, roadway=None, decks=()):
                 if not len(tree.query(shapely.Point(p), predicate="dwithin", distance=r.width / 2 + 9)):
                     out.append(shapely.Point(p).buffer(r.width / 2 + SIDEWALK, quad_segs=4))
     out = unary_union(out + _landings(w, decks))
+    swept = curves(w)
+    if not swept.is_empty and not out.is_empty:              # and follows the kerb around a corner
+        out = unary_union([out, swept.buffer(1.9, quad_segs=3).intersection(out.buffer(2.0, quad_segs=2))])
     return out.buffer(-0.4, join_style="mitre").buffer(0.4, join_style="mitre")      # without slivers
 
 
@@ -346,6 +361,24 @@ def _crossings(w: World, main, lines, tree):
     return out, len(nodes) > 8, lean
 
 
+def _others(w, main, k, lines, tree):
+    """The carriageways that a road meets at an angle. Its crossings and stop lines end there, or they would run across the junction."""
+    out = []
+    for q in tree.query(lines[k], predicate="intersects"):
+        o = main[q]
+        if o == k:
+            continue
+        at = lines[k].intersection(lines[o]).centroid
+        u, v = (np.array(g.interpolate(min(s + 4, g.length)).coords[0]) - np.array(g.interpolate(max(s - 4, 0)).coords[0]) for g in (lines[k], lines[o]) for s in (g.project(at),))
+        if abs(u @ v) < 0.9 * np.hypot(*u) * np.hypot(*v):   # not the next piece of the same street
+            out.append(strip(w.roads[o].line, 0, lines[o].length, 0, w.roads[o].width - 0.4))
+    return unary_union([g for g in out if g.is_valid]) if out else EMPTY
+
+
+def _longest(g):
+    return max(shapely.get_parts(g), key=lambda p: p.area, default=EMPTY)
+
+
 def markings(w: World, roadway) -> tuple[dict, list]:
     """Painted lines {"mark_white", "mark_yellow"} and crossings [(polygon, road angle)]."""
     main = [k for k, r in enumerate(w.roads) if r.cls in RANK and not r.tunnel and len(r.line) > 1]
@@ -362,6 +395,8 @@ def markings(w: World, roadway) -> tuple[dict, list]:
     for j in junctions.find(w):
         for arm in j.arms:
             k, r = number[id(arm.road)], arm.road
+            if j.slip and r.subclass != "link":              # the lines of the street run past a turning lane
+                continue
             edge = junctions.trim(arm, j)
             room = arm.free - edge
             own = [(at - arm.at) * arm.way for at, _ in zebra[k] if 0 < (at - arm.at) * arm.way < edge + 13]
@@ -378,6 +413,7 @@ def markings(w: World, roadway) -> tuple[dict, list]:
                 lo, hi = (plan.right, plan.divide[0]) if arm.way < 0 else (plan.divide[1], plan.divide[1] + plan.backward * plan.lane)
                 a, b = sorted((arm.at + arm.way * line_at, arm.at + arm.way * (line_at + (0.4 if arm.control != "give_way" else 0.3))))
                 bar = _band(r.line, a, b, lo + 0.125, hi - 0.125, slant) if slant else strip(r.line, a, b, (lo + hi) / 2, hi - lo - 0.25)
+                bar = _longest(bar.difference(_others(w, main, k, lines, tree)))
                 far = max(0.0, slant * lo * arm.way, slant * hi * arm.way)
                 if arm.control == "give_way" and not j.signals:              # a broken line, as teeth
                     n = max(2, round((hi - lo) / 1.0))
@@ -407,6 +443,7 @@ def markings(w: World, roadway) -> tuple[dict, list]:
     for k, spots in zebra.items():
         r = w.roads[k]
         length = stations(r.line)[-1]
+        over = _others(w, main, k, lines, tree) if any(style for _, style in spots) else EMPTY
         for at, style in spots:
             if not style:
                 continue
@@ -421,11 +458,11 @@ def markings(w: World, roadway) -> tuple[dict, list]:
             side = r.width / 2 - 0.25
             if style == "lines":
                 long = stations(c)[-1]
-                white += [_band(c, u, v, -side, side, slant) for u, v in ((0, 0.25), (long - 0.25, long))]
+                white += [_longest(_band(c, u, v, -side, side, slant).difference(over)) for u, v in ((0, 0.25), (long - 0.25, long))]
                 continue
             if style == "zebra":
                 w.zebras.append((k, at))
-            crossings.append((_band(c, 0, stations(c)[-1], -side, side, slant).intersection(roadway),
+            crossings.append((_longest(_band(c, 0, stations(c)[-1], -side, side, slant).difference(over)).intersection(roadway),
                               math.atan2(*(c[1] - c[0])[::-1])))
     for k in main:
         if w.roads[k].bridge:
@@ -750,7 +787,7 @@ def parking(w: World, roadway, blocked, walks=EMPTY):
     free = unary_union([lots, *[LineString(r.line).buffer(AISLE, cap_style="flat") for r in aisles]]).intersection(paved)
     free = free.difference(walks.buffer(0.6, quad_segs=2))
     rows = []
-    for r in aisles:
+    for r in aisles + [r for r in w.roads if r.tags.get("bays") and not _aisle(r)]:
         c = shapely.get_coordinates(LineString(r.line).simplify(0.8))
         rows += [(a, math.atan2(*(b - a)[::-1]), float(np.hypot(*(b - a)))) for a, b in zip(c[:-1], c[1:]) if np.hypot(*(b - a)) > 9]
     return paved, *stalls(free, unary_union([paved, roadway]).buffer(0.05), rows)
