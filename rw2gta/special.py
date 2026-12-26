@@ -531,8 +531,107 @@ def _stadium(sink, w, b, poly, lo, hi, detail):
                     f.front("b_w_glass_blue", s + 0.8, 3.6, s + f.length / m - 1.2, h - 1.2, 0.03, (0, 0, 1, max(1, round((h - 5) / 7))))
 
 
+def _bleachers(sink, w, b, poly, lo, hi, detail):
+    """Rows of aluminium benches on a steel frame, open below: a walk along the front, stairs at its ends, rails, a room for the press."""
+    solid, st = None if detail else "METAL_SOLID_MEDIUM", b.stand
+    c, u, v, long, wide = axes(poly)
+    if abs(np.dot(st.way, u)) > abs(np.dot(st.way, v)):      # a short one that is deeper than long
+        u, v, long, wide = v, -u, wide, long
+    if np.dot(st.way, v) > 0:                                # v leads up the stand, away from the field
+        u, v = -u, -v
+    a, z = long / 2, float(np.median(w.height(*np.asarray(poly.exterior.coords)[:, :2].T)))
+    at = lambda s, t, h: (*(c + u * s + v * (t - wide / 2)), z + h)
+    walk = min(1.4, wide * 0.25)
+    n = max(3, round((wide - walk) / 0.76))
+    deep, rise, foot = (wide - walk) / n, (st.back - st.front) / n, lo - z - 0.3
+
+    def flat(mat, s0, t0, s1, t1, h0, h1, up=True, hit=None):
+        q = [at(s0, t0, h0), at(s1, t0, h0), at(s1, t1, h1), at(s0, t1, h1)]
+        tex = [(s0, t0), (s1, t0), (s1, t1), (s0, t1)]
+        sink.face(mat, q if up else q[::-1], tex if up else tex[::-1], hit)
+    flat("b_t_steel", -a, 0, a, walk, st.front, st.front, hit=solid)
+    flat("b_t_grey", -a, 0, a, walk, st.front - 0.06, st.front - 0.06, False)
+    flat("b_t_grey", -a, walk, a, wide, st.front - 0.06, st.back - 0.12, False)
+    front = Frame(sink, at(-a, 0, 0)[:2], at(a, 0, 0)[:2], z)
+    front.box("b_t_grey", 0, st.front - 0.25, -0.05, long, st.front, 0.02, "fkb", solid)
+    aisles = np.linspace(-a, a, max(2, round(long / 11)) + 1)[1:-1] if long > 14 else np.array([0.0])
+    if detail:
+        cuts = [-a, *(x for s in aisles for x in (s - 0.6, s + 0.6)), a]
+        for k in range(n):
+            t, h = walk + deep * k, st.front + rise * (k + 1)
+            Frame(sink, at(-a, t, 0)[:2], at(a, t, 0)[:2], z).front("b_t_grey", 0, h - rise, long, h)
+            flat("b_t_steel", -a, t, a, t + deep, h, h)
+            for s0, s1 in zip(cuts[::2], cuts[1::2]):        # benches, and steps in the aisles between them
+                f = Frame(sink, at(s0 + 0.03, t + deep - 0.3, 0)[:2], at(s1 - 0.03, t + deep - 0.3, 0)[:2], z)
+                f.box("b_t_white", 0, h + 0.38, -0.27, f.length, h + 0.43, 0, "ft")
+            for s in aisles:
+                f = Frame(sink, at(s - 0.6, t, 0)[:2], at(s + 0.6, t, 0)[:2], z)
+                f.box("b_t_steel", 0, h - rise, -0.02, 1.2, h - rise / 2, 0.3, "flrt")
+                f.front("b_t_yellow", 0, h - 0.05, 1.2, h, 0.012)
+    else:
+        flat("b_t_steel", -a, walk, a, wide, st.front + rise * 0.6, st.back + rise * 0.1, hit=solid)
+    # frame
+    for i in range(m := max(2, round(long / (5.5 if detail else 11))) + 1):
+        s = -a + 0.15 + (long - 0.3) * i / (m - 1)
+        legs = [(t, st.front if t < walk else st.front + (st.back - st.front) * (t - walk) / (wide - walk)) for t in np.linspace(0.15, wide - 0.15, max(2, round(wide / 3.6)) + 1)]
+        for t, h in legs:
+            beam(sink, "b_t_grey", at(s, t, foot), at(s, t, h - 0.1), 0.06, solid)
+        if detail:
+            for (t0, h0), (t1, h1) in zip(legs, legs[1:]):
+                beam(sink, "b_t_grey", at(s, t0, 0.1), at(s, t1, h1 - 0.2), 0.03)
+    # rails: along the front with gaps at nothing but its ends, up both sides, along the back
+    top = [(-a, walk, st.front), (-a, wide, st.back), (a, wide, st.back), (a, walk, st.front)]
+    runs = [((-a, 0.05, st.front), (a, 0.05, st.front))] if st.front > 0.55 else []
+    for p, q in [*runs, *zip(top, top[1:])]:
+        for h in (0.55, 1.08):
+            beam(sink, "b_t_steel", at(p[0], p[1], p[2] + h), at(q[0], q[1], q[2] + h), 0.03, solid)
+        if detail:
+            ln = math.hypot(q[0] - p[0], q[1] - p[1])
+            for r in np.linspace(0, 1, max(1, round(ln / 2.4)) + 1):
+                x = [i + (j - i) * r for i, j in zip(p, q)]
+                beam(sink, "b_t_steel", at(x[0], x[1], x[2] - 0.05), at(x[0], x[1], x[2] + 1.08), 0.028)
+    if not detail:                                           # nobody falls through the rail at the back
+        q = [at(a, wide, st.back - 0.1), at(-a, wide, st.back - 0.1), at(-a, wide, st.back + 0.5), at(a, wide, st.back + 0.5)]
+        sink.face("b_t_grey", q, [(0, 0), (long, 0), (long, 0.6), (0, 0.6)], solid)
+        sink.face("b_t_grey", q[::-1], [(0, 0), (long, 0), (long, 0.6), (0, 0.6)], solid)
+    # stairs at both ends of the front walk
+    if st.front > 0.55:
+        steps = max(2, math.ceil(st.front / 0.18))
+        run = steps * 0.29
+        for s in (-1, 1):
+            e = lambda x, t, h: at(s * (a + x), t, h)
+            order = 1 if s > 0 else -1
+            if detail:
+                for k in range(steps):
+                    h, x = st.front - st.front * (k + 1) / steps, 0.29 * k
+                    q = [e(x, 0.1, h), e(x + 0.31, 0.1, h), e(x + 0.31, walk - 0.05, h), e(x, walk - 0.05, h)][::order]
+                    sink.face("b_t_steel", q, [(0, 0), (0.3, 0), (0.3, 1.2), (0, 1.2)])
+                    sink.face("b_t_grey", [(*p[:2], p[2] - 0.04) for p in q[::-1]], [(0, 0), (0.3, 0), (0.3, 1.2), (0, 1.2)])
+            else:
+                q = [e(0, 0.1, st.front), e(run, 0.1, 0), e(run, walk - 0.05, 0), e(0, walk - 0.05, st.front)][::order]
+                sink.face("b_t_steel", q, [(0, 0), (run, 0), (run, 1.2), (0, 1.2)], solid)
+            for t in (0.1, walk - 0.05):
+                beam(sink, "b_t_grey", e(0, t, st.front - 0.1), e(run, t, -0.1), 0.06)
+                beam(sink, "b_t_steel", e(0, t, st.front + 1.05), e(run, t, 0.95), 0.03, solid)
+                beam(sink, "b_t_steel", e(run, t, -0.2), e(run, t, 0.95), 0.03, solid)
+    if st.box and wide > 7 and long > 20:                    # it looks out over the last rows
+        h, half = st.back - rise * 2 + 0.25, min(5.0, long * 0.14)
+        f = Frame(sink, at(-half, wide - 2.3, 0)[:2], at(half, wide - 2.3, 0)[:2], z)
+        f.box("b_w_metal_grey", 0, h, -3.0, 2 * half, h + 2.9, 0, "fklr", solid)
+        f.box("b_t_navy", -0.3, h + 2.9, -3.2, 2 * half + 0.3, h + 3.1, 0.5, "fklrtb", solid)
+        f.front("b_t_grey", 0, h, 2 * half, h + 0.08, 0.02)
+        flat("b_t_grey", -half, wide - 2.3, half, wide + 0.7, h, h, False)
+        for i in range(k := max(2, round(half))):
+            w0 = 0.25 + (2 * half - 0.5) * i / k
+            f.front("b_w_glass_blue", w0 + 0.05, h + 1.05, w0 + (2 * half - 0.5) / k - 0.05, h + 2.3, 0.03, (0, 0, 0.5, 0.25))
+        for s in (-half + 0.1, half - 0.1):
+            beam(sink, "b_t_grey", at(s, wide + 0.6, foot), at(s, wide + 0.6, h), 0.09, solid)
+
+
 def _stand(sink, w, b, poly, lo, hi, detail):
     """One raked stand that looks at the closest field, with a roof when it is a big one."""
+    if b.stand is not None:
+        return _bleachers(sink, w, b, poly, lo, hi, detail)
     solid = None if detail else "CONCRETE"
     c, u, v, long, wide = axes(poly)
     pitches = [a.poly for a in w.areas if a.cls in ("pitch", "track", "stadium")]

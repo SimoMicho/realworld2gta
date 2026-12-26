@@ -49,7 +49,8 @@ MATERIAL = {
     "snow": (12.0, "SNOW_LOOSE"), "meadow": (9.0, "GRASS_LONG"), "scrub": (9.0, "GRASS_SHORT"), "field": (9.0, "MUD_HARD"), "planks": (2.4, "WOOD_SOLID_MEDIUM"), "marsh": (9.0, "MARSH"),
     "moss": (9.0, "ROCK_MOSSY"), "desert": (11.0, "SAND_COMPACT"),
     "seabed": (10.0, "SAND_UNDERWATER"), "pool": (4.0, "CONCRETE"),
-    "chalk": (2.0, "GRASS"), "bark": (4.0, "SAND_LOOSE"), "court_blue": (6.0, "TARMAC"), "court_green": (6.0, "TARMAC"), "court_red": (6.0, "TARMAC"),
+    "chalk": (2.0, "GRASS"), "bark": (4.0, "SAND_LOOSE"), "court_blue": (6.0, "TARMAC"), "court_green": (6.0, "TARMAC"), "track_red": (6.0, "TARMAC"), "track_blue": (6.0, "TARMAC"), "track_grey": (6.0, "TARMAC"),
+    "turf": (6.0, "GRASS"), "turf_dark": (6.0, "GRASS"), "chalk_yellow": (2.0, "GRASS"),
 }
 
 
@@ -296,10 +297,13 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
         claim(unary_union(islands) if islands else None, "grass")
         w.planters += [p.centroid.coords[0] for p in islands]
         claim(field.difference(shopping), "lot", ROAD)
+    mown, arid = _mown(w), climate.of(w).group in nature.ARID
     for name, area in seen.items():
         if name == "field":
             for p in shapely.get_parts(area):
                 claim(p, "field", angle=_long_side(p))
+        if name in ("meadow", "scrub") and not arid:         # nobody lets the lawn of a school grow into a meadow
+            area = _areas(area.difference(mown))
         claim(area, name)
     hard = unary_union([g for g in (roadway, walks, lots, drives, paths) if g is not None])
     for material, shapes in gardens.plan(w, yards, hard, unary_union([walks, roadway])).items():
@@ -325,6 +329,12 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
 def _managed(w: World):
     """Green that people water and mow, whatever the climate."""
     own = [a.poly for a in w.areas if a.cls in nature.MANAGED]
+    return unary_union(own) if own else Polygon()
+
+
+def _mown(w: World):
+    """Grounds that are kept as lawn between their buildings."""
+    own = [a.poly for a in w.areas if a.cls in nature.KEPT]
     return unary_union(own) if own else Polygon()
 
 

@@ -56,7 +56,9 @@ def _wms(url, layer, box, wide, high):
 
 
 def _arcgis(url, layer, box, wide, high):
-    ask = {"bbox": ",".join(map(repr, box)), "bboxSR": 4326, "imageSR": 4326, "size": f"{wide},{high}", "format": "jpg", "f": "image"}
+    # In degrees a square is wider than high, and these servers then show more land in the north and south to fill the picture.
+    # In web mercator the shapes of box and picture agree.
+    ask = {"bbox": ",".join(map(repr, box)), "bboxSR": 4326, "imageSR": 3857, "size": f"{wide},{high}", "format": "jpg", "f": "image"}
     return f"{url}?{urllib.parse.urlencode(ask)}"
 
 
@@ -122,7 +124,7 @@ def picture(w: World, cache: Path) -> np.ndarray | None:
     """The photo of a place as uint8 [row, column, rgb], first row in the north, or None where there is none."""
     x0, y0, x1, y1 = w.bbox
     country = w.country or ("US" if -125 < x0 < -66.9 and 24.4 < y0 < 49 else "")
-    store = cache / ("photo_" + "_".join(f"{v:.5f}" for v in w.bbox) + ".jpg")
+    store = cache / ("aerial_" + "_".join(f"{v:.5f}" for v in w.bbox) + ".jpg")
     for kind, url, layer, area, credit in SERVICES.get(country, ()):
         if area and not (area[0] <= x0 and area[1] <= y0 and x1 <= area[2] and y1 <= area[3]):
             continue
@@ -175,6 +177,7 @@ def fill(w: World, cache: Path) -> int:
         return 0
     if img is None:
         return 0
+    w._photo = img                                           # for `stadiums`, which lets go of it
     pavements.fill(w, img, STREETS)
     lanes = [shapely.LineString(r.line).buffer(max(r.width / 2 - 1.5, 1.0)) for r in w.roads if r.drivable and not r.tunnel and len(r.line) > 1]
     _, road = _inside(w, img, lanes)

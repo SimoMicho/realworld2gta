@@ -284,7 +284,7 @@ def yards(w: World, homes, open_land, hard, walks, us: bool = True) -> list:
 
 def plan(w: World, open_land, hard, walks) -> dict[str, list]:
     """Lay out all gardens. Returns ground patches by material: [(shape, angle)]. Sets `w.fences` and `w.yard_gear`."""
-    w.fences, w.yard_gear, out = [], [], {}
+    w.fences, w.yard_gear, out = [f for v in getattr(w, "venues", ()) for f in v.fences], [], {}
     c, where = climate.of(w), region(w.lat0, w.lon0, w)
     real = _mapped(w, hard)
     made = getattr(w, "building_plans", (None, ()))[1]

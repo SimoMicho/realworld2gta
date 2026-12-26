@@ -14,7 +14,7 @@ import shapely.affinity
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import unary_union
 
-from .shapes import Sink
+from .shapes import Frame, Sink
 from .world import World
 
 LINE = 0.12
@@ -46,19 +46,74 @@ class Field:
         return self.shape(box(u0, v0, u1, v1))
 
 
+def north_american(w: World) -> bool:
+    lon, lat = w.lon0, w.lat0
+    return w.country in ("US", "CA") if getattr(w, "country", "") else -168 < lon < -52 and lat > 49 or -125 < lon < -66.9 and 24.4 < lat < 49
+
+
 def _lines(*parts):
     """Painted lines from outlines and polylines in field coordinates."""
     return unary_union([shapely.buffer(p.boundary if p.geom_type == "Polygon" else p, LINE / 2, cap_style="square", quad_segs=2) for p in parts])
 
 
-def _soccer(f: Field):
-    a, b = min(f.long / 2 - 1.5, 52.5), min(f.wide / 2 - 1.5, 34.0)
+def _soccer(f: Field, half=None):
+    a, b = half or min(f.long / 2 - 1.5, 52.5), min(f.wide / 2 - 1.5, 34.0)
     k = min(a / 52.5, b / 34.0)
     parts = [box(-a, -b, a, b), LineString(((0, -b), (0, b))), Point(0, 0).buffer(9.15 * k, quad_segs=8)]
     for s in (-1, 1):
         for deep, half in ((16.5 * k, 20.15 * k), (5.5 * k, 9.16 * k)):
             parts.append(LineString(((s * a, -half), (s * (a - deep), -half), (s * (a - deep), half), (s * a, half))))
     return _lines(*parts), a
+
+
+DIGITS = {"0": ((0, 0), (1, 0), (1, 2), (0, 2), (0, 0)), "1": ((0.5, 0), (0.5, 2), (0.15, 1.7)), "2": ((1, 0), (0, 0), (0, 1), (1, 1), (1, 2), (0, 2)),
+          "3": ((0, 0), (1, 0), (1, 2), (0, 2)), "4": ((0.9, 0), (0.9, 2), (0, 0.7), (1.1, 0.7)), "5": ((0, 0), (1, 0), (1, 1.1), (0, 1.1), (0, 2), (1, 2))}
+
+
+def _american(f: Field):
+    """Lines of an American football field, 120 by 53 1/3 yards, and its end zones. None if there is no room for one."""
+    yard = min(0.9144, (f.long - 0.5) / 120, (f.wide - 0.5) / 53.34)
+    if yard < 0.78:
+        return None
+    a, b = 60 * yard, 26.67 * yard
+    lines = [box(-a, -b, a, b), *(LineString(((x * 5 * yard, -b), (x * 5 * yard, b))) for x in range(-10, 11))]
+    thin = [LineString(((x * yard, s * h - 0.3), (x * yard, s * h + 0.3))) for x in range(-49, 50) if x % 5 for s in (-1, 1) for h in (8.9 * yard,)]
+    numbers = []
+    for x in range(-40, 41, 10):
+        for s in (-1, 1):                                    # they stand upright for the crowd on each side
+            for digit, at in zip(str(50 - abs(x)), (-1.35, 0.35)):
+                g = LineString(DIGITS[digit])
+                if digit == "3":
+                    g = unary_union([g, LineString(((0.2, 1), (1, 1)))])
+                g = shapely.affinity.translate(shapely.affinity.scale(g, 1.0, 0.9, origin=(0, 0)), at, -18.6 * yard)
+                numbers.append(shapely.affinity.translate(g if s < 0 else shapely.affinity.rotate(g, 180, origin=(0, 0)), x * yard, 0))
+    marks = unary_union([_lines(*lines, *thin), *(g.buffer(0.13, cap_style="square", join_style="mitre", quad_segs=1) for g in numbers)])
+    zones = unary_union([box(s * 50 * yard, -b, s * a, b) if s > 0 else box(-a, -b, -50 * yard, b) for s in (-1, 1)])
+    return marks, zones, a
+
+
+def field_marks(f: Field, played) -> tuple[dict, list]:
+    """Everything painted on a grass or turf field for the sports played there, and their goals. Lines of a second sport are yellow."""
+    out, gear, main, high = {}, [], "chalk", None
+    if "american_football" in played and (got := _american(f)):
+        marks, zones, high = got
+        out["chalk"], out["turf_dark"], main = f.shape(marks), f.shape(zones), "chalk_yellow"
+        for s in (-1, 1):
+            gear.append(("posts", f.at(s * (high + 0.1), 0), f.u * -s))
+    if (high is None or set(played) - {"american_football"}) and f.wide > 18:
+        room = Field.__new__(Field)
+        room.__dict__.update(f.__dict__)
+        if high is not None:                                 # both sports share the end lines, as at schools
+            room.long, room.wide = 2 * high + 3, min(f.wide - 1.0, 71.0)
+        lines, end = _soccer(room, high)
+        if high is not None:                                 # where two lines meet, the white one stays
+            out["chalk_yellow"] = f.shape(lines).difference(out["chalk"])
+        else:
+            out["chalk"] = f.shape(lines)
+        k = min(1.0, room.wide / 60)
+        for s in (-1, 1):
+            gear.append(("goal", f.at(s * end, 0), f.u * -s, max(4.0, 7.32 * k)))
+    return out, gear
 
 
 def _tennis(u, v):
@@ -96,17 +151,32 @@ def _home(poly: Polygon):
 
 def plan(w: World) -> dict:
     """{material: area} to claim before the lawn, first ones on top. Also sets `w.gear` for `build`."""
-    out: dict[str, list] = {"chalk": [], "court_blue": [], "court_green": [], "court_red": [], "dirt": [], "bark": []}
-    w.gear = []
+    out: dict[str, list] = {m: [] for m in ("chalk", "chalk_yellow", "court_blue", "court_green", "track_red", "track_blue", "track_grey", "turf_dark", "turf", "sand", "gravel", "dirt", "bark")}
+    usa = north_american(w)
+    w.gear, venues, courts = [], getattr(w, "venues", ()), []
+    for v in venues:                                         # tracks with their fields, laid out for the whole map
+        for m, g in v.paint.items():
+            out[m].append(g)
+        w.gear += v.gear
     for a in w.areas:
         if a.cls == "playground" and a.poly.area > 40:
             out["bark"].append(a.poly)
             w.gear.append(("playground", a.poly))
         if a.cls == "track" and a.poly.area > 500:
-            out["court_red"].append(a.poly)
+            if not any(v.outline.intersects(a.poly) for v in venues):
+                kind = a.sport.split(";")[0].strip()
+                out["dirt" if kind in ("horse_racing", "equestrian", "bmx", "motocross", "dog_racing") or a.surface in ("dirt", "sand", "ground") else
+                    "track_grey" if kind in ("motor", "karting", "cycling", "skating", "running_dirt") or a.surface in ("asphalt", "concrete") else "track_red"].append(a.poly)
         if a.cls != "pitch" or a.poly.area < 60:
             continue
         f, sport = Field(a.poly), a.sport.split(";")[0].strip()
+        played = {s.strip() for s in a.sport.split(";") if s.strip()}
+        if usa and "football" in played:                     # there the word means the American game
+            played = played - {"football"} | {"american_football"}
+        if sport in GRASSY and any(v.lined and v.inner.intersection(a.poly).area > 0.5 * a.poly.area for v in venues):
+            continue
+        if a.surface in ("artificial_turf", "artificial", "turf"):
+            out["turf"].append(a.poly)
         if sport in ("baseball", "softball", "cricket_nets") or (not sport and f.full < 0.86 and a.poly.area > 1500):
             plate, way = _home(a.poly)
             side = min(27.4, 0.3 * math.sqrt(a.poly.area))
@@ -127,7 +197,7 @@ def plan(w: World) -> dict:
             if sport in ("tennis", "pickleball", "padel", "badminton") or (sport == "volleyball"):
                 n = max(1, round(f.long / 17)) if f.long > 1.35 * 24 and 20 < f.wide < 48 else 1       # several courts side by side
                 turned = n > 1
-                out["court_green"].append(a.poly)
+                courts.append(a.poly if a.poly.area > 430 or sport != "tennis" else a.poly.buffer(3.2, join_style="mitre"))      # many are mapped line to line
                 for i in range(n):
                     at = (i + 0.5) * f.long / n - f.long / 2
                     if turned:
@@ -139,8 +209,8 @@ def plan(w: World) -> dict:
                         lines = shapely.affinity.scale(_tennis(0, 0), k, k, origin=(0, 0))
                         net = f.at(0, -6.4 * k), f.at(0, 6.4 * k)
                     out["chalk"].append(f.shape(lines))
+                    out["court_blue"].append(f.shape(shapely.convex_hull(lines)))
                     w.gear.append(("net", *net))
-                w.gear.append(("fence", a.poly))
             else:
                 out["court_blue"].append(a.poly)
                 half = f.long > 0 and f.long < 19                                                    # half a court has one hoop
@@ -150,12 +220,14 @@ def plan(w: World) -> dict:
                     for s in ((1,) if half else (-1, 1)):
                         w.gear.append(("hoop", f.at(s * (x + 0.3), 0), f.u * -s))
         elif sport in GRASSY or (not sport and f.full > 0.86):
-            if f.wide > 18:
-                lines, end = _soccer(f)
-                out["chalk"].append(f.shape(lines))
-                k = min(1.0, f.wide / 60)
-                for s in (-1, 1):
-                    w.gear.append(("goal", f.at(s * end, 0), f.u * -s, max(4.0, 7.32 * k)))
+            marks, gear = field_marks(f, played)
+            for m, g in marks.items():
+                if m != "turf_dark" or a.surface in ("artificial_turf", "artificial", "turf"):
+                    out[m].append(g)
+            w.gear += gear
+    for g in shapely.get_parts(unary_union(courts).buffer(1.2, join_style="mitre").buffer(-1.2, join_style="mitre")) if courts else ():
+        out["court_green"].append(g)                         # courts side by side share their surround and one fence
+        w.gear.append(("fence", g))
     return {m: unary_union(g) for m, g in out.items() if g}
 
 
@@ -213,6 +285,69 @@ def _goal(sink, z, at, way, width):
     for t in np.linspace(0, 1, 9)[1:-1]:
         p = l + (r - l) * t
         _bar(sink, (*(p + back * 0.5), z + high), (*(p + back), z), 0.012)
+
+
+def _posts(sink, z, at, way):
+    """Goal of American football: a cross bar at 10 feet on one bent post, two uprights."""
+    side, foot, yellow = np.array((-way[1], way[0])) * 3.56, at - way * 2.0, "b_t_yellow"
+    _bar(sink, (*foot, z - 0.2), (*foot, z + 2.3), 0.09, yellow, STEEL)
+    _bar(sink, (*foot, z + 2.3), (*at, z + 3.05), 0.08, yellow)
+    _bar(sink, (*(at + side), z + 3.05), (*(at - side), z + 3.05), 0.07, yellow, STEEL)
+    for p in (at + side, at - side):
+        _bar(sink, (*p, z + 3.05), (*p, z + 9.2), 0.05, yellow)
+
+
+def _mast(sink, z, at, way):
+    """Flood lights on a steel pole."""
+    side = np.array((-way[1], way[0]))
+    _bar(sink, (*at, z - 0.3), (*at, z + 21.5), 0.17, "b_t_grey", STEEL)
+    for k in range(3):
+        h, o = z + 19.3 + k * 1.05, at + way * 0.25
+        _bar(sink, (*(o - side * 2.2), h), (*(o + side * 2.2), h), 0.05, "b_t_grey")
+        for s in np.linspace(-1.9, 1.9, 5):
+            p, r = o + side * s, side * 0.27
+            q = [(*(p - r + way * 0.3), h - 0.3), (*(p + r + way * 0.3), h - 0.3), (*(p + r + way * 0.1), h + 0.25), (*(p - r + way * 0.1), h + 0.25)]
+            _sheet(sink, q, "b_t_white")
+
+
+def _board(sink, z, at, way):
+    """Score board on two posts."""
+    a, b = at + np.array((way[1], -way[0])) * -3.6, at + np.array((way[1], -way[0])) * 3.6
+    f = Frame(sink, b, a, z) if np.dot(Frame(sink, a, b, z).n, way) < 0 else Frame(sink, a, b, z)
+    for s in (1.0, 6.0):
+        f.box("b_t_grey", s, -0.3, -0.35, s + 0.22, 3.0, -0.1, "fklr", STEEL)
+    f.box("b_t_navy", 0, 2.6, -0.35, 7.2, 5.6, 0.0, "fklrtb", STEEL)
+    f.box("b_t_white", 0.12, 2.72, 0.0, 7.08, 2.8, 0.03, "f")
+    f.box("b_t_white", 0.12, 5.4, 0.0, 7.08, 5.48, 0.03, "f")
+    for s0, z0, s1, z1 in ((0.5, 3.9, 2.0, 5.0), (2.7, 4.2, 4.5, 5.0), (5.2, 3.9, 6.7, 5.0), (1.0, 3.1, 1.9, 3.6), (3.2, 3.1, 4.0, 3.6), (5.3, 3.1, 6.2, 3.6)):
+        f.box("b_t_black", s0, z0, 0.0, s1, z1, 0.03, "f")
+
+
+def _gate(sink, w, at, way):
+    """The way in: two posts with a beam, both leaves of the gate open, and a booth for tickets inside."""
+    side = np.array((-way[1], way[0]))
+    a, b = at - side * 2.6, at + side * 2.6
+    z = max(float(w.surface(*a)), float(w.surface(*b)))
+    for p in (a, b):
+        _bar(sink, (*p, z - 0.6), (*p, z + 3.3), 0.13, "b_t_navy", STEEL)
+        leaf = p + way * 2.2
+        _mesh(sink, p, leaf, float(w.surface(*p)), float(w.surface(*leaf)), 1.8, 0.45)
+    lo, hi = sorted((z + 3.0, z + 3.75))
+    f = Frame(sink, a - side * 0.2, b + side * 0.2, 0.0)
+    f.box("b_t_navy", 0, lo, -0.08, f.length, hi, 0.08, "fklrtb", STEEL)
+    for s in (lo + 0.1, hi - 0.16):
+        for d in (0.08, -0.1):
+            f.box("b_t_white", 0.1, s, d, f.length - 0.1, s + 0.06, d + 0.02, "fk")
+    c = at - way * 2.6 + side * 3.9
+    k = float(w.surface(*c))
+    p, q = c - way * 1.1 - side * 1.1, c + way * 1.1 - side * 1.1
+    f = Frame(sink, p, q, k)
+    if np.dot(f.n, -side) < 0:
+        f = Frame(sink, q, p, k)
+    f.box("b_w_metal_grey", 0, -0.4, -2.2, 2.2, 2.5, 0.0, "fklr", "CONCRETE")
+    f.box("b_t_navy", -0.25, 2.5, -2.45, 2.45, 2.66, 0.25, "fklrtb", "CONCRETE")
+    f.box("b_t_black", 0.45, 1.05, 0.0, 1.75, 1.95, 0.02, "f")
+    f.box("b_t_white", 0.35, 0.95, 0.0, 1.85, 1.03, 0.22, "ftblr")
 
 
 def _hoop(sink, z, at, way):
@@ -311,6 +446,14 @@ def build(w: World, tiles, out) -> None:
             _goal(sink, height(g[0]), *g)
         elif kind == "hoop":
             _hoop(sink, height(g[0]), *g)
+        elif kind == "posts":
+            _posts(sink, height(g[0]), *g)
+        elif kind == "mast":
+            _mast(sink, height(g[0]), *g)
+        elif kind == "board":
+            _board(sink, height(g[0]), *g)
+        elif kind == "gate":
+            _gate(sink, w, *g)
         elif kind == "net":
             _net(sink, max(map(height, g)), *g)
         elif kind == "backstop":

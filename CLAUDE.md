@@ -17,7 +17,7 @@ things stand and what cost time. Keep it current: change it in the same commit a
 ## Get going (Linux, a fresh container)
 
     python3.13 -m venv /tmp/venv && /tmp/venv/bin/pip install -r requirements.txt
-    for t in ground roads buildings life look app nature route people blocks santos; do /tmp/venv/bin/python tests/test_$t.py; done       # no network needed
+    for t in ground roads buildings life look app nature route people blocks santos stadiums; do /tmp/venv/bin/python tests/test_$t.py; done       # no network needed
     /tmp/venv/bin/python devtools/generate.py 42.0623567 -87.9777002 600 /tmp/out /tmp/geo         # about 45 s
 
 Two test places: VLAD's Chicago suburb `42.06235670106840 -87.97770023345947` (houses, parks, a pond, a school) and
@@ -274,6 +274,17 @@ Rules for every place, nothing drawn by hand:
 - Places without streets, houses or trees work. Business areas out of reach of cars get no car park (Namche Bazaar once was one).
 
 Seen in the game: the Chicago suburb (summer and winter), Zermatt, Delhi, Merzouga, Ubud, Tucson. Not yet: arctic.
+
+**Stadiums and sports fields (`stadiums.py`, `sports.py`, 26 December; preview only, not seen in the game):** the map knows Rolling Meadows High School (`42.0650 -88.0180`) as a track and a soccer pitch. `stadiums.find` lays out every running
+track once for the whole map (`w.venues`, `World.view` hands them to the blocks) and adds the rest: (1) stands from a small laser scan around each track (`find_stands`: strips that rise evenly away from it; a mapped building in that place becomes the stand),
+(2) colour of the lanes and artificial turf from the aerial photo (`_is_turf`, right on 16 fields), (3) by custom only in the USA and Canada and only without a scan: a large stand towards the school, a small one opposite. There also fence, gate with
+booth, score board and masts. American football lines are white, soccer lines on the same field yellow (`sports.field_marks`, also for any pitch tagged with both). Elsewhere only lanes and mapped stands. Bleachers: `special._bleachers`; their far version is the collision.
+Looked at: Rolling Meadows, Palatine `42.12903 -88.02237`, Prospect `42.07662 -87.95053`, Freiburg `47.99073 7.82723`, Amsterdam `52.34352 4.8541`. Check in the game: walking up stairs and rows, under the stand, colours of track and turf by day.
+Not done: school colours and names, tennis courts are always blue, long jump, Amsterdam's Olympic stadium is a flat ring with windows, stands beside pitches without a track are only those of the map.
+**Lawn and tall grass:** the lime green ground at that school was the meadow of the satellite's land cover. Grounds in `nature.KEPT` (schools, parks, residential and so on) are now mown outside dry climates; real meadows are darker and carry the game's
+`proc_grasses01` knee-high and closer (`grass.TALL`). Watch frames per second in a large meadow. Small unknown buildings on school grounds are no longer houses with back yards (`world.CAMPUS`).
+**American photos were squeezed:** until 0.8.6 `aerial._arcgis` asked in degrees, and the server showed a third more land from north to south, so roof colours and the sidewalk rule looked at the wrong spots in the USA and Czechia. Now they fit the outlines to about a metre.
+Old photos in the cache have another name and are ignored. The comparison of `pavements.py` with 106 mapped sides was made before this.
 
 **Dry places (`drylands.py`, `satellite.py`; Tucson and Uluru seen in the game):** sixteen plant communities from Sonora to the Gobi, chosen by climate and place
 (`community`). Each lists big plants one by one and small ones for the grass batches, in plants per hectare of closed scrub. The land cover thins them: `life` is the

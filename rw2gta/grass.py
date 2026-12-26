@@ -22,6 +22,8 @@ LAWN = {"urbangrngrass_01": (0.86, (0.6, 1.2, 0.3), 50, 15.0), "urbangrnfrnds_01
 MOST_PLANTS = {"performance": 150_000, "balanced": 350_000, "high": 600_000}
 WILD = {"proc_grasses01": (0.55, (0.4, 0.8, 0.2), 100, 18.0), "urbanweeds01": (0.2, (0.5, 1.2, 0.3), 45, 15.0),
         "proc_grassfronds01": (0.25, (0.4, 0.8, 0.2), 30, 12.0)}
+# what nobody mows stands to the knees and closer together
+TALL = {"proc_grasses01": (0.74, (0.65, 1.15, 0.2), 100, 24.0), "proc_grassfronds01": (0.16, (0.5, 0.95, 0.2), 40, 15.0), "urbanweeds01": (0.10, (0.6, 1.3, 0.3), 45, 15.0)}
 # low plants of dry country: size range, drawn up to, fades from
 SCRUB = {**{n: (1.0, (0.6, 1.25, 0.3), 100, 60.0) for n in (drylands.BRITTLE, drylands.SAGE, drylands.BIGSAGE, drylands.BRUSH, drylands.LOW, drylands.DRYPLANT,
                                                             drylands.LEAFY, drylands.LUPIN, drylands.LIZARD)},
@@ -48,10 +50,10 @@ def _spots(w, area, step, rng):
 
 
 def plant(w, surface):
-    """(model, xy, z, normal, size 0-1, tone) groups of all plants, for the files and for tests."""
+    """(rules, model, xy, z, normal, size 0-1, tone) groups of all plants, for the files and for tests."""
     rng = np.random.default_rng(zlib.crc32((f"{w.lat0:.5f},{w.lon0:.5f} grass" + ("" if w.core is w.extent else f" {w.x0:.0f} {w.y0:.0f}")).encode()))
     step, out = STEP.get(w.options.name, 1.15), []
-    kinds = ((LAWN, "grass", step), (WILD, "forest", step * 1.5), (WILD, "meadow", step * 1.2), (DRY, "scrub", step * 2.2), (DRY, "moss", step * 3.0),
+    kinds = ((LAWN, "grass", step), (WILD, "forest", step * 1.5), (TALL, "meadow", step * 0.9), (DRY, "scrub", step * 2.2), (DRY, "moss", step * 3.0),
              (WILD, "marsh", step * 1.3))
     if climate.of(w).winter:                                 # snow lies on it
         return []
@@ -68,7 +70,7 @@ def plant(w, surface):
             n /= np.linalg.norm(n, axis=1, keepdims=True)
             k = np.maximum(np.abs(dx), np.abs(dy)) < 0.4
             if k.any():
-                out.append((model, q[k], z[k], n[k], rng.random(k.sum()), 1 + rng.normal(0, 0.07, k.sum())))
+                out.append((SCRUB, model, q[k], z[k], n[k], rng.random(k.sum()), 1 + rng.normal(0, 0.07, k.sum())))
     own = lambda layer: cover(w, layer) if w.core is w.extent else cover(w, layer).intersection(w.core)
     total = sum(own(layer).area / apart ** 2 for _, layer, apart in kinds)
     thin = max(1.0, math.sqrt(total / (MOST_PLANTS.get(w.options.name, 350_000) * w.options.share)))        # whole valleys of meadow get fewer blades
@@ -97,30 +99,29 @@ def plant(w, surface):
             k = flat & (pick >= at) & (pick < at + share)
             at += share
             if k.any():
-                out.append((model, q[k], z[k], n[k], size[k], tone[k]))
+                out.append((names, model, q[k], z[k], n[k], size[k], tone[k]))
     return out
 
 
 def build(w, surface, origin, name: str) -> dict[str, bytes]:
     """Files `<name>_grass_XX.ymap`."""
-    groups, rules, cells = plant(w, surface), LAWN | DRY | WILD | SCRUB, {}
+    groups, cells = plant(w, surface), {}
     x0, y0, x1, _ = w.core.bounds
     side = BLOCK_CELL if x1 - x0 < w.x1 - w.x0 else CELL     # the game has room for 10,020 .ymap in all, large maps have to save
     c = climate.of(w)
     tint = np.array(TINT) * (np.array(c.look[0]) / climate.BASE["grass"])          # yellower where summers are dry
-    for model, q, z, n, size, tone in groups:
+    for rule, model, q, z, n, size, tone in groups:
         key = np.floor((q - (x0, y0)) / TILE).astype(int)
         order = np.lexsort((key[:, 1], key[:, 0]))
         cut = np.flatnonzero(np.any(np.diff(key[order], axis=0) != 0, axis=1)) + 1
         for k in np.split(order, cut):
             for part in np.array_split(k, math.ceil(len(k) / MOST)):
                 cells.setdefault(tuple((key[k[0]] * TILE // side).astype(int)), []).append(
-                    (model, np.column_stack((q[part], z[part])) + origin, n[part], size[part], tone[part]))
+                    (rule[model], model, np.column_stack((q[part], z[part])) + origin, n[part], size[part], tone[part]))
     files = {}
     for i, (_, batches) in enumerate(sorted(cells.items())):
         m, lo, hi, reach = Ymap(name=f"{name}_grass_{i:02d}"), [], [], 0
-        for model, p, n, size, tone in batches:
-            _, scale, lod, fade = rules[model]
+        for (_, scale, lod, fade), model, p, n, size, tone in batches:
             a, b = p.min(0) - 0.01, p.max(0) + 0.01
             colour = np.clip(np.array(tint)[None] * tone[:, None], 0, 255).astype(int).tolist()
             m.grass_batch(batch_aabb=Aabb(Vector3(*a.tolist()), Vector3(*b.tolist())), scale_range=Vector3(*scale), archetype_name=model,

@@ -123,7 +123,7 @@ class Placer:
         kerbs = [_pieces(r) for part in shapely.get_parts(self.hard) if part.geom_type == "Polygon" for r in (part.exterior, *part.interiors)]
         self.kerbs = shapely.STRtree(np.concatenate(kerbs)) if kerbs else None
         shapely.prepare(self.hard)
-        play = [a.poly for a in w.areas if a.cls in ("pitch", "playground")]
+        play = [a.poly for a in w.areas if a.cls in ("pitch", "playground")] + [v.outline for v in getattr(w, "venues", ())]
         if play:                                             # nothing stands on a sports field but its own goals
             self.area = self.area.difference(shapely.union_all(play).buffer(1.0, quad_segs=2))
         decks = [d.outline.buffer(1.5) for d in getattr(getattr(w, "strata", None), "decks", ())]
@@ -474,7 +474,7 @@ def _parks(w, p, rng):
             elif c > 0.75:
                 p.add("prop_streetlight_03", x, y, a - FRONT, room=1.4, same=30.0)
     for a in w.areas:
-        if a.cls in ("playground", "pitch"):                 # seats facing it
+        if a.cls in ("playground", "pitch") and not any(v.outline.intersects(a.poly) for v in getattr(w, "venues", ())):      # seats facing it
             ring = shapely.LineString(shapely.buffer(a.poly, 1.6).simplify(0.8).exterior.coords)
             for s in np.arange(4.0, ring.length, 19.0):
                 q = ring.interpolate(s)
