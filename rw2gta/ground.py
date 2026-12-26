@@ -20,7 +20,7 @@ from shapely.ops import unary_union
 
 from . import bridges, climate, gardens, look, nature, roads, sports, terrain
 from .mesh import MeshBuilder
-from .world import World
+from .world import STREETS, World
 
 CURB = 0.14
 CELL = 12.5
@@ -388,6 +388,20 @@ def _dense(w: World, cell=10.0, reach=60.0, share=0.38):
     return unary_union(shapely.box(gx[hot] - h, gy[hot] - h, gx[hot] + h, gy[hot] + h)) if hot.any() else Polygon()
 
 
+def _forecourts(w: World, reach=16.0):
+    """Ground between a shop and the service road that leads to it, inside a mapped shopping or business area."""
+    zones = [a.poly for a in w.areas if a.cls in ("retail", "commercial")]
+    shops = [b.poly for b in w.buildings if b.kind in ("commercial", "office", "industrial") and b.poly.area > 100]
+    ways = [LineString(r.line) for r in w.roads if r.cls == "service" and r.subclass != "driveway" and not r.tunnel and not r.bridge and len(r.line) > 1]
+    if not zones or not shops or not ways:
+        return Polygon()
+    near = unary_union([q.buffer(reach, quad_segs=2) for q in ways]).intersection(unary_union([b.buffer(reach, join_style="mitre") for b in shops]))
+    near = near.intersection(unary_union(zones))
+    homes = [b.poly.buffer(6) for b in w.buildings if b.kind in ("house", "shed")]
+    streets = [LineString(r.line).buffer(r.width / 2 + 5) for r in w.roads if r.cls in STREETS and not r.tunnel and len(r.line) > 1]
+    return _areas(near.difference(unary_union([*homes, *streets]))).buffer(-1.5).buffer(1.5, join_style="mitre")
+
+
 def _fill(w: World, rest):
     """Split unmapped ground into yards, paved courts of dense blocks and business forecourts."""
     zones = [a.poly for a in w.areas if a.cls in BUSINESS]
@@ -399,7 +413,12 @@ def _fill(w: World, rest):
     fast = [shapely.LineString(r.line).buffer(r.width / 2 + 16, quad_segs=2) for r in w.roads if r.cls in ("motorway", "trunk") and not r.tunnel and len(r.line) > 1]
     verge = unary_union([*fast, *w.lawns])
     verge = verge.buffer(12, quad_segs=2).buffer(-12, quad_segs=2) if fast else verge
-    for p in shapely.get_parts(unary_union(rest)):
+    front = _forecourts(w).difference(verge)                 # ground that runs on into the yards next door would count as theirs
+    pieces = unary_union(rest)
+    if not front.is_empty:
+        shops += [q for q in shapely.get_parts(pieces.intersection(front)) if q.geom_type == "Polygon" and q.area > 60]
+        pieces = pieces.difference(unary_union(shops)) if shops else pieces
+    for p in shapely.get_parts(pieces):
         if p.geom_type != "Polygon" or p.area < 0.5:
             continue
         hull = Polygon(p.exterior)

@@ -173,11 +173,11 @@ def fill(w: World, cache: Path) -> int:
         img = picture(w, cache)
     except (OSError, ValueError) as error:                   # a nice extra, never a reason to fail
         print("no aerial photo:", error)
-        return 0
+        img = None
+    lots.fill(w, img, cache)
     if img is None:
         return 0
     pavements.fill(w, img, STREETS)
-    lots.fill(w, img)
     lanes = [shapely.LineString(r.line).buffer(max(r.width / 2 - 1.5, 1.0)) for r in w.roads if r.drivable and not r.tunnel and len(r.line) > 1]
     _, road = _inside(w, img, lanes)
     if len(road) < 500:
