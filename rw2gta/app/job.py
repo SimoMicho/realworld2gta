@@ -10,6 +10,7 @@ from pathlib import Path
 
 def main() -> None:
     job = json.loads(sys.stdin.readline())
+    print(json.dumps({k: v for k, v in job.items() if k not in ("cache", "out")}), file=sys.stderr, flush=True)      # to repeat a run that failed
     last = [""]
 
     def say(**message):

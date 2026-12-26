@@ -25,6 +25,7 @@ from .world import World
 CURB = 0.14
 CELL = 12.5
 SNAP = 0.02                  # noding precision; borders closer than this merge
+SHIFT = (0.0, 0.0)           # where the grid of SNAP begins; blocks.build moves it when an outline cannot be snapped
 RAMP = 1.3                   # length of the dropped kerb in front of a driveway
 LAND, ROAD, BED, APRON = range(4)
 
@@ -133,7 +134,12 @@ class Strata:
 
 def _clean(g):
     """Polygonal part of a geometry or array of geometries, snapped to a fine grid."""
-    parts = shapely.get_parts(shapely.get_parts(shapely.set_precision(g, SNAP)))
+    if any(SHIFT):
+        g = shapely.set_precision(shapely.transform(g, lambda p: p + SHIFT), SNAP)
+        g = shapely.transform(g, lambda p: p - SHIFT)
+    else:
+        g = shapely.set_precision(g, SNAP)
+    parts = shapely.get_parts(shapely.get_parts(g))
     return shapely.multipolygons(parts[(shapely.get_type_id(parts) == 3) & (shapely.area(parts) > 0.02)])
 
 

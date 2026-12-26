@@ -77,6 +77,36 @@ def test_seams():
     assert len(answered) > 0.9 * len(left) > 20, "people have to find across"
 
 
+def test_outlines_that_cannot_be_snapped():
+    """What GEOS refuses is repaired, or the block starts again; the map is not lost."""
+    good = shapely.set_precision
+    odd = [shapely.Polygon([(0, 0), (4, 4), (4, 0), (0, 4)]), shapely.Point(9, 9).buffer(3), None, shapely.Polygon()]
+    out = good(np.array(odd, object), 0.02)
+    assert out[2] is None and out[3].is_empty and abs(out[1].area - odd[1].area) < 0.1
+
+    real = shapely.Polygon([(-1509.3946040499372, 908.4698486888384), (-1506.3914814332443, 908.4403063672886), (-1506.080589421595, 900.0), (-1509.0826238702316, 900.0), (-1509.442508196783, 909.7703828308931), (-1509.3946040499372, 908.4698486888384)])      # a yard that ended the first 6 km map on a PC
+    snapped = good(real, 0.02)
+    assert snapped.is_valid and abs(snapped.area - real.area) < 0.2
+
+    w, calls = town(900.0), []
+    view = w.view(blocks.cores(w)[0], blocks.MARGIN)
+    plain, failing = blocks._build, [2]
+
+    def moody(job, progress):
+        calls.append((ground.SHIFT, "spoiled" in vars(job.view)))
+        job.view.spoiled = True
+        if failing[0]:
+            failing[0] -= 1
+            raise shapely.errors.GEOSException("TopologyException: unable to assign free hole to a shell")
+        return "made"
+    blocks._build = moody
+    try:
+        assert blocks.build(blocks.Job(view, "t", "t000", Path("."), 0, False)) == "made"
+    finally:
+        blocks._build = plain
+    assert calls == [(s, False) for s in blocks.SHIFTS] and ground.SHIFT == (0.0, 0.0)
+
+
 def test_whole_map():
     w = town()
     steps = []

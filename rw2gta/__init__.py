@@ -1,11 +1,13 @@
 """RealWorld2GTA: real-world locations to GTA V Legacy single-player maps."""
-__version__ = "0.8.4-test"
+__version__ = "0.8.5-test"
 
 
 def _forgiving() -> None:
     """Real outlines are sometimes so close to each other that GEOS gives up. Then a grid of a tenth of a millimetre, or a
     millimetre, solves it. Without this one bad pair of outlines would lose the whole map."""
     import functools
+
+    import numpy as np
     import shapely
     import shapely.geometry.base
 
@@ -41,6 +43,47 @@ def _forgiving() -> None:
 
     for name in ("difference", "intersection", "union"):
         wrap(name)
+
+    precise, together = shapely.set_precision, shapely.union_all
+    if getattr(precise, "forgiving", False):
+        return
+
+    def snapped(g, grid, **kw):
+        """One geometry on a grid. Each repair changes the outline by less than the grid."""
+        repairs = (lambda: g, lambda: shapely.make_valid(g, method="structure", keep_collapsed=False), lambda: shapely.buffer(g, 0),
+                   lambda: shapely.buffer(g, grid / 20, join_style="mitre"), lambda: shapely.buffer(g, -grid / 20, join_style="mitre"),
+                   lambda: shapely.make_valid(precise(g, grid, mode="pointwise"), method="structure", keep_collapsed=False))
+        for repair in repairs:
+            try:
+                return precise(repair(), grid, **kw)
+            except shapely.errors.GEOSException:
+                continue
+        return repairs[-1]()                                 # its points are on the grid, only new crossings may not be
+
+    @functools.wraps(precise)
+    def set_precision(geometry, grid_size, mode="valid_output", **kw):
+        try:
+            return precise(geometry, grid_size, mode=mode, **kw)
+        except shapely.errors.GEOSException:
+            if isinstance(geometry, shapely.Geometry):
+                return snapped(geometry, grid_size, mode=mode)
+            many = np.asarray(geometry, object)
+            out = np.empty(many.shape, object)
+            for i, g in np.ndenumerate(many):
+                out[i] = None if g is None else snapped(g, grid_size, mode=mode)
+            return out
+
+    @functools.wraps(together)
+    def union_all(geometries, grid_size=None, axis=None, **kw):
+        for grid in (grid_size, 1e-4, 1e-3, 1e-2):
+            try:
+                return together(geometries, grid_size=grid, axis=axis, **kw)
+            except shapely.errors.GEOSException:
+                geometries = shapely.make_valid(np.asarray(geometries, object), method="structure", keep_collapsed=False)
+        return together(geometries, grid_size=grid_size, axis=axis, **kw)
+
+    set_precision.forgiving = True
+    shapely.set_precision, shapely.union_all = set_precision, union_all
 
 
 _forgiving()
