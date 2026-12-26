@@ -51,7 +51,7 @@ How it fits together:
 - `junctions.py` decides lights and stop signs: mapped ones where they are mapped, a regional habit only elsewhere.
 - `signs.py` makes our own signs (speed, give way, no entry, one way, crossing, street names); they have no collision.
 - Street names hang on the traffic lights (`signs._hang`, since 25 December, not seen in the game): each light shows the street that is coming up, 2.4 m wide.
-  Poles with names stand only where there are no lights, one per crossing. `props.lights` places the lights before the signs for that. `signs.ARM` (5.35 m, upper edge) was
+  A street that only changes its direction word at a crossing (Central Road, West Central Road) is named once there (`junctions.once`). Poles with names stand only where there are no lights, one per crossing. `props.lights` places the lights before the signs for that. `signs.ARM` (5.35 m, upper edge) was
   estimated from one screenshot: if plates float below the arm or cut through it, measure `prop_traffic_01a` and `01d` (`devtools/vanilla/model_sizes.py`).
 - `junctions._groups`: divided streets make two or four places in the map that are one crossing for a driver (`Junction.group`, `Arm.inner`). `middles` paves the square
   between four carriageways: it used to become a round slab of sidewalk (Arlington Heights Road and Central Road, `42.0665 -87.9799`), with stop lines around it.
@@ -78,6 +78,9 @@ How it fits together:
 - Slanted crossings (Kirchhoff and Chestnut, `42.0679 -87.9867`): stop signs found no room in the sharp corner and were dropped while the line stayed. They now move back up to 10 m. Crossings lean with the walk that uses them (`roads._lean`).
 - Turning lanes past a corner (`Junction.slip`, Arlington Heights Road and Northwest Highway, `42.0829 -87.9805`): no lights, stop signs or lines for the street that runs on; before, the main road had to stop there. Paint ends at the
   carriageway of the other street (`roads._others`), and scraps of ground under 45 m2 between lanes are asphalt.
+- Turn lanes nobody mapped (`lanes._across`, Central Road and New Wilke Road, `42.0666 -88.0042`): a divided street without a lane count gets, for 90 m before a main crossing, the lanes that go on behind it
+  and a left-turn lane if the opposite side has one; it takes its room from the median, and `roads.medians` keeps slabs from 1 m on. Only North America, only divided streets: 2 places on the 6 km map. Compared with
+  the photo there: outer kerb within half a metre. Plans only.
 - Kerbs (`roads.curves`): the corner radius was 2.5 m and the game's cars need about 7, so they drove over the sidewalk. The kerb now follows `turns.find`, 1.5 m away from houses.
 - Cars that stopped on the main road at Maple Street (`42.0701 -87.9805`): likely the pedestrian crossings that every arm got in the path nodes, and house drives as junctions. Both are gone on streets with the right of way. **Not proven, look at it first.**
   None of this block was seen in the game yet; plans and photos only.

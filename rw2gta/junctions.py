@@ -329,3 +329,26 @@ def trim(arm: Arm, j: Junction, among=None) -> float:
         sin = max(math.sqrt(1 - cos * cos), 0.3)
         out = max(out, o.road.width / 2 / sin + max(cos, 0) / sin * hw)
     return min(out, 26.0) + 1.0
+
+
+SIDES = set("""north south east west northeast northwest southeast southwest n s e w ne nw se sw nord sud est ouest süd ost
+norte sur este oeste sul leste oost zuid noord""".split())
+
+
+def street(name: str) -> str:
+    """The name without a direction in front or behind: "West Central Road" is Central Road. "North Avenue" keeps its only name."""
+    words = name.split()
+    for k in (0, -1):
+        if len(words) > 2 and words[k].lower().strip(".") in SIDES:
+            del words[k]
+    return " ".join(words).lower()
+
+
+def once(names, but: str = "") -> list[str]:
+    """Names for the signs at one crossing: a street that changes only its direction word there is named once, by its plainest name,
+    and the street `but` not at all."""
+    out: dict[str, str] = {}
+    for n in names:
+        if n and (not but or street(n) != street(but)) and len(n) < len(out.get(street(n), n + " ")):
+            out[street(n)] = n
+    return list(out.values())

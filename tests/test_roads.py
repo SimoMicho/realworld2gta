@@ -373,6 +373,13 @@ def test_roundabout_keeps_its_island():
     assert not junctions.middles(w)
 
 
+def test_one_street_one_name():
+    assert junctions.once(["Central Road", "West Central Road"], "South New Wilke Road") == ["Central Road"]
+    assert junctions.once(["East Main Street", "West Main Street", "Oak Lane"]) == ["East Main Street", "Oak Lane"]
+    assert junctions.once(["North Wilke Road", "Kirchoff Road"], "South Wilke Road") == ["Kirchoff Road"]
+    assert junctions.once(["North Avenue", "South Avenue", "Rue Sainte-Catherine Est", "Rue Sainte-Catherine Ouest", ""]) == ["North Avenue", "South Avenue", "Rue Sainte-Catherine Est"]
+
+
 def test_names_hang_on_lights():
     w = planned(crossing(features=[Feature(0, 0, "traffic_signals")]))
     meshes = [mesh.MeshBuilder() for _ in pipeline.tiles_for(w)]
@@ -581,6 +588,30 @@ def test_bays_without_photo():
     got = lots.look(w, None, (shine, 30000.0))
     assert sorted(side for *_, side in got) == [-1, 1] and all(abs(a - 20) < 3 and abs(b - 80) < 3 for _, a, b, _ in got)
     assert not lots.look(w, None)                               # neither photo nor laser: nothing is made up
+
+
+def test_turn_lane_out_of_the_median():
+    """Nobody counted the lanes west of the crossing. East of it there are two and one for turning left."""
+    w = _flat(400.0)
+    line = lambda *p: np.array(p, float)
+    one = lambda i, p, cls, name, a, b, wide, tags=None: Road(i, line(*p), cls, wide, 1, True, name, tags=tags or {}, connectors=[(a, 0.0), (b, 1.0)])
+    side = {"lanes": "2"}
+    w.roads = [
+        one("in", [(-190, 0), (0, 0)], "tertiary", "Central", "w0", "sw", 6.2), one("out", [(0, 12.3), (-190, 12.3)], "tertiary", "Central", "nw", "w1", 6.2),
+        one("a", [(0, 0), (11, 0)], "secondary", "East Central", "sw", "se", 8.0), one("b", [(11, 0), (190, 0)], "secondary", "East Central", "se", "e0", 8.0),
+        one("c", [(190, 12.3), (11, 12.3)], "secondary", "East Central", "e1", "ne", 12.0, {"lanes": "3", "turn:lanes": "left||"}),
+        one("d", [(11, 12.3), (0, 12.3)], "secondary", "East Central", "ne", "nw", 8.0),
+        one("s1", [(0, 190), (0, 12.3)], "secondary", "Wilke", "n0", "nw", 8.0, side), one("s2", [(0, 12.3), (0, 0)], "secondary", "Wilke", "nw", "sw", 8.0, side),
+        one("s3", [(0, 0), (0, -190)], "secondary", "Wilke", "sw", "s0", 8.0, side), one("n1", [(11, -190), (11, 0)], "secondary", "Wilke", "s1", "se", 8.0, side),
+        one("n2", [(11, 0), (11, 12.3)], "secondary", "Wilke", "se", "ne", 8.0, side), one("n3", [(11, 12.3), (11, 190)], "secondary", "Wilke", "ne", "n1", 8.0, side)]
+    lanes.assign(w)
+    near = [r for r in w.roads if r.name == "Central" and abs(r.line).max() < 100]
+    far = [r for r in w.roads if r.name == "Central" and abs(r.line).max() > 180]
+    assert sorted((r.layout.forward, r.layout.turns[0]) for r in near) == [(2, ()), (3, (("left",), (), ()))]
+    assert len(far) == 2 and all(r.layout.forward == 1 for r in far)      # further away it stays as it was
+    planned(w)
+    road = w.layers["road"]
+    assert not road.contains(Point(-50, 7.2)) and road.contains(Point(-50, 4.0)) and road.contains(Point(-6, 7.2))        # the turn lane, and what is left of the slab
 
 
 def test_wide_car_park_without_photo():

@@ -297,7 +297,7 @@ def _lights(p, w):
             model = "prop_traffic_01a" if a.road.width > 9 else "prop_traffic_01d"
             edge = junctions.trim(a, j)
             names = [o.road.name for k in lit if k.group == j.group for o in k.arms if abs(o.direction @ travel) < 0.87]
-            names = [n for n in dict.fromkeys(names) if n and n != a.road.name]
+            names = junctions.once(names, a.road.name)
             if beyond:
                 depth = max([v @ travel for v in near if abs(v @ right) < 14] or [0.0])
                 across = max([o.road.width for o in j.arms if abs(o.direction @ travel) < 0.7] or [6.0]) / 2

@@ -427,12 +427,12 @@ def _name_posts(w, found, ground, put) -> None:
             for a in j.arms:
                 if a.road.name:
                     names.setdefault(a.road.name, a.direction)
-        if len(names) > 1:
+        if len(junctions.once(names)) > 1:
             for _, j, d, start, first in sorted((c for j in all_ for c in _corners(j)), key=lambda c: c[0]):
                 q = next((q for more in np.arange(0.5, 9.0, 1.0) if (q := ground.beside(j.point + d * (start + more), d)) is not None), None)
                 if q is None:
                     continue
-                for i, name in enumerate(list(dict.fromkeys(n for n in [*first, *names] if n))[:2]):
+                for i, name in enumerate(junctions.once([*first, *names])[:2]):
                     u = names[name]
                     put(q, ("name", name), np.array((-u[1], u[0])), 2.75 + 0.25 * i)
                 break
