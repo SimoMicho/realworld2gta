@@ -38,6 +38,7 @@ ROAD_WIDTH = {
 WATER_WIDTH = {"river": 24.0, "canal": 12.0, "stream": 3.0}  # of rivers mapped as a line only
 DRIVABLE = {"motorway", "trunk", "primary", "secondary", "tertiary", "residential",
             "unclassified", "living_street", "service"}
+TRADE = {"retail", "supermarket", "kiosk", "shop", "mall"}     # classes of buildings with customers
 PUDDLE = 90.0               # m2; smaller waters only look like a hole in the ground
 STREETS = DRIVABLE - {"service", "motorway"}
 LAYOUT = ("lanes", "turn", "width", "parking", "cycleway", "sidewalk", "lane_markings", "junction")     # tags that change how a street looks
@@ -98,6 +99,8 @@ class Building:
     wall_seen: tuple = ()       # wall colour in a street photo
     scan: object = None         # lidar.Scan: the roof as a laser saw it
     special: str = ""           # not a building with walls and windows, see `special`
+    trade: bool = False         # stands on land for shops, or is one according to the map
+    counted: bool = False       # somebody counted its storeys
     cut: bool = False           # lost a corner that stood in the way of turning cars, see `turns`
 
 
@@ -728,7 +731,8 @@ def load_vectors(w: World, cache: Path, release: str | None = None, progress=lam
                 r["id"], p, float(np.clip(height, 2.4, 600)), int(floors), kind, known, r["roof_shape"] or "",
                 r["facade_color"] or "", r["facade_material"] or "", r["roof_color"] or "",
                 float(r["min_height"] or (r["min_floor"] or 0) * 3.3), (r["names"] or {}).get("primary") or "", float(r["roof_height"] or 0),
-                cls=r["class"] or "", known=bool(r["class"] or r["subtype"]))
+                cls=r["class"] or "", known=bool(r["class"] or r["subtype"]), counted=bool(r["num_floors"]),
+                trade=r["class"] in TRADE or bool(len(hit)) and use[hit[0]].cls == "retail")
             w.buildings += _in_parts(whole, [(q, [g for g in _polys(geom(q)) if g.area > 4 and ext.contains(g)]) for q in parts.get(r["id"], ())])
     access.settle(w)
     lanes.assign(w, around)

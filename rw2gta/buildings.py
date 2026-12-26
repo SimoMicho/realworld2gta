@@ -422,11 +422,11 @@ def _simple(sink: Sink, site: Site, plan: Plan):
                     quad(wall, bottom, 0.0, (0, 0, max(1, round(ln / 1.5)) / 4, below / 2))
                 elif below:
                     quad(bay, bottom, 0.0, (0, 0, max(1, round(ln / look.bay)), below))
-            if e.blank > tier.top - 0.5 or ln < 1.6 or plan.kind == "shed":
+            if e.blank > tier.top - 0.5 or ln < 1.6 or plan.kind == "shed" or plan.hall and not plan.shops(e):
                 f.wall(wall if not glassy else "b_w_concrete_dark", [(0, lv[0]), (ln, lv[0]), *reversed(line)], collide="CONCRETE")
                 continue
             start = lv[0]
-            if k == 0 and plan.level_shops(e) and not glassy and (len(lv) > 2 or open_):
+            if k == 0 and plan.level_shops(e) and not glassy and (len(lv) > 2 or open_ or plan.hall):
                 head = min(2.9, lv[1] - 0.7)
                 for i, (a, c, use) in enumerate(plan.units(e)):
                     if use == "-":

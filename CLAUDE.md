@@ -334,6 +334,12 @@ On the PC: the game folder holds the `mods` folder with the last installed map, 
 
 ## Other open feedback and next steps
 
+**Shops behind a car park (`retail.py`, 26 December, preview only, not seen in the game):** the shopping centre on Kirchoff Road in Rolling Meadows (`42.0793 -88.0180`, 520 m) came out as three storeys with flat windows. Its 20
+businesses were known, but shop fronts were only drawn on walls within 16 m of a street, and its 8.6 m counted as three storeys. Now walls towards parking aisles or mapped car parks count like walls on a street (`face`; the businesses, the parking
+and the street decide which side is the front), and low wide shop buildings are one high storey (`hall`; not if the map gives a number of storeys, 10.5 m at most): a front for each business, a wide one for the supermarket, sometimes a
+canopy, behind it a bare wall with staff doors. Applies wherever the map says retail or has businesses. Seen in the preview there and in Tucson `32.2220 -110.8740` 400 m; as plans in Bletchley, Cologne, Paris, Delhi, Sydney.
+New kinds in `places.USES`: store, beauty, dance, insurance (48 signs, the six pages are full; the next kind adds a page). Fronts without a known business stay without a sign.
+
 **Low shops (25 December, preview only, not seen in the game):** the ice cream shop with an awning at chest height is `42.06685 -87.98078` (3.5 m high by laser). Below 3.9 m of wall
 (`plans.LOW`) the edge of the roof gets lower and the cornice plain, shops get at least 3.3 m, the sign gives way before the door, and an awning leaves 2.1 m free (`elevations.HEADROOM`) or is
 left out. `yards._shop_paths` paves the front of a shop and lays a walk to the street if nothing stands in between.

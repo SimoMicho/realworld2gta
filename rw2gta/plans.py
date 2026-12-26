@@ -10,7 +10,7 @@ import shapely
 from shapely.geometry import LineString, Point, Polygon
 from shapely.geometry.polygon import orient
 
-from . import roofs, supports
+from . import retail, roofs, supports
 from .shapes import offset_ok
 from .styles import Look, region, seed, style
 from .world import STREETS, Building, World
@@ -27,7 +27,7 @@ class Edge:
     a: np.ndarray
     b: np.ndarray
     ground: tuple[float, float]                              # lowest and highest ground along the wall
-    street: float                                            # distance to the street it faces, inf if none
+    street: float                                            # distance to the street it faces, inf if none; see also retail.face
     blank: float                                             # a neighbour covers the wall up to here
     convex: tuple[bool, bool] = (True, True)
     front: bool = False
@@ -71,6 +71,7 @@ class Plan:
     posts: list = dataclasses.field(default_factory=list)    # pillars and stair cores below a raised building (supports.design)
     cores: list = dataclasses.field(default_factory=list)
     rooms: list = dataclasses.field(default_factory=list)    # rooms.Room: places one can walk into
+    hall: bool = False                                       # shops in one high storey, see `retail`
 
     def basements(self, edge: Edge) -> int:
         """Storeys a slope exposes below the floor level on one side."""
@@ -94,18 +95,21 @@ class Plan:
         """Shop units along a wall: (start, end, use). Use is "" for a unit without a known business and "-" for a
         stretch of a house with flats that is no shop at all."""
         ln, shared = edge.length, self.rnd()
-        n = max(1, round(ln / shared.uniform(6.0, 8.5)))
+        usual = shared.uniform(6.0, 8.5)
+        n = max(1, round(ln / usual))
         if self.b.use in ("supermarket", "cinema") or self.b.use == "fuel":
             n = max(1, round(ln / 30))
-        wide, uses = ln / n, ["" if self.kind == "commercial" else "-"] * n
+        cuts = retail.units(self, edge, usual) or [(ln * i / n, ln * (i + 1) / n) for i in range(n)]
+        n = len(cuts)
+        uses = ["" if self.kind == "commercial" else "-"] * n
         for s, use in sorted(edge.shops):
             free = [i for i in range(n) if uses[i] in ("", "-")]
             if not free:
                 break
-            uses[min(free, key=lambda i: abs((i + 0.5) * wide - s))] = use
-        if self.b.use in ("supermarket", "cinema", "fuel") and (edge.front or not edge.shops):
+            uses[min(free, key=lambda i: abs(sum(cuts[i]) / 2 - s))] = use
+        if self.b.use in ("supermarket", "cinema", "fuel") and not (self.hall and len(self.b.shops) >= retail.CENTRE) and (edge.front or not edge.shops):
             uses[n // 2] = "convenience" if self.b.use == "fuel" else self.b.use
-        return [(i * wide, (i + 1) * wide, use) for i, use in enumerate(uses)]
+        return [(a, b, use) for (a, b), use in zip(cuts, uses)]
 
     def rnd(self, salt=0) -> random.Random:
         return random.Random(self.seed * 31 + salt)
@@ -123,6 +127,7 @@ class Site:
                 x, y = np.asarray(b.poly.exterior.coords).T
                 self.base[b.parent] = max(self.base.get(b.parent, -math.inf), float(np.max(w.height(x, y))) + 0.2)
         self.tree = shapely.STRtree(self.polys)
+        self.lots = retail.Lots(w)
         self.levels = {id(w.buildings[i]): z for i, z in supports.base_levels(w).items()}
         self._ways = None
         streets = [r for r in w.roads if r.cls in STREETS and not r.tunnel and len(r.line) > 1] or \
@@ -295,6 +300,8 @@ def make(site: Site, b: Building) -> Plan | None:
     rings = _rings(poly)
     edges = site.edges(b, rings[0], 0.0)
     party = [e for e in edges if e.blank > -math.inf and e.length > 3]
+    hall = retail.hall(b, kind, edges, retail.face(site.lots, b, kind, edges))
+    floors = 1 if hall else b.floors
     look = style(w, b, gen, terraced=bool(party)) if kind == b.kind else style(w, dataclasses.replace(b, kind=kind), gen, bool(party))
     front = _front(edges, b, kind)
 
@@ -372,7 +379,7 @@ def make(site: Site, b: Building) -> Plan | None:
     total = max(b.height - (b.min_height if raised else 0.0), 2.4)
     if rise:
         least = 2.3 if kind == "shed" else 2.7
-        storeys = min(b.floors, max(1, round(total / 2.6))) if kind in ("house", "apartments", "commercial", "civic") else 1
+        storeys = min(floors, max(1, round(total / 2.6))) if kind in ("house", "apartments", "commercial", "civic") else 1
         height = max(least * storeys, total - rise * (0.5 if kind != "religious" else 0.3), least)
     else:
         height = max(total - parapet - (ATTIC[1] if attic else crown[1] if crown else 0.0), 2.5)
@@ -388,12 +395,13 @@ def make(site: Site, b: Building) -> Plan | None:
             look.cornice = "plain"
     if b.shops and kind == "commercial" and not b.parent and not raised:
         height = max(height, 3.0 if rise else 3.3)            # door, sign and the edge of the roof
-    levels = _levels("commercial" if b.shops and kind == "apartments" else kind, height, b.floors - bool(attic)) if height > 2 else [0.0, height]
+    levels = _levels("commercial" if b.shops and kind == "apartments" else kind, height, floors - bool(attic)) if height > 2 and not hall else [0.0, height]
     tiers = []
     body = Polygon(rings[0], rings[1:]) if not wings else None
     for part, i0, i1 in (_massing(body, look, height, levels, rnd) if body is not None else [(None, 0, len(levels) - 1)]):
         rr = rings if i0 == 0 else _rings(part)
         ee = [site.edges(b, r, z) for r in rr]
+        retail.face(site.lots, b, kind, ee[0])
         if i0:
             for e in ee[0]:
                 e.blank = -math.inf if e.blank < levels[i0] else e.blank
@@ -409,7 +417,7 @@ def make(site: Site, b: Building) -> Plan | None:
         wg.party = (site.neighbour_top(b, ends[0] - d * 0.45) > 0, site.neighbour_top(b, ends[1] + d * 0.45) > 0)
     if party or kind == "shed":
         look.over = min(look.over, 0.2)
-    plan = Plan(b, kind, look, where, number, z, lo - z, tiers, wings, sheet, parapet, raised, crown, attic)
+    plan = Plan(b, kind, look, where, number, z, lo - z, tiers, wings, sheet, parapet, raised, crown, attic, hall=hall)
     if raised:
         long = max(edges, key=lambda e: e.length)
         plan.posts, plan.cores = supports.design(site, b, poly, (long.b - long.a) / max(long.length, 0.1))

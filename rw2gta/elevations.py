@@ -116,7 +116,7 @@ class Elevation:
         top_real = lv[-1] if glassy or not painted else painted[0]
         if self.ground_tier:
             self._ground_floor(below)
-        if not glassy:
+        if not glassy and not self.plan.hall:
             for j, (za, zb) in enumerate(zip(lv[:-1], lv[1:])):
                 if zb <= top_real + 0.01:
                     self._windows(za, zb, j)
@@ -211,6 +211,9 @@ class Elevation:
             return
         if k == "industrial":
             self._works(top, public)
+            return
+        if self.plan.hall:
+            self._back(top)
             return
         if k == "shed":
             if e.front:
@@ -405,6 +408,9 @@ class Elevation:
         if len(self.tier.levels) == 2:                       # leave the cornice clear of the sign
             top -= {"bracket": 0.5, "plain": 0.25}.get(look.cornice, 0.0)
         full, cap = max(min(2.9, top - 0.75), min(2.4, top - 0.5)), top      # under a low roof the sign gives way first
+        roofed = self.plan.hall and top > 4.3 and self.plan.rnd(5).random() < 0.7 and self.clear(0, ln, 1.9)
+        if roofed:                                           # one canopy along the whole row, signs above it
+            f.box(self.trim, 0, full + 0.02, 0, ln, full + 0.3, 1.7, "flrtb")
         door_col = self.leaf
         paints = ("b_t_dark", "b_t_black", "b_t_green", "b_t_blue", "b_t_red", "b_t_bronze", "b_t_wood")
         alive = bool(getattr(self.site.w, "places", None))
@@ -421,7 +427,9 @@ class Elevation:
             top = cap if floor == 0 else head + 0.78
             if level > floor + 1.0:
                 continue
-            where = a + 0.75 if self.rnd.random() < 0.35 else b - 0.75 if self.rnd.random() < 0.5 else (a + b) / 2
+            if b - a > 18:                                   # a large store: windows around the entrance, bare wall beside them
+                a, b = (a + b) / 2 - 8, (a + b) / 2 + 8
+            where = (a + b) / 2 if end - start > 12 else a + 0.75 if self.rnd.random() < 0.35 else b - 0.75 if self.rnd.random() < 0.5 else (a + b) / 2
             has_door = self.add(where - 0.55, max(floor, self.ground(where, 0.3) + 0.02), where + 0.55, min(floor + 2.35, head), "glassdoor", column=door_col)
             if has_door:
                 f.front(front, where - 0.55, min(floor + 2.35, head), where + 0.55, head, 0.03)
@@ -434,12 +442,12 @@ class Elevation:
                     self.add(x0, 0.5 + level, x1, head, "shop", column=self.rnd.randrange(8))
                 if q - p > 0.7:
                     f.box(front, p, level - 0.05, 0, q, level + 0.42, 0.06, "flrt")
-            z0 = head + 0.08
-            z1 = min(z0 + 0.62, top - 0.1)
+            z0 = head + (0.4 if roofed else 0.08)
+            z1 = min(z0 + (1.0 if end - start > 12 else 0.8 if self.plan.hall else 0.62), top - 0.1)
             f.box(front, a - 0.12, z0 - 0.06, 0, b + 0.12, z1 + 0.06, 0.1, "flrtb")
             if use:
-                self._sign(use, (a + b) / 2, z0, min((z1 - z0) * 8, b - a, 6.4), 0.115)
-            if look.awning != "none" and self.rnd.random() < 0.6 and self.edge.street > 0.9:
+                self._sign(use, (a + b) / 2, z0, min((z1 - z0) * 8, b - a, 8.0 if end - start > 12 else 6.4), 0.115)
+            if look.awning != "none" and not roofed and self.rnd.random() < 0.6 and self.edge.street > 0.9:
                 self._awning(a, b, head + 0.02, min(1.3, self.edge.street - 0.3), level)
             for s in (start, end):
                 p, q = max(0.0, s - 0.24), min(ln, s + 0.24)
@@ -498,6 +506,16 @@ class Elevation:
         s = ln / n + 0.3 if n > 1 else 1.0
         if self.add(s - 0.5, 0.0, s + 0.5, 2.1, "service", column=4):
             self._steps(s, 1.3, 0.0)
+
+    def _back(self, top):
+        """Behind the shops: bare wall, a door for the staff every few shops and one for lorries."""
+        ln = self.length
+        for i in range(n := int(ln / 13)):
+            s = ln * (i + 0.5) / n
+            if ln > 30 and i == n // 2 and top > 4:
+                self.add(s - 1.5, max(0.0, self.ground(s, 0.3) + 0.03), s + 1.5, 3.2, "dock", column=self.leaf)
+            elif self.add(s - 0.5, max(0.0, self.ground(s, 0.3) + 0.02), s + 0.5, 2.15, "service", column=4 + i % 2):
+                self._steps(s, 1.3, 0.0)
 
     def _church_door(self, top):
         s = self.length / 2

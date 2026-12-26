@@ -13,7 +13,7 @@ from shapely.affinity import rotate, translate
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fivefury import read_ydr, read_ytd  # noqa: E402
 
-from rw2gta import aerial, buildings, facades, lidar, measured, openbuildings, panorama, pipeline, roofs, rooms, rsc, streets, styles, yards  # noqa: E402
+from rw2gta import aerial, buildings, facades, lidar, measured, openbuildings, panorama, pipeline, plans, roofs, rooms, rsc, streets, styles, yards  # noqa: E402
 from rw2gta.export import Asset, export  # noqa: E402
 from rw2gta.textures import to_gta  # noqa: E402
 from rw2gta.world import DEFAULT_FLOORS, Area, Building, Road, World  # noqa: E402
@@ -293,6 +293,39 @@ def test_low_shops():
                     seen += 1
                     assert min(q[0][:, 2].min() for q in items) - floor > 2.05, high
     assert seen > 2
+
+
+def _mall(**more):
+    """A long flat building between a car park with aisles (south) and a yard for deliveries (north); the street is far away."""
+    w = world()
+    w.dem = np.full_like(w.dem, 5.0)
+    w.places, w.areas = [1], []
+    w.roads = [Road("s", np.array([(-300.0, -120.0), (300.0, -120.0)]), "tertiary", 9.0, 2, False)]
+    w.roads += [Road(f"a{x}", np.array([(float(x), -80.0), (float(x), -12.0)]), "service", 6.0, 1, False, subclass="parking_aisle") for x in range(-70, 71, 18)]
+    uses = ["hair", "cafe", "gym", "bar", "pizza", "books", "supermarket"]
+    more = dict(dict(shops=[(-70 + 18 * i, 12, u) for i, u in enumerate(uses)], cls="retail", trade=True), **more)
+    w.buildings = [Building("mall", box(-80, 0, 80, 30), 8.6, 3, "commercial", True, roof_shape="flat", **more)]
+    return w
+
+
+def test_shops_behind_a_car_park():
+    """Shopping centres have one storey and their shops face the car park, not the yard behind."""
+    w = _mall()
+    near = buildings.build(w, [w.extent])
+    plan = w.building_plans[1][0]
+    assert plan.hall and len(plan.tiers[0].levels) == 2
+    south, north = (next(e for e in plan.tiers[0].edges[0] if e.length > 100 and (e.b[0] > e.a[0]) == ahead) for ahead in (True, False))
+    assert plan.shops(south) and not plan.shops(north) and len(south.shops) == 7
+    units = plan.units(south)
+    assert {u for _, _, u in units if u} == {"hair", "cafe", "gym", "bar", "pizza", "books", "supermarket"}
+    assert units[0][0] == 0 and abs(units[-1][1] - south.length) < 1e-6 and all(abs(p[1] - q[0]) < 1e-6 for p, q in zip(units[:-1], units[1:]))
+    assert max(b - a for a, b, _ in units) == next(b - a for a, b, u in units if u == "supermarket") > 12      # wider than the others
+    drawn = {mat for mb in near for mat, _ in mb.parts}
+    assert "b_shop" in drawn and not any(m.startswith("b_win_") for m in drawn)
+    for more in (dict(counted=True), dict(shops=[], trade=False), dict(shops=[], trade=False, use="garage")):     # storeys somebody counted, offices, workshops
+        w = _mall(**more)
+        plan = plans.all_plans(w)[1][0]
+        assert not plan.hall and len(plan.tiers[0].levels) > 2
 
 
 def test_shop_paths():
