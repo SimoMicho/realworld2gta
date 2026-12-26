@@ -7,6 +7,7 @@ writes its files itself; what comes back is only what the lists of the whole map
 from __future__ import annotations
 
 import concurrent.futures as cf
+import copy
 import ctypes
 import dataclasses
 import gc
@@ -37,6 +38,7 @@ LARGEST = 6000.0      # no map can be larger: the game has 81,000 places for mod
 MOST_MODELS = 16_000
 DISTANT = 1500.0      # from this size on, far blocks are drawn as simple models
 WEIGHT = 130.0        # megabytes of models to keep loaded around the player
+SHIFTS = ((0.0, 0.0), (0.0067, 0.0043), (0.0031, 0.0089))      # metres; for ground.SHIFT, one after the other
 LAMPS = 250           # the plugin holds 256 lamps
 
 
@@ -122,6 +124,25 @@ def _speck(w, p) -> MeshBuilder:
 
 
 def build(job: Job, progress=lambda *_: None) -> Made:
+    """Build a block. If the geometry library gives up on some outline, the block starts again with its grid moved by a few
+    millimetres, because an hour of work on all the others would be lost with it."""
+    kept = copy.deepcopy(job.view)
+    try:
+        for shift in SHIFTS:
+            ground.SHIFT = shift
+            try:
+                return _build(job, progress)
+            except shapely.errors.GEOSException as e:
+                if shift == SHIFTS[-1]:
+                    raise
+                print(f"block {job.prefix}: {e}; once more on another grid", file=sys.stderr, flush=True)
+                vars(job.view).clear()
+                vars(job.view).update(vars(copy.deepcopy(kept)))
+    finally:
+        ground.SHIFT = SHIFTS[0]
+
+
+def _build(job: Job, progress) -> Made:
     """Run every stage for one block and write its files into `out/stream` and `out/work`."""
     w, name, prefix, out = job.view, job.name, job.prefix, Path(job.out)
     stream, work = out / "stream", out / "work"
