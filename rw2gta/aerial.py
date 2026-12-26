@@ -25,9 +25,9 @@ HAZE = 1.9                                                   # photos from high 
 ROAD = 122.0                                                 # how bright asphalt is in our own colours
 
 # country: [(kind, address, layer, (west, south, east, north) or None, credit)]
-_US = "https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer/exportImage"
+_US = "https://imagery.nationalmap.gov/arcgis/rest/services/%s/ImageServer/exportImage"      # both show the same, the second is often down
 SERVICES = {
-    "US": [("arcgis", _US, "", None, "USDA NAIP / USGS")],
+    "US": [("arcgis", _US % name, "", None, "USDA NAIP / USGS") for name in ("USGSNAIPPlus", "USGSNAIPImagery")],
     "FR": [("wms", "https://data.geopf.fr/wms-r", "ORTHOIMAGERY.ORTHOPHOTOS", None, "IGN BD ORTHO (Licence Ouverte 2.0)")],
     "NL": [("wms", "https://service.pdok.nl/hwh/luchtfotorgb/wms/v1_0", "Actueel_orthoHR", None, "opendata.beeldmateriaal.nl (CC BY 4.0)")],
     "ES": [("wms", "https://www.ign.es/wms-inspire/pnoa-ma", "OI.OrthoimageCoverage", None, "PNOA, scne.es")],

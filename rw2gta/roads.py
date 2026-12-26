@@ -291,9 +291,34 @@ def _arrow(turns) -> Polygon | None:
     return unary_union([p if p.is_valid else p.buffer(0) for p in parts]) if parts else None
 
 
+def _band(line, a, b, lo, hi, lean):
+    """A straight band across a road between two stations and two offsets to the left; `lean` metres further along for each metre to the left."""
+    p, q = section(line, a, b)[[0, -1]]
+    u = (q - p) / max(np.hypot(*(q - p)), 1e-9)
+    at = lambda o, c: tuple(c + np.array((-u[1], u[0])) * o + u * lean * o)
+    return Polygon((at(lo, p), at(hi, p), at(hi, q), at(lo, q)))
+
+
+def _lean(line, at, walks) -> float:
+    """How much people cross a road aslant at a station, see `_band`: in a sharp corner the crossing joins the walks of the other street."""
+    p = line.interpolate(at)
+    a, b = (np.array(line.interpolate(np.clip(at + d, 0, line.length)).coords[0]) for d in (-1, 1))
+    u = (b - a) / max(np.hypot(*(b - a)), 1e-9)
+    for q in walks.query(p, predicate="dwithin", distance=1.0):
+        walk = walks.geometries[q]
+        s = walk.project(p)
+        c, d = (np.array(walk.interpolate(np.clip(s + e, 0, walk.length)).coords[0]) for e in (-4.5, 4.5))
+        along, over = (d - c) @ u, (d - c) @ (-u[1], u[0])
+        if abs(over) > 4 and abs(along / over) < 1.2:
+            return 0.0 if abs(along / over) < 0.1 else float(np.clip(along / over, -0.7, 0.7))
+    return 0.0
+
+
 def _crossings(w: World, main, lines, tree):
-    """Mapped crossings {road number: [(station, style)]} with style "zebra", "lines" or "" for unpainted, and whether the area has them mapped."""
+    """Mapped crossings {road number: [(station, style)]} with style "zebra", "lines" or "" for unpainted, whether the area has them mapped,
+    and the lean of those that people cross aslant {(road number, station): lean}."""
     out = {k: [] for k in main}
+    walks = shapely.STRtree([LineString(r.line) for r in w.roads if r.cls in FOOT and not r.tunnel and not r.bridge and len(r.line) > 1])
     nodes = [f for f in w.features if f.cls == "crossing" and tree.geometries.size]
     for f in nodes:
         p = shapely.Point(f.x, f.y)
@@ -317,7 +342,8 @@ def _crossings(w: World, main, lines, tree):
             at = lines[k].project(walk.intersection(lines[k]).centroid)
             if all(abs(at - o) > 5 for o, _ in out[k]):      # the walk is mapped, its paint is not
                 out[k].append((at, "zebra" if RANK[w.roads[k].cls] >= 2 and f.subclass == "crosswalk" else ""))
-    return out, len(nodes) > 8
+    lean = {(k, at): _lean(lines[k], at, walks) for k in main for at, style in out[k] if style and len(walks.geometries)}
+    return out, len(nodes) > 8, lean
 
 
 def markings(w: World, roadway) -> tuple[dict, list]:
@@ -331,7 +357,7 @@ def markings(w: World, roadway) -> tuple[dict, list]:
     left = {k: [] for k in main}                             # the same for the line on the left of one-way carriageways
     lines = {k: LineString(w.roads[k].line) for k in main}
     tree = shapely.STRtree([lines[k] for k in main])
-    zebra, surveyed = _crossings(w, main, lines, tree)
+    zebra, surveyed, lean = _crossings(w, main, lines, tree)
     white, painted = [], {"mark_white": [], "mark_yellow": []}
     for j in junctions.find(w):
         for arm in j.arms:
@@ -345,17 +371,19 @@ def markings(w: World, roadway) -> tuple[dict, list]:
                 zebra[k].append((arm.at + arm.way * own[0], "zebra"))
             shown = [d for d in own if any(abs(arm.at + arm.way * d - at) < 0.1 and style for at, style in zebra[k])]
             line_at = max(edge, max(shown) + ZEBRA / 2 + 1.0) if shown else edge
+            slant = lean.get((k, min((at for at, _ in zebra[k]), key=lambda at: abs(arm.at + arm.way * max(shown) - at))), 0.0) if shown else 0.0
             plan = r.layout or lanes.Layout(*traffic_lanes(r)[:2], lane=(r.width - 2 * lanes.GUTTER) / max(1, sum(traffic_lanes(r)[:2])))
             stops = False
             if arm.inbound and room > 8 and not (arm.inner and j.signals) and (stops := j.signals or arm.control not in ("", "wait") or shown) and not r.bridge:
                 lo, hi = (plan.right, plan.divide[0]) if arm.way < 0 else (plan.divide[1], plan.divide[1] + plan.backward * plan.lane)
                 a, b = sorted((arm.at + arm.way * line_at, arm.at + arm.way * (line_at + (0.4 if arm.control != "give_way" else 0.3))))
-                bar = strip(r.line, a, b, (lo + hi) / 2, hi - lo - 0.25)
+                bar = _band(r.line, a, b, lo + 0.125, hi - 0.125, slant) if slant else strip(r.line, a, b, (lo + hi) / 2, hi - lo - 0.25)
+                far = max(0.0, slant * lo * arm.way, slant * hi * arm.way)
                 if arm.control == "give_way" and not j.signals:              # a broken line, as teeth
                     n = max(2, round((hi - lo) / 1.0))
                     bar = unary_union([strip(r.line, a, b, lo + (hi - lo) * (i + 0.5) / n, 0.55 * (hi - lo) / n) for i in range(n)])
                 white.append(bar)
-                line_at += 0.4
+                line_at += 0.4 + far
             if arm.inbound and arm.free - line_at > 9 and not r.bridge:
                 white += _arrows(r, plan, arm, line_at)
             blocked[k].append(tuple(sorted((arm.at, arm.at + arm.way * line_at))))
@@ -382,19 +410,22 @@ def markings(w: World, roadway) -> tuple[dict, list]:
         for at, style in spots:
             if not style:
                 continue
-            blocked[k].append((at - ZEBRA / 2 - 1, at + ZEBRA / 2 + 1))
+            slant = lean.get((k, at), 0.0)
+            more = abs(slant) * r.width / 2
+            blocked[k].append((at - ZEBRA / 2 - 1 - more, at + ZEBRA / 2 + 1 + more))
             left[k].append(blocked[k][-1])
             a, b = max(0.0, at - ZEBRA / 2), min(length, at + ZEBRA / 2)
             if b - a < 1.5:
                 continue
             c = section(r.line, a, b)[[0, -1]]                # straight bars, also in a bend
+            side = r.width / 2 - 0.25
             if style == "lines":
                 long = stations(c)[-1]
-                white += [strip(c, u, v, 0, r.width - 0.5) for u, v in ((0, 0.25), (long - 0.25, long))]
+                white += [_band(c, u, v, -side, side, slant) for u, v in ((0, 0.25), (long - 0.25, long))]
                 continue
             if style == "zebra":
                 w.zebras.append((k, at))
-            crossings.append((strip(c, 0, stations(c)[-1], 0, r.width - 0.5).intersection(roadway),
+            crossings.append((_band(c, 0, stations(c)[-1], -side, side, slant).intersection(roadway),
                               math.atan2(*(c[1] - c[0])[::-1])))
     for k in main:
         if w.roads[k].bridge:
