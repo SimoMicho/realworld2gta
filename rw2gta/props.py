@@ -297,7 +297,7 @@ def _lights(p, w):
             model = "prop_traffic_01a" if a.road.width > 9 else "prop_traffic_01d"
             edge = junctions.trim(a, j)
             names = [o.road.name for k in lit if k.group == j.group for o in k.arms if abs(o.direction @ travel) < 0.87]
-            names = [n for n in dict.fromkeys(names) if n and n != a.road.name]
+            names = junctions.once(names, a.road.name)
             if beyond:
                 depth = max([v @ travel for v in near if abs(v @ right) < 14] or [0.0])
                 across = max([o.road.width for o in j.arms if abs(o.direction @ travel) < 0.7] or [6.0]) / 2
@@ -322,7 +322,8 @@ def _stops(p, w):
         pts = at + step / max(np.hypot(*step), 1e-6) * np.arange(0.0, 9.0, 0.4)[:, None]
         for q in pts[p.clear(pts, wall=0.4, road=0.4)][:8]:
             if p.add("prop_sign_road_01a", *map(float, q), math.atan2(travel[1], travel[0]) - math.pi / 2, room=0.9, same=3.0):
-                break
+                return True
+        return False
 
     for j in junctions.find(w):
         for a in j.arms:
@@ -331,9 +332,11 @@ def _stops(p, w):
             edge, travel = junctions.trim(a, j), -a.direction
             back = a.sign_at if a.sign_at and edge < a.sign_at < edge + 14 else edge + 1.0
             line = shapely.LineString(a.road.line)
-            q = np.array(line.interpolate(float(np.clip(a.at + a.way * back, 0, line.length))).coords[0])
             right = np.array((travel[1], -travel[0]))
-            put(q + right * (a.road.width / 2 + 0.6), right, travel)
+            for more in np.arange(0.0, 11.0, 1.5):           # no room beside the line, as in a sharp corner: a little before it
+                q = np.array(line.interpolate(float(np.clip(a.at + a.way * (back + more), 0, line.length))).coords[0])
+                if put(q + right * (a.road.width / 2 + 0.6), right, travel):
+                    break
     for r, at, travel, kind in w.exits:
         if kind == "stop":
             right = np.array((travel[1], -travel[0]))

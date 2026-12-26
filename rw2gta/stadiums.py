@@ -267,12 +267,15 @@ def find(w: World, cache: Path, photo=None) -> None:
         v, f = Venue(outline, inner), Field(outline)
         around = outline.buffer(REACH + 14)
         near = [w.buildings[i] for i in solid.query(around, predicate="intersects")] if solid is not None else []
+        school = [s for s in schools if s.distance(outline) < 60]
+        for b in near:                                       # kiosks, sheds and changing rooms, not houses with a back yard
+            if b.kind == "house" and not b.known and (b.poly.distance(outline) < 12 or usa and school and b.poly.distance(outline) < 25):
+                b.kind, b.floors = "civic", 1 if b.height < 5.5 else b.floors
         own = [b for b in near if b.cls in ("grandstand", "stadium", "bleachers") and b.poly.distance(outline) < REACH]
         taken = unary_union([b.poly for b in near]) if near else Polygon()
         ways = [streets.geometries[i] for i in streets.query(around, predicate="intersects")]
         ways = unary_union(ways).difference(outline.buffer(0.5)) if ways else Polygon()
         flat = unary_union([a.poly for a in w.areas if a is not area and a.cls in ("parking", "pitch", "playground") and a.poly.intersects(around) and not inner.buffer(3).contains(a.poly)] or [Polygon()])
-        school = [s for s in schools if s.distance(outline) < 60]
         halls = [b for b in w.buildings if b.poly.area > 900 and b.poly.distance(outline) < 260 and any(s.intersects(b.poly) for s in school)]
         goal = max(halls, key=lambda b: b.poly.area).poly if halls else None
         fields = [a for a in w.areas if a.cls == "pitch" and inner.buffer(4).contains(a.poly) and a.poly.area > 0.3 * inner.area]

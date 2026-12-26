@@ -150,6 +150,7 @@ class World:
         self.areas: list[Area] = []
         self.barriers: list[tuple] = []         # mapped (line, fence|hedge|wall|..., tags)
         self.guides = None                      # direction signs of highways, see guide.py
+        self.lawns: list = []                   # green ground in business areas, see lots.py
         self.bare: list = []                    # strips beside streets that have no pavement, see pavements.py
         self.canopy = self.landcover = None     # raster.Picture of tree heights and of land cover, see nature.fill
         self.climate = None                     # climate.Climate, see climate.of
@@ -245,6 +246,7 @@ class World:
         v.guides = None if self.guides is None else inside(self.guides)
         v.venues = near(getattr(self, "venues", ()), lambda q: q.outline.buffer(50))
         v.bare = near(self.bare, lambda p: p)
+        v.lawns = near(self.lawns, lambda p: p)
         v.turns = near(getattr(self, "turns", None) or [], lambda p: p)
         v.obstacles = near(getattr(self, "obstacles", ()), lambda p: p)
         for name in ("canopy", "landcover"):

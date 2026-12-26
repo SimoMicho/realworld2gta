@@ -51,7 +51,7 @@ How it fits together:
 - `junctions.py` decides lights and stop signs: mapped ones where they are mapped, a regional habit only elsewhere.
 - `signs.py` makes our own signs (speed, give way, no entry, one way, crossing, street names); they have no collision.
 - Street names hang on the traffic lights (`signs._hang`, since 25 December, not seen in the game): each light shows the street that is coming up, 2.4 m wide.
-  Poles with names stand only where there are no lights, one per crossing. `props.lights` places the lights before the signs for that. `signs.ARM` (5.35 m, upper edge) was
+  A street that only changes its direction word at a crossing (Central Road, West Central Road) is named once there (`junctions.once`). Poles with names stand only where there are no lights, one per crossing. `props.lights` places the lights before the signs for that. `signs.ARM` (5.35 m, upper edge) was
   estimated from one screenshot: if plates float below the arm or cut through it, measure `prop_traffic_01a` and `01d` (`devtools/vanilla/model_sizes.py`).
 - `junctions._groups`: divided streets make two or four places in the map that are one crossing for a driver (`Junction.group`, `Arm.inner`). `middles` paves the square
   between four carriageways: it used to become a round slab of sidewalk (Arlington Heights Road and Central Road, `42.0665 -87.9799`), with stop lines around it.
@@ -63,6 +63,30 @@ How it fits together:
   two. Now a block without a pale line in open lawn on both sides gets none (South Pine Avenue between Central Road and East Magnolia Street, `42.0655 -87.9787`, as VLAD said). Trees hide most, so unclear blocks
   keep the old rule. Compared with 106 mapped sides around Chicago and in Atlanta: 2 wrong, and those stay because they are mapped. Changes 5 % of the sides without data. The American
   photo server often answers 504; then nothing changes. Not seen in the game.
+- **Photos from ArcGIS servers were stretched** until 26 December: asked in degrees, the server changes the box to the shape of the picture, up to 25 % off north and south of the middle. Roof colours and
+  sidewalks in the US were therefore measured in the wrong places. Now asked in web mercator (`aerial._arcgis`), files are called `photo2_`. `USGSNAIPPlus` answers more often than `USGSNAIPImagery`. Sidewalks taken away
+  without data: 16 % of the sides instead of 5; of 23 mapped sides near Pine Avenue one was judged wrongly, and mapped ones stay anyway.
+- `lots.py`: car parks nobody mapped, seen in the same photo as wide asphalt beside service roads, metre by metre; hidden under trees up to 22 m is bridged, unseen stays empty. Example: flats on South Dwyer Avenue `42.0700 -87.9975`.
+  **Without the photo** (the American server brought 2 % of 6 km on 26 December) the laser scans on Amazon answer the same question: `lidar.shine` reads how brightly the ground shines back, and asphalt is
+  far darker than lawn (about 15,000 to 29,000 against 40,000). Only around the roads in question, at most 300 MB and 150 s. Dwyer comes out as with the photo. Concrete is as bright as lawn and stays unseen there.
+  Where a road has bays, all open asphalt within 20 m belongs to the car park (`lots._asphalt`): both lots of the park north of Rolling Meadows High School, `42.0695 -88.0163`.
+  On 6 km: 1970 roads to look at, 3.5 minutes and 3576 rows in the container, kept in the cache (`shine_`).
+  `ground._forecourts`: ground between a shop and its service road inside a mapped shopping area is a car park even where it runs on into the yards next door (West Campbell Street east of Wilke Road, `42.0829 -88.0041`,
+  was lawn around a stub of road). Bays there are laid out by us. Looked at in plans only.
+  Flats and rows of homes on a private road get no drive of their own (`yards.Ways.shared`). Bays along public streets and car parks without any mapped road are not looked for.
+- Stop signs in car parks: only mapped ones (`w.exits`). VLAD wants them where they really are, not by rule. Rolling Meadows High School has none in OpenStreetMap; the photo is too coarse to see them.
+- Slanted crossings (Kirchhoff and Chestnut, `42.0679 -87.9867`): stop signs found no room in the sharp corner and were dropped while the line stayed. They now move back up to 10 m. Crossings lean with the walk that uses them (`roads._lean`).
+- Turning lanes past a corner (`Junction.slip`, Arlington Heights Road and Northwest Highway, `42.0829 -87.9805`): no lights, stop signs or lines for the street that runs on; before, the main road had to stop there. Paint ends at the
+  carriageway of the other street (`roads._others`), and scraps of ground under 45 m2 between lanes are asphalt.
+- Turn lanes nobody mapped (`lanes._across`, Central Road and New Wilke Road, `42.0666 -88.0042`): a divided street without a lane count gets, for 90 m before a main crossing, the lanes that go on behind it
+  and a left-turn lane if the opposite side has one; it takes its room from the median, and `roads.medians` keeps slabs from 1 m on. Only North America, only divided streets: 2 places on the 6 km map. Compared with
+  the photo there: outer kerb within half a metre. Plans only.
+- Kerbs (`roads.curves`): the corner radius was 2.5 m and the game's cars need about 7, so they drove over the sidewalk. The kerb now follows `turns.find`, 1.5 m away from houses.
+- Cars that stopped on the main road at Maple Street (`42.0701 -87.9805`): likely the pedestrian crossings that every arm got in the path nodes, and house drives as junctions. Both are gone on streets with the right of way. **Not proven, look at it first.**
+  None of this block was seen in the game yet; plans and photos only.
+- Traffic against its direction (Route 53 at I-90): where a road left the map, `Graph._connect` opened everything without a way back to both directions, 12.7 of 18 km of motorway there. Now carriageways are joined at the
+  edge up to 170 m apart, and main roads or ramps that still lead nowhere get no traffic. Collector lanes and ramps cut by the edge are therefore empty.
+- Car parks on Route 53 (`42.0915 -88.0300`): unmapped ground touching a business area became a car park as a whole. Now only the part inside, 16 m off motorways, and not where the photo shows lawn (`lots.lawns`).
 - `guide.py`: direction signs of highways. Number, routes and towns are the real words of OpenStreetMap's ramps (`destination`, `destination:ref`, `junction:ref`, read by `osm.py`); layout and place
   follow habit: over the lanes 15 m before an exit, beside the road 1/2 and 1 mile (500 and 1000 m) before, in the gore, and at ramps from a street. Without words a ramp shows the street it leads to.
   `guide.of(w)` plans the whole map once, before it is cut into blocks. Look at I-90 and IL 53, `42.0590 -88.0320` 1200 m, and Frankfurt `50.0530 8.6000`. Seen in the preview, not in the game.
@@ -283,8 +307,6 @@ Looked at: Rolling Meadows, Palatine `42.12903 -88.02237`, Prospect `42.07662 -8
 Not done: school colours and names, tennis courts are always blue, long jump, Amsterdam's Olympic stadium is a flat ring with windows, stands beside pitches without a track are only those of the map.
 **Lawn and tall grass:** the lime green ground at that school was the meadow of the satellite's land cover. Grounds in `nature.KEPT` (schools, parks, residential and so on) are now mown outside dry climates; real meadows are darker and carry the game's
 `proc_grasses01` knee-high and closer (`grass.TALL`). Watch frames per second in a large meadow. Small unknown buildings on school grounds are no longer houses with back yards (`world.CAMPUS`).
-**American photos were squeezed:** until 0.8.6 `aerial._arcgis` asked in degrees, and the server showed a third more land from north to south, so roof colours and the sidewalk rule looked at the wrong spots in the USA and Czechia. Now they fit the outlines to about a metre.
-Old photos in the cache have another name and are ignored. The comparison of `pavements.py` with 106 mapped sides was made before this.
 
 **Dry places (`drylands.py`, `satellite.py`; Tucson and Uluru seen in the game):** sixteen plant communities from Sonora to the Gobi, chosen by climate and place
 (`community`). Each lists big plants one by one and small ones for the grass batches, in plants per hectare of closed scrub. The land cover thins them: `life` is the
@@ -355,6 +377,7 @@ New kinds in `places.USES`: store, beauty, dance, insurance (48 signs, the six p
 (`plans.LOW`) the edge of the roof gets lower and the cornice plain, shops get at least 3.3 m, the sign gives way before the door, and an awning leaves 2.1 m free (`elevations.HEADROOM`) or is
 left out. `yards._shop_paths` paves the front of a shop and lays a walk to the street if nothing stands in between.
 
+0. VLAD (26 December, for later): show places one can walk into on the big map (F10), like the icons on the game's own map. The plugin already has them: the `room` lines of `rw2gta.txt`; the kind of business would have to be added.
 1. Ask VLAD about the unconfirmed list above, people and grass first.
 2. Large villas get flat roofs (Florida). Better roof shapes, perhaps from LiDAR where it is open data.
 3. No people, props or navmesh on bridge decks. Cars sometimes take shortcuts through courtyards.

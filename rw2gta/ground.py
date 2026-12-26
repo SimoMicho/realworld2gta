@@ -20,7 +20,7 @@ from shapely.ops import unary_union
 
 from . import bridges, climate, gardens, look, nature, roads, sports, terrain
 from .mesh import MeshBuilder
-from .world import World
+from .world import STREETS, World
 
 CURB = 0.14
 CELL = 12.5
@@ -187,6 +187,10 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
     land = w.extent.difference(w.water)
     feet = unary_union([b.poly for b in w.buildings if b.special != "canopy"]).buffer(0) if w.buildings else Polygon()
     roadway = _clean(roads.carriageways(w).intersection(land))
+    holes = [Polygon(r) for p in shapely.get_parts(roadway) if p.geom_type == "Polygon" for r in p.interiors]
+    holes = [h for h in holes if h.area < 45]                # scraps between turning lanes: a slab there only stops cars
+    if holes:
+        roadway = _clean(unary_union([roadway, *holes]).intersection(land).difference(feet))
     shopping = _aprons(w).difference(roadway)
     drives, paths = roads.drives(w, roadway, feet)
     apron = drives.intersection(roadway.buffer(RAMP))
@@ -195,6 +199,7 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
     walks = unary_union([walks, roadway]).buffer(0.7, quad_segs=2).buffer(-0.7, quad_segs=2).simplify(0.12)  # no slits along kerbs
     rings = [r for p in shapely.get_parts(unary_union([walks, roadway])) if p.geom_type == "Polygon" for r in p.interiors]
     walks = unary_union([walks, *(Polygon(r) for r in rings if Polygon(r).area < 30)]).difference(roadway)      # nor scraps of lawn between them
+    walks = walks.buffer(-0.2, join_style="mitre").buffer(0.2, join_style="mitre")      # no kerbs as thin as a finger along car parks
     lots, bays, islands = roads.parking(w, roadway, unary_union([feet, shopping]), walks)
     lots = _clean([p for p in shapely.get_parts(lots.difference(walks)) if p.area > 45])
     paint, crossings = roads.markings(w, roadway)
@@ -305,7 +310,7 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
         if name in ("meadow", "scrub") and not arid:         # nobody lets the lawn of a school grow into a meadow
             area = _areas(area.difference(mown))
         claim(area, name)
-    hard = unary_union([g for g in (roadway, walks, lots, drives, paths) if g is not None])
+    hard = unary_union([g for g in (roadway, walks, lots, drives, paths, *(v.outline.buffer(4) for v in getattr(w, "venues", ()))) if g is not None])
     for material, shapes in gardens.plan(w, yards, hard, unary_union([walks, roadway])).items():
         for shape, turn in shapes:
             claim(shape.intersection(yards), material, angle=turn)
@@ -394,6 +399,20 @@ def _dense(w: World, cell=10.0, reach=60.0, share=0.38):
     return unary_union(shapely.box(gx[hot] - h, gy[hot] - h, gx[hot] + h, gy[hot] + h)) if hot.any() else Polygon()
 
 
+def _forecourts(w: World, reach=16.0):
+    """Ground between a shop and the service road that leads to it, inside a mapped shopping or business area."""
+    zones = [a.poly for a in w.areas if a.cls in ("retail", "commercial")]
+    shops = [b.poly for b in w.buildings if b.kind in ("commercial", "office", "industrial") and b.poly.area > 100]
+    ways = [LineString(r.line) for r in w.roads if r.cls == "service" and r.subclass != "driveway" and not r.tunnel and not r.bridge and len(r.line) > 1]
+    if not zones or not shops or not ways:
+        return Polygon()
+    near = unary_union([q.buffer(reach, quad_segs=2) for q in ways]).intersection(unary_union([b.buffer(reach, join_style="mitre") for b in shops]))
+    near = near.intersection(unary_union(zones))
+    homes = [b.poly.buffer(6) for b in w.buildings if b.kind in ("house", "shed")]
+    streets = [LineString(r.line).buffer(r.width / 2 + 5) for r in w.roads if r.cls in STREETS and not r.tunnel and len(r.line) > 1]
+    return _areas(near.difference(unary_union([*homes, *streets]))).buffer(-1.5).buffer(1.5, join_style="mitre")
+
+
 def _fill(w: World, rest):
     """Split unmapped ground into yards, paved courts of dense blocks and business forecourts."""
     zones = [a.poly for a in w.areas if a.cls in BUSINESS]
@@ -401,7 +420,16 @@ def _fill(w: World, rest):
     business = unary_union(zones) if zones else Polygon()
     houses = shapely.STRtree([b.poly for b in w.buildings])
     yards, courts, shops = [], [], []
-    for p in shapely.get_parts(unary_union(rest)):
+    # nobody parks beside a motorway or between its ramps, whatever the zone around it is called, nor where the photo shows lawn
+    fast = [shapely.LineString(r.line).buffer(r.width / 2 + 16, quad_segs=2) for r in w.roads if r.cls in ("motorway", "trunk") and not r.tunnel and len(r.line) > 1]
+    verge = unary_union([*fast, *w.lawns])
+    verge = verge.buffer(12, quad_segs=2).buffer(-12, quad_segs=2) if fast else verge
+    front = _forecourts(w).difference(verge)                 # ground that runs on into the yards next door would count as theirs
+    pieces = unary_union(rest)
+    if not front.is_empty:
+        shops += [q for q in shapely.get_parts(pieces.intersection(front)) if q.geom_type == "Polygon" and q.area > 60]
+        pieces = pieces.difference(unary_union(shops)) if shops else pieces
+    for p in shapely.get_parts(pieces):
         if p.geom_type != "Polygon" or p.area < 0.5:
             continue
         hull = Polygon(p.exterior)
@@ -412,7 +440,9 @@ def _fill(w: World, rest):
         if share > (0.6 if homely else 0.42) or (p.area < 60 and share == 0 and not homes):
             courts.append(p)
         elif built and not homely and shapely.area(p.intersection(business)) > 0.4 * p.area:
-            shops.append(p)
+            open_ = p.intersection(business.buffer(6)).difference(verge)
+            shops.append(open_)
+            yards.append(p.difference(open_))
         else:
             yards.append(p)
     return tuple(unary_union(v) if v else None for v in (yards, courts, shops))

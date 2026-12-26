@@ -154,6 +154,19 @@ def test_meshes():
     assert {"turf", "turf_dark", "chalk_yellow", "track_red", "b_t_steel", "b_t_yellow", "b_t_navy"} <= seen, seen
 
 
+def test_no_yard_on_the_track():
+    w = town()
+    w.buildings.append(Building("shed", box(60, 60, 68, 72), 4.0, 1, "house", True))
+    assert fill(w).buildings[1].kind == "civic"
+    w = town()
+    w.areas.pop()
+    w.buildings += [Building("kiosk", box(50, 50, 58, 62), 4.0, 1, "house", True), Building("home", box(75, 0, 87, 10), 6.0, 2, "house", True, known=True)]
+    fill(w)
+    assert [b.kind for b in w.buildings if b.id in ("kiosk", "home")] == ["civic", "house"]
+    w.strata = ground.plan(w, pipeline.tiles_for(w))
+    assert not any(f[0].intersects(OVAL) for f in w.fences)
+
+
 def test_blocks_see_the_same():
     w = fill(town())
     v = w.view(box(-HALF, -HALF, 0, HALF), 75.0)

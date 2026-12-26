@@ -13,6 +13,7 @@ import io
 import json
 import math
 import struct
+import time
 from pathlib import Path
 
 import numpy as np
@@ -61,8 +62,8 @@ def _mercator(lon, lat):
     return EARTH * math.radians(lon), EARTH * math.log(math.tan(math.pi / 4 + math.radians(lat) / 2))
 
 
-def _points(raw: bytes) -> np.ndarray:
-    """(x, y, z, class, last return) of a LAZ file."""
+def _points(raw: bytes, light=False) -> np.ndarray:
+    """(x, y, z, class, last return) of a LAZ file, and how brightly the points shone back if `light`."""
     head, start, extra = struct.unpack_from("<HII", raw, 94)
     kind, size, count = struct.unpack_from("<BHI", raw, 104)
     if raw[25] >= 4:
@@ -74,7 +75,7 @@ def _points(raw: bytes) -> np.ndarray:
             vlr = raw[at + 54:at + 54 + length]
         at += 54 + length
     if not count or vlr is None:
-        return np.zeros((0, 5))
+        return np.zeros((0, 6 if light else 5))
     out = np.zeros(count * size, np.uint8)
     stream = io.BytesIO(raw)
     stream.seek(start)
@@ -85,11 +86,12 @@ def _points(raw: bytes) -> np.ndarray:
         ret, of, cls = out[:, 14] & 15, out[:, 14] >> 4, out[:, 16]
     else:
         ret, of, cls = out[:, 14] & 7, out[:, 14] >> 3 & 7, out[:, 15] & 31
-    return np.column_stack((xyz, cls, ret >= of))
+    more = (out[:, 12:14].copy().view("<u2")[:, 0],) if light else ()
+    return np.column_stack((xyz, cls, ret >= of, *more))
 
 
-def fetch(name: str, lo, hi, scale: float) -> np.ndarray:
-    """Points of a scan between two web mercator corners, dense enough to see a roof. `scale` is metres per mercator metre."""
+def _nodes(pool, name: str, wanted):
+    """(size of the cube, points across a node, {key: number of points}) of the nodes whose square is `wanted(x0, y0, x1, y1)`."""
     about = json.loads(overture._get(f"{STORE}/{name}/ept.json"))
     b, span = about["bounds"], about["span"]
     size = b[3] - b[0]
@@ -98,21 +100,75 @@ def fetch(name: str, lo, hi, scale: float) -> np.ndarray:
     def inside(key):
         d, x, y, _ = map(int, key.split("-"))
         s = size / 2 ** d
-        return b[0] + x * s < hi[0] and b[0] + (x + 1) * s > lo[0] and b[1] + y * s < hi[1] and b[1] + (y + 1) * s > lo[1]
+        return wanted(b[0] + x * s, b[1] + y * s, b[0] + (x + 1) * s, b[1] + (y + 1) * s)
 
     nodes, todo = {}, ["0-0-0-0"]
+    while todo:
+        pages = list(pool.map(get, todo))
+        todo = []
+        for page in pages:
+            for key, n in page.items():
+                if inside(key):
+                    if n == -1:
+                        todo.append(key)
+                    else:
+                        nodes[key] = n
+        todo = [k for k in todo if k not in nodes]
+    return size, span, nodes
+
+
+def shine(w: World, sites, patience=150.0, most=300e6) -> np.ndarray | None:
+    """How brightly the ground shines back around `sites` (shapes), [row, column] in metres from the south-west corner: 0 where nothing is known,
+    also below trees. Asphalt is dark, lawn bright, whatever the season and the time of day. The last of the sites are left out when it takes too long."""
+    names = scans(w.bbox) if lazrs is not None and sites else []
+    if not names:
+        return None
+    start, name = time.monotonic(), names[0]
+    lo, hi = np.array(_mercator(*w.bbox[:2])), np.array(_mercator(*w.bbox[2:]))
+    ext = np.array((2 * w.half_w, 2 * w.half_h))
+    scale = ext / (hi - lo)
+    ny, nx = int(ext[1]) + 1, int(ext[0]) + 1
+    tree = shapely.STRtree(sites)
+    here = lambda x0, y0, x1, y1: box(*((np.array((x0, y0)) - lo) * scale - ext / 2), *((np.array((x1, y1)) - lo) * scale - ext / 2))
     with cf.ThreadPoolExecutor(16) as pool:
-        while todo:
-            pages = list(pool.map(get, todo))
-            todo = []
-            for page in pages:
-                for key, n in page.items():
-                    if inside(key):
-                        if n == -1:
-                            todo.append(key)
-                        else:
-                            nodes[key] = n
-            todo = [k for k in todo if k not in nodes]
+        size, span, nodes = _nodes(pool, name, lambda *b: len(tree.query(here(*b), predicate="intersects")) > 0)
+        deep = 0
+        while size / 2 ** deep / span * scale[0] > 1.25:
+            deep += 1
+        keys = sorted((k for k, n in nodes.items() if n > 0 and int(k.split("-", 1)[0]) <= deep), key=lambda k: int(k.split("-", 1)[0]))
+        total, count, leaves = (np.zeros(nx * ny) for _ in range(3))
+        loaded = 0
+
+        def load(key):
+            if time.monotonic() - start > patience or loaded > most:
+                return None
+            raw = overture._get(f"{STORE}/{name}/ept-data/{key}.laz")
+            p = _points(raw, True)
+            at = np.floor((p[:, :2] - lo) * scale).astype(int)
+            ok = ((at >= 0) & (at < (nx, ny))).all(1)
+            return len(raw), at[ok, 1] * nx + at[ok, 0], p[ok, 3], p[ok, 5]
+        for got in pool.map(load, keys):
+            if got is None:
+                continue
+            much, at, cls, light = got
+            loaded += much
+            g = cls == 2
+            total += np.bincount(at[g], light[g], nx * ny)
+            count += np.bincount(at[g], minlength=nx * ny)
+            leaves += np.bincount(at[(cls >= 4) & (cls <= 5)], minlength=nx * ny)
+
+    def around(v):                                           # a metre holds about one point: look at its neighbours too
+        v = np.pad(v.reshape(ny, nx), 1)
+        v = v[:-2] + v[1:-1] + v[2:]
+        return v[:, :-2] + v[:, 1:-1] + v[:, 2:]
+    total, count, leaves = map(around, (total, count, leaves))
+    return np.where((count > 1) & (leaves < 0.4 * count), total / np.maximum(count, 1), 0).astype(np.float32)      # leaves swallow a part of the light
+
+
+def fetch(name: str, lo, hi, scale: float) -> np.ndarray:
+    """Points of a scan between two web mercator corners, dense enough to see a roof. `scale` is metres per mercator metre."""
+    with cf.ThreadPoolExecutor(16) as pool:
+        size, span, nodes = _nodes(pool, name, lambda x0, y0, x1, y1: x0 < hi[0] and x1 > lo[0] and y0 < hi[1] and y1 > lo[1])
         depth = lambda k: int(k.split("-", 1)[0])
         deepest, total = 0, 0
         for d in range(max(map(depth, nodes), default=0) + 1):
