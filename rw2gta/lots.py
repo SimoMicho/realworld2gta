@@ -185,17 +185,58 @@ def fill(w, img, cache=None) -> int:
     from .world import Area
     w.lawns = [] if img is None else lawns(w, img)
     known = [a.poly for a in w.areas if a.cls == "parking"]
-    taken = shapely.union_all(known + [b.poly.buffer(1.0, join_style="mitre") for b in w.buildings] +
-                              [LineString(r.line).buffer(r.width / 2 + 3) for r in w.roads if r.drivable and r.cls != "service" and len(r.line) > 1])
-    shapely.prepare(taken)
-    count = 0
-    for r, a, b, side in look(w, img, _laser(w, img, cache)):
+    taken = np.array(known + [b.poly.buffer(1.0, join_style="mitre") for b in w.buildings] +
+                              [LineString(r.line).buffer(r.width / 2 + 3) for r in w.roads if r.drivable and r.cls != "service" and len(r.line) > 1], object)
+    tree, count = shapely.STRtree(taken), 0
+    laser, own, ways = _laser(w, img, cache), [], {}
+    for r, a, b, side in look(w, img, laser):
         row = strip(r.line, a, b, side * (FAR + 0.1) / 2, FAR + 0.1)
-        if not row.is_valid or row.intersection(taken).area > 0.5 * row.area:
+        if not row.is_valid:
             continue
-        for p in shapely.get_parts(row.difference(taken)):
-            if p.geom_type == "Polygon" and p.area > SHORT * FAR * 0.8:
-                w.areas.append(Area(p, "parking"))
-                r.tags["bays"] = "seen"
-                count += 1
+        free = row.difference(shapely.union_all(taken[tree.query(row, predicate="intersects")]))
+        if free.area < 0.5 * row.area:
+            continue
+        own += [p for p in shapely.get_parts(free) if p.geom_type == "Polygon" and p.area > SHORT * FAR * 0.8]
+        r.tags["bays"] = "seen"
+        ways[id(r)] = r
+        count += 1
+    # what lies between the rows of a wide car park, and beside its road
+    lanes = np.array([LineString(r.line).buffer(r.width / 2, cap_style="flat") for r in w.roads if r.cls == "service" and len(r.line) > 1], object)
+    drive = shapely.STRtree(lanes)
+    for r in ways.values():
+        for p in _asphalt(w, img, laser, LineString(r.line)):
+            free = p.difference(shapely.union_all([*taken[tree.query(p, predicate="intersects")], *lanes[drive.query(p, predicate="intersects")]]))
+            free = free.buffer(-1.2, join_style="mitre").buffer(1.2, join_style="mitre")          # not the rim of the road itself
+            own += [q for q in shapely.get_parts(free) if q.geom_type == "Polygon" and q.area > 60]
+    if own:
+        for p in shapely.get_parts(shapely.union_all(own).buffer(0.6, join_style="mitre").buffer(-0.6, join_style="mitre")):
+            if p.geom_type == "Polygon":
+                w.areas.append(Area(p.simplify(0.5), "parking"))
     return count
+
+
+def _asphalt(w, img, laser, line, reach=20.0) -> list:
+    """Open asphalt within `reach` of a road, as smooth shapes."""
+    zone = line.buffer(reach, quad_segs=2)
+    x0, y0, x1, y1 = zone.intersection(w.extent.buffer(-1)).bounds or (0, 0, 0, 0)
+    x, y = np.meshgrid(np.arange(np.floor(x0), x1) + 0.5, np.arange(np.floor(y0), y1) + 0.5)
+    if not x.size:
+        return []
+    if not _unseen(w, img, line):
+        green, light = _sample(w, img, x, y)
+        rgb = _colours(w, img, x, y)
+        spread = rgb.max(-1) - rgb.min(-1)
+        dark = (light > SHADE) & (green < GREY) & (spread < SPREAD) | (light > NIGHT) & (light <= SHADE) & (green < -1) & (spread < SPREAD)
+    elif laser is not None:
+        v = laser[0][np.clip((y + w.half_h).astype(int), 0, laser[0].shape[0] - 1), np.clip((x + w.half_w).astype(int), 0, laser[0].shape[1] - 1)]
+        dark = (v > 0) & (v < laser[1])
+    else:
+        return []
+    dark &= shapely.contains_xy(zone, x, y)
+    if not dark.any():
+        return []
+    step = np.diff(np.pad(dark, ((0, 0), (1, 1))).astype(np.int8), axis=1)       # one box for every run of dark metres
+    (j, i), k = np.nonzero(step == 1), np.nonzero(step == -1)[1]
+    a, b = x[0, 0] - 0.5, y[j, 0]
+    whole = shapely.union_all(shapely.box(a + i - 0.01, b - 0.51, a + k + 0.01, b + 0.51)).simplify(0.6).buffer(1.6, quad_segs=2).buffer(-4.1, quad_segs=2).buffer(2.5, quad_segs=2)
+    return [p.simplify(0.7) for p in shapely.get_parts(whole) if p.geom_type == "Polygon" and p.area > 100]

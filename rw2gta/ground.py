@@ -198,6 +198,7 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
     walks = unary_union([walks, roadway]).buffer(0.7, quad_segs=2).buffer(-0.7, quad_segs=2).simplify(0.12)  # no slits along kerbs
     rings = [r for p in shapely.get_parts(unary_union([walks, roadway])) if p.geom_type == "Polygon" for r in p.interiors]
     walks = unary_union([walks, *(Polygon(r) for r in rings if Polygon(r).area < 30)]).difference(roadway)      # nor scraps of lawn between them
+    walks = walks.buffer(-0.2, join_style="mitre").buffer(0.2, join_style="mitre")      # no kerbs as thin as a finger along car parks
     lots, bays, islands = roads.parking(w, roadway, unary_union([feet, shopping]), walks)
     lots = _clean([p for p in shapely.get_parts(lots.difference(walks)) if p.area > 45])
     paint, crossings = roads.markings(w, roadway)

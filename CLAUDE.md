@@ -69,6 +69,8 @@ How it fits together:
 - `lots.py`: car parks nobody mapped, seen in the same photo as wide asphalt beside service roads, metre by metre; hidden under trees up to 22 m is bridged, unseen stays empty. Example: flats on South Dwyer Avenue `42.0700 -87.9975`.
   **Without the photo** (the American server brought 2 % of 6 km on 26 December) the laser scans on Amazon answer the same question: `lidar.shine` reads how brightly the ground shines back, and asphalt is
   far darker than lawn (about 15,000 to 29,000 against 40,000). Only around the roads in question, at most 300 MB and 150 s. Dwyer comes out as with the photo. Concrete is as bright as lawn and stays unseen there.
+  Where a road has bays, all open asphalt within 20 m belongs to the car park (`lots._asphalt`): both lots of the park north of Rolling Meadows High School, `42.0695 -88.0163`.
+  On 6 km: 1970 roads to look at, 3.5 minutes and 3576 rows in the container, kept in the cache (`shine_`).
   `ground._forecourts`: ground between a shop and its service road inside a mapped shopping area is a car park even where it runs on into the yards next door (West Campbell Street east of Wilke Road, `42.0829 -88.0041`,
   was lawn around a stub of road). Bays there are laid out by us. Looked at in plans only.
   Flats and rows of homes on a private road get no drive of their own (`yards.Ways.shared`). Bays along public streets and car parks without any mapped road are not looked for.
