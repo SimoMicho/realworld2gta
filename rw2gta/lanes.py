@@ -144,9 +144,11 @@ def assign(w, around=()) -> None:
             f, b = max(1, c[0] - pockets(c[3][0])), max(1, c[1] - pockets(c[3][1])) if c[1] else 0
             base[id(r)] = f, b, c[2] if not any(c[3]) else 0
     _spread([*streets, *around], base)
+    widened = _across(w, streets, counted, base) if america else {}
+    streets = [r for r in w.roads if r.cls in MAIN]
     walls = shapely.STRtree([b.poly for b in w.buildings if b.min_height < 4])
     for r in streets:
-        c, near = counted[id(r)], base.get(id(r))
+        c, near = widened.get(id(r)) or counted.get(id(r)), base.get(id(r))
         turns, known = ((), ()), bool(c or near)
         if c:
             f, b, centre, turns = c
@@ -175,6 +177,74 @@ def assign(w, around=()) -> None:
             plan.lane = max(LEAST, min(plan.lane, (room - 2 * GUTTER - sum(side)) / n))
         r.layout, r.width, r.lanes = plan, plan.width, plan.forward + plan.backward + plan.centre
     _share(streets)
+
+
+def _across(w, streets, counted, base, reach=90.0) -> dict:
+    """Lanes of the halves of a divided street at a crossing with a main road, where nobody counted them: {id(road): lanes as in from_tags}.
+
+    Both sides of such a crossing are built alike. Whoever drives up finds as many lanes as go on behind it, and a lane for turning left
+    if those who come from the other side have one; it takes its room from the median. Behind the crossing all lanes that led there go on."""
+    from .world import split_road
+    starts: dict = {}
+    for r in streets:
+        if r.oneway and len(r.line) > 1:
+            for c, f in r.connectors:
+                if f < 1e-6:
+                    starts.setdefault(c, []).append(r)
+    long = lambda r: float(np.hypot(*np.diff(r.line, axis=0).T).sum())
+    unit = lambda v: v / max(np.hypot(*v), 1e-9)
+    into, out = (lambda r: unit(r.line[-1] - r.line[-2])), (lambda r: unit(r.line[1] - r.line[0]))
+    last = lambda r: next((c for c, f in r.connectors if f > 1 - 1e-6), None)
+    ways = [r for r in streets if r.oneway and MAIN[r.cls] >= 2 and r.subclass != "link" and len(r.line) > 1]
+    through = lambda r: max(1, counted[id(r)][0] - pockets(counted[id(r)][3][0])) if counted[id(r)] else base[id(r)][0] if id(r) in base else 0
+
+    def behind(r):
+        """The road that goes straight on behind the crossing, over the short pieces between its halves."""
+        d, at, gone, crossed = into(r), r, 0.0, False
+        while gone < 45:
+            on = starts.get(last(at), ())
+            crossed |= any(abs(d @ out(o)) < 0.5 and MAIN[o.cls] >= 3 for o in on)
+            o = max((o for o in on if d @ out(o) > 0.9), key=lambda o: d @ out(o), default=None)
+            if o is None:
+                return None
+            if long(o) > 30:
+                return o if crossed else None
+            gone, at = gone + long(o), o
+        return None
+
+    found: dict = {}
+    for q in ways:                                           # q is counted, and what lies across is not
+        if not counted[id(q)]:
+            continue
+        o = behind(q)
+        if o is not None and not counted[id(o)] and through(q) > through(o):
+            found.setdefault(id(o), (o, True, through(q), False))
+        if not any("left" in a and len(a) == 1 for a in counted[id(q)][3][0][:1]):
+            continue
+        d = into(q)
+        for r in ways:
+            to = r.line[-1] - q.line[-1]
+            if counted[id(r)] or long(r) <= 30 or d @ into(r) > -0.95 or not 0 < d @ to < 45 or not 0 < d[0] * to[1] - d[1] * to[0] < 25:
+                continue
+            o = behind(r)
+            if o is not None:
+                found[id(r)] = r, False, max(through(r), through(o) or _guess(o, True)[0]), True
+    out_ = {}
+    for r, leaving, n, left in found.values():
+        lanes_ = (n + left, 0, 0, ((("left",), *((),) * n) if left else (), ()))
+        if long(r) > reach + 60:                             # only near the crossing
+            f = reach / long(r)
+            parts = split_road(r, [f if leaving else 1 - f])
+            k = next(i for i, x in enumerate(w.roads) if x is r)
+            w.roads[k:k + 1] = parts
+            for p in parts:
+                counted[id(p)] = None
+                if id(r) in base:
+                    base[id(p)] = base[id(r)]
+            r = parts[0 if leaving else -1]
+        out_[id(r)] = lanes_
+    w.widened = [r for r in w.roads if id(r) in out_]        # also keeps them alive: they are known by their id
+    return out_
 
 
 def _share(streets) -> None:

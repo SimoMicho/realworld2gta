@@ -86,7 +86,36 @@ def carriageways(w: World):
     """All carriageways as one polygon with rounded corners."""
     own = [r for r in w.roads if r.drivable and not r.tunnel and not r.bridge]
     streets = unary_union([_corridor(r) for r in own if not _aisle(r) and r.subclass != "driveway"] + _tapered(w) + junctions.middles(w) + [curves(w)])
-    return streets.buffer(CORNER, quad_segs=3).buffer(-CORNER, quad_segs=3).intersection(w.extent).simplify(0.12)
+    whole = streets.buffer(CORNER, quad_segs=3).buffer(-CORNER, quad_segs=3).intersection(w.extent).simplify(0.12)
+    return whole.difference(shapely.union_all(medians(w, streets, whole)))
+
+
+def medians(w: World, streets, whole) -> list:
+    """Narrow slabs between the halves of a divided street, which rounding the corners would pave over: about a metre is enough for one."""
+    ways = [r for r in w.roads if r.oneway and r.cls in STREETS and not r.bridge and not r.tunnel and len(r.line) > 1]
+    if not ways:
+        return []
+    tree, out = shapely.STRtree([LineString(r.line) for r in ways]), []
+    gaps = whole.difference(streets.buffer(0.02)).buffer(-0.5, join_style="mitre").buffer(0.5, join_style="mitre")
+    for p in shapely.get_parts(gaps):
+        if p.geom_type != "Polygon" or p.area < 46 or p.length < 60:
+            continue
+        c = p.representative_point()
+        found = []
+        for k in tree.query(c, predicate="dwithin", distance=11.0):
+            s = tree.geometries[k].project(c)
+            a, b = (np.array(tree.geometries[k].interpolate(max(0.0, s + d)).coords[0]) for d in (-1, 1))
+            found.append((b - a) / max(np.hypot(*(b - a)), 1e-6))
+        if not any(u @ v < -0.9 for u in found for v in found):
+            continue
+        across = []                                          # it ends before the stop line and the people who cross
+        for r in (ways[k] for k in tree.query(p, predicate="dwithin", distance=14.0)):
+            if max(abs((r.line[-1] - r.line[0]) @ u) for u in found) < 0.6 * np.hypot(*(r.line[-1] - r.line[0])):
+                across.append(_corridor(r, 7.6))
+        for q in shapely.get_parts(p.difference(unary_union(across)) if across else p):
+            if q.geom_type == "Polygon" and q.area >= 46:
+                out.append(q)
+    return out
 
 
 def curves(w: World):
