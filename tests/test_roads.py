@@ -614,6 +614,15 @@ def test_turn_lane_out_of_the_median():
     assert not road.contains(Point(-50, 7.2)) and road.contains(Point(-50, 4.0)) and road.contains(Point(-6, 7.2))        # the turn lane, and what is left of the slab
 
 
+def test_no_loose_kerbs():
+    """A car park that misses the street by a hand's breadth left a kerb with asphalt on both sides. A real island stays."""
+    left = np.array([box(0, 0, 0.2, 30), box(10, 0, 12, 30), box(20, 0, 20.3, 30).union(box(20, 0, 40, 5))], object)
+    low = box(-20, -20, 60, 50).difference(shapely.union_all(left))
+    got = ground._ribbons(left, low)
+    assert got.contains(box(0.05, 1, 0.15, 29)) and got.contains(box(20.05, 6, 20.25, 29)) and not got.intersects(box(10.1, 0.1, 11.9, 29)) and got.area < 15
+    assert ground._ribbons(left[:1], box(-20, 0, 0, 30)) is None                            # lawn on the other side: a kerb belongs there
+
+
 def _railroad():
     """Two tracks from west to east over a street, with a station nobody mapped platforms for."""
     w = _flat(400.0)

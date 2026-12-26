@@ -26,6 +26,7 @@ CURB = 0.14
 CELL = 12.5
 SNAP = 0.02                  # noding precision; borders closer than this merge
 SHIFT = (0.0, 0.0)           # where the grid of SNAP begins; blocks.build moves it when an outline cannot be snapped
+RIBBON = 0.7                 # ground between two pieces of asphalt narrower than this becomes asphalt
 RAMP = 1.3                   # length of the dropped kerb in front of a driveway
 LAND, ROAD, BED, APRON, PLATFORM = range(5)
 
@@ -183,6 +184,22 @@ def _each(op, a, b):
     return np.array([_areas(g) for g in op(a, b)], object)
 
 
+def _ribbons(left, low, wide=RIBBON):
+    """Strips of free ground with asphalt on both sides that are too narrow for anything: in the game only their two kerbs would stand there, like a loose wall."""
+    out, near = [], low.buffer(0.03)
+    shapely.prepare(near)
+    for g in left:
+        if g.is_empty or not near.intersects(g):
+            continue
+        for p in shapely.get_parts(g.difference(g.buffer(-wide / 2, join_style="mitre").buffer(wide / 2 + 0.02, join_style="mitre"))):
+            if p.geom_type != "Polygon" or p.length < 0.5:
+                continue
+            at = shapely.line_interpolate_point(p.exterior, np.arange(0.05, p.length, 0.15))
+            if shapely.contains(near, at).mean() > 0.7:
+                out.append(p)
+    return unary_union(out) if out else None
+
+
 def plan(w: World, tiles: list[Polygon]) -> Strata:
     """Decide the ground cover of the whole map. Tiles keep the geometry operations small."""
     decks = bridges.decks(w)
@@ -268,6 +285,8 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
         yard = unary_union(w.forecourts).difference(unary_union([feet, walks]))
         claim(yard, "lot", ROAD)
         layers["parking"] = unary_union([lots, yard])
+    asphalt = unary_union([roadway, layers["parking"]])
+    claim(_ribbons(left, asphalt), "lot", ROAD)
     claim(apron, "drive", APRON)
     claim(drives, "drive")
     layers["sidewalk"] = walks.intersection(land).difference(unary_union([feet, lots, drives, roadway]))      # people appear here
@@ -281,6 +300,7 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
     claim(track.tram.intersection(dense) if track and not (dense := _dense(w)).is_empty else None, "paving" if stony else "sidewalk", angle=None)
     claim(track.tram, "gravel")
     claim(track.yard, "gravel")
+    claim(_ribbons(left, asphalt), "lot", ROAD)              # and what the walks left over
     if w.pools:
         claim(unary_union(w.pools).buffer(1.2, join_style="mitre"), "concrete")
     fields = sports.plan(w)

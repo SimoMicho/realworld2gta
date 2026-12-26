@@ -74,6 +74,9 @@ How it fits together:
   `ground._forecourts`: ground between a shop and its service road inside a mapped shopping area is a car park even where it runs on into the yards next door (West Campbell Street east of Wilke Road, `42.0829 -88.0041`,
   was lawn around a stub of road). Bays there are laid out by us. Looked at in plans only.
   Flats and rows of homes on a private road get no drive of their own (`yards.Ways.shared`). Bays along public streets and car parks without any mapped road are not looked for.
+- Loose kerbs in car parks (VLAD's "weird hedges", 26 December): where a car park and a road missed each other by 2 to 50 cm, a strip of grass was left with a kerb on both sides. `ground._ribbons` turns free ground
+  narrower than 0.7 m with asphalt on both sides into asphalt. Most were slivers of sidewalk a few centimetres wide, gone since `ground.plan` opens the walks by 0.2 m.
+  In 900 m around `42.0830 -87.9835`: 111 in 0.8.6-test, 13 after the walks, 1 now. Checked in the ground plan, not in the game.
 - Stop signs in car parks: only mapped ones (`w.exits`). VLAD wants them where they really are, not by rule. Rolling Meadows High School has none in OpenStreetMap; the photo is too coarse to see them.
 - Slanted crossings (Kirchhoff and Chestnut, `42.0679 -87.9867`): stop signs found no room in the sharp corner and were dropped while the line stayed. They now move back up to 10 m. Crossings lean with the walk that uses them (`roads._lean`).
 - Turning lanes past a corner (`Junction.slip`, Arlington Heights Road and Northwest Highway, `42.0829 -87.9805`): no lights, stop signs or lines for the street that runs on; before, the main road had to stop there. Paint ends at the
