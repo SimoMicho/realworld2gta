@@ -11,7 +11,7 @@ import shapely
 from shapely.geometry import LineString, Polygon
 from shapely.ops import unary_union
 
-from . import boats
+from . import boats, rail
 from .roads import stations
 from .world import STREETS, World, _polys, split_road
 
@@ -22,7 +22,7 @@ SMOOTH = 22.0                # smoothing length of road profiles
 CLEARANCE = 5.6              # deck height above a road below; decks are ~0.8 thick
 CULVERT = 14.0               # narrower water is piped under roads instead of bridged
 SOFT_SHORE = {"beach", "sand", "wetland", "shingle", "reef"}
-MAX_SLOPE = {"motorway": 0.07, "trunk": 0.09, "primary": 0.12, "secondary": 0.14, "tertiary": 0.17}
+MAX_SLOPE = {"motorway": 0.07, "trunk": 0.09, "primary": 0.12, "secondary": 0.14, "tertiary": 0.17, "rail": 0.035}
 
 
 def grade(w: World) -> None:
@@ -171,7 +171,7 @@ def _densify(line, step=6.0):
 
 def _profiles(w: World) -> None:
     """Heights along all streets and bridges, solved together so that junctions agree."""
-    roads = [r for r in w.roads if (r.drivable or r.bridge) and not r.tunnel and len(r.line) > 1]
+    roads = [r for r in w.roads if (r.drivable or r.bridge) and not r.tunnel and len(r.line) > 1] + rail.heavy(w)
     if not roads:
         return
     for r in roads:
@@ -322,7 +322,7 @@ def _solve(apply, b, diag, x, steps=800):
 def _lift(w, roads, start, node, z, level):
     """Extra height the bridges of one level need above the roads and water they cross, at the crossing only."""
     lift = np.zeros(len(z))
-    low = [k for k, r in enumerate(roads) if r.drivable and (not r.bridge or r.level < level)]
+    low = [k for k, r in enumerate(roads) if (r.drivable or r.cls == "rail") and (not r.bridge or r.level < level)]
     lines = [LineString(r.line) for r in roads]
     tree = shapely.STRtree([lines[k] for k in low])
     joints = lambda r: {c for c, _ in r.connectors}
@@ -377,7 +377,7 @@ def _spread(lift, i, j, ln, slope=0.05):
 
 def _corridors(w: World, x, y):
     """Cut and fill the grid to the road profiles. Returns the distance to the nearest road's level strip."""
-    roads = [r for r in w.roads if r.z is not None and not r.bridge]
+    roads = [r for r in [*w.roads, *rail.heavy(w)] if r.z is not None and not r.bridge]
     if not roads:
         return np.full(x.shape, np.inf)
     a, b = (np.concatenate([np.column_stack((r.line, r.z))[s] for r in roads]) for s in (slice(None, -1), slice(1, None)))

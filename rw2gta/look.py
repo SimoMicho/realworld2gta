@@ -15,7 +15,7 @@ from .textures import mipmaps  # noqa: F401  (same chain for all maps)
 
 INDOOR, BLUE = 0.06, 0.47
 UNDER = 0.18                 # indoor light for the underside of bridges
-GROUND_RELIEF = {"y_fence": 1.8, "y_hedge": 3.0, "road": 1.3, "lot": 1.3, "parking": 1.0, "zebra": 0.8, "sidewalk": 1.6, "drive": 1.4, "concrete": 1.4, "paving": 2.2,
+GROUND_RELIEF = {"track": 2.4, "track_wood": 2.4, "y_fence": 1.8, "y_hedge": 3.0, "road": 1.3, "lot": 1.3, "parking": 1.0, "zebra": 0.8, "sidewalk": 1.6, "drive": 1.4, "concrete": 1.4, "paving": 2.2,
                  "cobble": 3.0, "gravel": 3.0, "rock": 3.0, "wall": 2.4, "bridge": 1.2, "curb": 1.0, "grass": 1.6, "forest": 2.2,
                  "dirt": 1.8, "snow": 0.7, "meadow": 2.4, "scrub": 2.0, "field": 2.6, "marsh": 2.0, "moss": 2.4, "desert": 1.4, "sand": 1.2, "seabed": 1.2, "bark": 3.0, "planks": 2.0, "pool": 0.8}
 WALL_RELIEF = {"brick": 2.2, "siding": 2.6, "shake": 2.4, "batten": 2.4, "stucco": 1.6, "ashlar": 2.2, "rubble": 2.8, "panel": 1.4,

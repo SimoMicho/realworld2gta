@@ -12,6 +12,7 @@ from .roads import RANK, stations
 NAME = "rw2gta_chart"
 SIZE = 2048
 LAND, GREEN, WATER, PAVED, BUILDING, HOUSE = (52, 56, 58), (52, 74, 56), (58, 92, 122), (66, 69, 72), (96, 98, 102), (82, 84, 88)
+TRACK = (128, 122, 116)
 ROAD, MAIN, PATH, EDGE = (188, 190, 192), (238, 214, 150), (110, 112, 112), (34, 36, 38)
 
 
@@ -54,6 +55,9 @@ def draw(w, size=SIZE) -> np.ndarray:
     for b in w.buildings:
         fill(b.poly, HOUSE if b.kind in ("house", "shed") else BUILDING, EDGE)
     roads = sorted((r for r in w.roads if not r.tunnel and len(r.line) > 1 and r.subclass != "driveway"), key=lambda r: RANK.get(r.cls, -1))
+    for r in getattr(w, "rails", ()):
+        if not r.tags.get("flush") and len(r.line) > 1:
+            d.line(at(r.line), fill=TRACK, width=max(1, round(1.6 * f)))
     for grow in (2.0, 0.0):
         for r in roads:
             if not r.drivable:

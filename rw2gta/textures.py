@@ -269,7 +269,24 @@ def _crown(base, dark):
     return make
 
 
+def _track(sleeper, grain):
+    """Four sleepers in ballast, seen from above: 2.4 m along the rails, 4.2 m across."""
+    def make(r):
+        n = 512
+        img = np.array(Image.fromarray(np.clip(_gravel(r), 0, 255).astype(np.uint8)).resize((n, n)), float) * 0.86
+        x, y = np.meshgrid((np.arange(n) + 0.5) / n, (np.arange(n) + 0.5) / n)
+        on = (np.abs((x * 4) % 1 - 0.5) < 0.21) & (np.abs(y - 0.5) < 0.31)
+        rim = (np.abs((x * 4) % 1 - 0.5) < 0.25) & (np.abs(y - 0.5) < 0.32) & ~on
+        img[rim] *= 0.6
+        img[on] = _paint(sleeper, (band(r, n, 20, 90), grain))[on]
+        rust = np.exp(-((np.abs(y - 0.5) - 0.179) / 0.03) ** 2)
+        return _mix(img, (104, 72, 50), rust * 0.35)
+    return make
+
+
 GROUND = {
+    "track": _track((146, 143, 136), 0.05), "track_wood": _track((74, 62, 52), 0.14),
+    "rail": _soil((150, 150, 148), 0.03), "rust": _soil((92, 62, 46), 0.06),
     "y_leaves": _crown((52, 68, 32), (15, 22, 11)), "y_shrub": _crown((84, 88, 52), (40, 42, 26)), "y_needles": _crown((36, 50, 30), (15, 23, 14)), "y_snowy": _crown((190, 200, 208), (52, 66, 58)),
     "y_fence": _fence, "y_hedge": _hedge,
     "road": _road, "lot": _lot, "parking": _bays, "zebra": _zebra,

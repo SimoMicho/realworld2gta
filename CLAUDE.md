@@ -91,6 +91,12 @@ How it fits together:
   follow habit: over the lanes 15 m before an exit, beside the road 1/2 and 1 mile (500 and 1000 m) before, in the gore, and at ramps from a street. Without words a ramp shows the street it leads to.
   `guide.of(w)` plans the whole map once, before it is cut into blocks. Look at I-90 and IL 53, `42.0590 -88.0320` 1200 m, and Frankfurt `50.0530 8.6000`. Seen in the preview, not in the game.
   Missing: exit numbers that are only on the junction point (Germany), lane arrows of the real boards, signs on bridges, and their light at night.
+- **Railroads (`rail.py`, 26 December, preview and plans only, not seen in the game):** everything comes from the map data (`rail` segments, platforms, stations), on every map. `load` sets `w.rails`, `w.platforms`, `w.stations`;
+  subways and tunnels are left out, trams (`tags["flush"]`) lie flat in the street. `join` gives street and track a common point, so that `terrain` finds one height for both. `Plan` is what the ground needs (bed, slabs in
+  streets, walks over the tracks, platforms with ramps, a walk from each platform to the next street or footway), `build` makes ballast and rails, `equip` the signs, lamps and gates. Stations without mapped platforms get two (`_missing`).
+  `spans` and `stops` say where streets cross tracks; `roads` paints stop lines there and `traffic` takes away path nodes on and between the tracks and sets the speed to slow. **No trains run**, so gates stand open and lamps are dark;
+  the game's trains need their own track files (`trains*.dat`), not tried. Look at Arlington Heights `42.0830 -87.9835` 450 m (three crossings, station), Tokyo `35.6685 139.6503` 450 m (crossings, bridge), Freiburg `47.9965 7.8415` 500 m
+  (large station, trams on a bridge), Paris Est `48.8775 2.3590` 500 m (service roads run over the tracks at the end of the platforms there). Check in the game: do cars cross without stopping for good, and is there a bump?
 - `access.py`: the map data calls hospital ring roads and house drives alike "driveway". Only drives of houses stay slabs with the pavement running on; the others are roads
   (`tags["entrance"]`), named or signalled ones streets (`unclassified`), so their lights belong to a real crossing and work. Example: hospital on Central Road, `42.0668 -87.9912`.
 - `world._at_joints`: a street cut less than 1.5 m beside a junction lost an arm there: no stop line, broken lines, dead lights and cars that could not go on. Cuts now move onto the junction.
