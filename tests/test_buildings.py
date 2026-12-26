@@ -364,6 +364,29 @@ def check_pages(raw: bytes, encoded):
         assert at // page == (at + sizes[name] - 1) // page, f"{name} straddles a page"
 
 
+def test_photo_from_a_busy_service():
+    """Pieces that a service will not draw at once come in quarters, and a missing one does not lose the photo."""
+    import io
+    from PIL import Image
+    ask = lambda url, layer, box, wide, high: (box, wide, high)
+
+    def get(q, **_):
+        (x0, y0, x1, y1), wide, high = q
+        if max(wide, high) > 500 or (x0 < 0.0001 and y1 > 0.0119):       # the corner in the north-west never comes
+            raise OSError("504")
+        raw = io.BytesIO()
+        Image.new("RGB", (wide, high), (10 + round(x0 * 1e4), 200, 10 + round(y0 * 1e4))).save(raw, "PNG")
+        return raw.getvalue()
+    real, aerial.overture._get = aerial.overture._get, get
+    try:
+        img, share = aerial._drawn(ask, "", "", (0.0, 0.0, 0.012, 0.012))
+    finally:
+        aerial.overture._get = real
+    px = np.asarray(img)
+    assert 0.95 < share < 0.999 and not px[:300, :300].any() and px[500:, 500:].all()
+    assert px[-1, -1, 0] > px[-1, 0, 0] and px[0, -1, 2] > px[-1, -1, 2]      # east is right, north is up
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

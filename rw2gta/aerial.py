@@ -8,6 +8,8 @@ from __future__ import annotations
 import concurrent.futures as cf
 import io
 import math
+import threading
+import time
 import urllib.parse
 from pathlib import Path
 
@@ -21,6 +23,8 @@ from .world import STREETS, World
 
 PIXEL = 0.5                                                  # metres
 MOST = 2000                                                  # pixels a service draws at once
+LEAST = 500                                                  # pieces of this size are not cut any smaller
+PATIENCE = 300.0                                             # seconds for the whole photo
 HAZE = 1.9                                                   # photos from high up are paler than the roofs
 ROAD = 122.0                                                 # how bright asphalt is in our own colours
 
@@ -62,19 +66,42 @@ def _image(raw: bytes) -> Image.Image:
     return Image.open(io.BytesIO(raw)).convert("RGB")
 
 
-def _drawn(ask, url, layer, box) -> Image.Image:
-    """The box from a service that draws any window, in pieces small enough for it."""
+def _drawn(ask, url, layer, box, patience=PATIENCE) -> tuple[Image.Image, float]:
+    """The box from a service that draws any window, in pieces small enough for it, and the share of it that came. A piece it is
+    too busy to draw is asked for in quarters; what does not come in time stays black."""
     x0, y0, x1, y1 = box
     wide, high = (max(64, round(v)) for v in ((x1 - x0) * 111_320 * math.cos(math.radians(y0)) / PIXEL, (y1 - y0) * 111_320 / PIXEL))
     nx, ny = math.ceil(wide / MOST), math.ceil(high / MOST)
     w, h = wide // nx, high // ny
-    out = Image.new("RGB", (w * nx, h * ny))
-    part = lambda k: _image(overture._get(ask(url, layer, (x0 + (x1 - x0) * (k % nx) / nx, y1 - (y1 - y0) * (k // nx + 1) / ny,
-                                                           x0 + (x1 - x0) * (k % nx + 1) / nx, y1 - (y1 - y0) * (k // nx) / ny), w, h)))
+    out, start, errors, any_came = Image.new("RGB", (w * nx, h * ny)), time.monotonic(), [], threading.Event()
+
+    def draw(a, b, c, d):
+        """Pixels a to c and b to d. Returns [(picture, corner)]."""
+        left = start + (patience if any_came.is_set() else patience / 3) - time.monotonic()      # one that is down gets less time
+        if left < 1:
+            return []
+        where = x0 + (x1 - x0) * a / out.width, y1 - (y1 - y0) * d / out.height, x0 + (x1 - x0) * c / out.width, y1 - (y1 - y0) * b / out.height
+        small = max(c - a, d - b) <= LEAST
+        try:
+            img = _image(overture._get(ask(url, layer, where, c - a, d - b), tries=3 if small else 1, wait=min(45.0, left)))
+            any_came.set()
+            return [(img, (a, b))]
+        except OSError as error:
+            errors.append(error)
+            if small:
+                return []
+        m, n = (a + c) // 2, (b + d) // 2
+        return [q for part in ((a, b, m, n), (m, b, c, n), (a, n, m, d), (m, n, c, d)) for q in draw(*part)]
+    came = 0
     with cf.ThreadPoolExecutor(4) as pool:
-        for k, got in enumerate(pool.map(part, range(nx * ny))):
-            out.paste(got, (k % nx * w, k // nx * h))
-    return out
+        for got in pool.map(lambda k: draw(k % nx * w, k // nx * h, (k % nx + 1) * w, (k // nx + 1) * h), range(nx * ny)):
+            for img, corner in got:
+                out.paste(img, corner)
+                came += img.width * img.height
+    share = came / (out.width * out.height)
+    if not came:
+        raise errors[-1] if errors else OSError("the service takes too long")
+    return out, share
 
 
 def _tiled(url, box, zoom=18) -> Image.Image:
@@ -101,12 +128,17 @@ def picture(w: World, cache: Path) -> np.ndarray | None:
             continue
         if not store.is_file():
             try:
-                got = _tiled(url, w.bbox) if kind == "tiles" else _drawn(_wms if kind == "wms" else _arcgis, url, layer, w.bbox)
+                got, share = (_tiled(url, w.bbox), 1.0) if kind == "tiles" else _drawn(_wms if kind == "wms" else _arcgis, url, layer, w.bbox)
             except OSError as error:                         # another service may cover it as well
                 print("no aerial photo:", error)
                 continue
-            if np.asarray(got.resize((64, 64))).std() < 6:   # nothing but white: outside of the state
+            spots = np.asarray(got)[::50, ::50]
+            if spots[spots.any(2)].std() < 6:                # nothing but white: outside of the state
                 continue
+            if share < 0.999:                                # used once, and asked for again the next time
+                print(f"aerial photo: only {share:.0%} came")
+                w.credits.append(credit)
+                return np.asarray(got)
             got.save(store, quality=88)
         w.credits.append(credit)
         return np.asarray(Image.open(store).convert("RGB"))
@@ -127,8 +159,10 @@ def _inside(w: World, img, polys):
             continue
         jj, kk = (v.ravel() for v in np.meshgrid(j, k))
         hit = shapely.contains_xy(p, (jj + 0.5) / wide * 2 * w.half_w - w.half_w, w.half_h - (kk + 0.5) / h * 2 * w.half_h)
-        rgb.append(img[kk[hit], jj[hit]])
-        at.append(np.full(hit.sum(), i))
+        seen = img[kk[hit], jj[hit]]
+        seen = seen[seen.any(1)]                             # black is what the service did not deliver
+        rgb.append(seen)
+        at.append(np.full(len(seen), i))
     return (np.concatenate(at), np.concatenate(rgb).astype(float)) if at else (np.zeros(0, int), np.zeros((0, 3)))
 
 
