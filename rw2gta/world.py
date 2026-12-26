@@ -144,6 +144,7 @@ class World:
         self.boats: list[Building] = []         # moored barges, taken out of `buildings` by terrain.grade
         self.areas: list[Area] = []
         self.barriers: list[tuple] = []         # mapped (line, fence|hedge|wall|..., tags)
+        self.bare: list = []                    # strips beside streets that have no pavement, see pavements.py
         self.canopy = self.landcover = None     # raster.Picture of tree heights and of land cover, see nature.fill
         self.climate = None                     # climate.Climate, see climate.of
         self.features: list[Feature] = []
@@ -235,6 +236,7 @@ class World:
         v.water = shapely.make_valid(self.water.intersection(v.extent))
         v.water = shapely.union_all(_polys(v.water)) if not v.water.is_empty else Polygon()
         v.lakes = [(q, level) for p, level in self.lakes if p.intersects(v.extent) for q in _polys(p.intersection(v.extent))]
+        v.bare = near(self.bare, lambda p: p)
         v.turns = near(getattr(self, "turns", None) or [], lambda p: p)
         v.obstacles = near(getattr(self, "obstacles", ()), lambda p: p)
         for name in ("canopy", "landcover"):

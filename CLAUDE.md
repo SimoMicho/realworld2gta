@@ -59,6 +59,10 @@ How it fits together:
   by the direction of their traffic, so both places are one crossing (up to 50 m apart), and every way in has its light; before, two of three were skipped as "between the halves". Not seen in the game yet.
 - Lines along a median (`roads._dividers`): they run on past streets that join on the other side (`junctions.left_of`), where the halves draw apart and where a carriageway widens; they used to
   break off up to 27 m before a crossing. Stop lines and signs inside the opening of a median under 20 m are gone (`control == "wait"`, traffic still gives way there). Looked at in plans only.
+- `pavements.py`: which streets have no sidewalk, block by block, seen in the aerial photo of `aerial.py`. The map data names sidewalks for about a tenth of the streets; every other street with houses got
+  two. Now a block without a pale line in open lawn on both sides gets none (South Pine Avenue between Central Road and East Maple, `42.0655 -87.9787`, as VLAD said). Trees hide most, so unclear blocks
+  keep the old rule. Compared with 106 mapped sides around Chicago and in Atlanta: 2 wrong, and those stay because they are mapped. Changes 5 % of the sides without data. The American
+  photo server often answers 504; then nothing changes. Not seen in the game.
 - `access.py`: the map data calls hospital ring roads and house drives alike "driveway". Only drives of houses stay slabs with the pavement running on; the others are roads
   (`tags["entrance"]`), named or signalled ones streets (`unclassified`), so their lights belong to a real crossing and work. Example: hospital on Central Road, `42.0668 -87.9912`.
 - `world._at_joints`: a street cut less than 1.5 m beside a junction lost an arm there: no stop line, broken lines, dead lights and cars that could not go on. Cuts now move onto the junction.

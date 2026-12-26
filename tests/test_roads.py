@@ -13,7 +13,7 @@ from shapely.geometry import LineString, Point, box
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parents[1] / "tools")]
 import index_signs  # noqa: E402
-from rw2gta import access, bridges, ground, junctions, lanes, look, mesh, osm, pipeline, props, roads, signs, terrain, traffic, turns  # noqa: E402
+from rw2gta import access, bridges, ground, junctions, lanes, look, mesh, osm, pavements, pipeline, props, roads, signs, terrain, traffic, turns  # noqa: E402
 from rw2gta.world import Building, Feature, Road, World, add_signs, split_road  # noqa: E402
 
 
@@ -424,6 +424,28 @@ def test_driveway_in_a_tunnel():
     w = crossing()
     w.roads.append(Road("t", np.array([(60.0, 0), (60, 30)]), "service", 3.0, 1, False, subclass="driveway", tunnel=True, connectors=[("t0", 0.0), ("t1", 1.0)]))
     access.settle(w)                                         # used to end the whole generation (London, Westminster)
+
+
+def test_pavements_from_the_photo():
+    """Lawn from the kerb to the houses in the photo: no pavement. A pale line in it, or trees over it: as before."""
+    def photo(w, lines):
+        img = np.full((800, 800, 3), (70, 150, 70), np.uint8)
+        for g, colour in [(LineString(r.line).buffer(r.width / 2), (120, 120, 122)) for r in w.roads] + lines:
+            x, y = np.meshgrid((np.arange(800) + 0.5) / 2 - 200, 200 - (np.arange(800) + 0.5) / 2)
+            img[shapely.contains_xy(g, x, y)] = colour
+        return img
+    walk, wood = (205, 200, 190), (20, 45, 20)
+    line = lambda x: (LineString([(x, 12), (x, 195)]).buffer(0.8), walk)
+    south = lambda w: planned(w).layers["sidewalk"].intersection(box(-9, -110, 9, -20)).area
+    north = lambda w: w.layers["sidewalk"].intersection(box(-9, 20, 9, 110)).area
+    for lines, bare in (([line(7.5), line(-7.5)], 2), ([line(7.5), line(-7.5), (box(-30, -190, 30, -12), wood)], 0)):
+        w = crossing()
+        w.buildings = [Building(f"h{x}{y}", box(x, y, x + 10, y + 10), 6.0, 2, "house", True) for x in (-30, 20) for y in range(-190, 180, 20) if abs(y + 5) > 20]
+        w.roads[0].tags["sidewalk"] = "both"
+        assert pavements.fill(w, photo(w, lines), ("secondary", "residential")) == bare
+        assert (south(w) < 5) == (bare == 2) and north(w) > 100
+    assert pavements.bare((0.0, 40, True), (0.6, 40, True)) == (True, False) and pavements.bare((0.0, 5, True), (0.0, 40, True)) == (False, False)
+    assert pavements.bare((0.0, 40, False), (0.0, 40, False)) == (False, False)                # paved right at the kerb
 
 
 def test_cut_beside_a_junction():

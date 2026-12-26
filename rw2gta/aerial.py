@@ -15,9 +15,9 @@ import numpy as np
 import shapely
 from PIL import Image
 
-from . import overture
+from . import overture, pavements
 from .facades import ROOFS
-from .world import World
+from .world import STREETS, World
 
 PIXEL = 0.5                                                  # metres
 MOST = 2000                                                  # pixels a service draws at once
@@ -133,7 +133,7 @@ def _inside(w: World, img, polys):
 
 
 def fill(w: World, cache: Path) -> int:
-    """Give buildings without a known roof colour the one in the photo. Returns how many got one."""
+    """Give buildings without a known roof colour the one in the photo, and find streets without pavements. Returns how many roofs got one."""
     try:
         img = picture(w, cache)
     except (OSError, ValueError) as error:                   # a nice extra, never a reason to fail
@@ -141,6 +141,7 @@ def fill(w: World, cache: Path) -> int:
         return 0
     if img is None:
         return 0
+    pavements.fill(w, img, STREETS)
     lanes = [shapely.LineString(r.line).buffer(max(r.width / 2 - 1.5, 1.0)) for r in w.roads if r.drivable and not r.tunnel and len(r.line) > 1]
     _, road = _inside(w, img, lanes)
     if len(road) < 500:

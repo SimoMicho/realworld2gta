@@ -112,6 +112,7 @@ def sidewalks(w: World, roadway=None, decks=()):
     beside = [LineString(r.line) for r in w.roads if r.cls in FOOT | {"path"} and r.subclass not in ("crosswalk", "cycle_crossing")
               and not r.bridge and not r.tunnel and len(r.line) > 1]        # many sidewalks are only called footways
     tree = shapely.STRtree(beside)
+    bare = shapely.STRtree(w.bare)
     for r in w.roads:
         if r.cls not in STREETS or r.bridge or r.tunnel or len(r.line) < 2:
             continue
@@ -127,6 +128,10 @@ def sidewalks(w: World, roadway=None, decks=()):
                 near = tree.query(band, predicate="intersects")
                 if sum(beside[i].intersection(band).length for i in near) > 0.5 * (b - a):
                     continue
+                if told is None and w.bare:                   # the aerial photo shows none
+                    edge = section_line(r.line, a, b).offset_curve(side * (r.width / 2 + 1.2))
+                    if sum(w.bare[i].intersection(edge).length for i in bare.query(edge, predicate="intersects")) > 0.5 * edge.length:
+                        continue
                 if told is None and not len(homes.query(section_line(r.line, a, b), predicate="dwithin", distance=r.width / 2 + SETTLED)):
                     continue
                 made = True

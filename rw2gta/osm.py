@@ -22,7 +22,7 @@ SHIPPED = Path(__file__).with_name("assets") / "index" / "planet.npz"
 MARK = b"\x0a\x07OSMData"
 # only these are kept: how a road is laid out and what stands along it
 WANTED = re.compile(r"(lanes|turn|sidewalk|width|maxspeed|shoulder|parking|cycleway|busway|placement|change|divider)(:.*)?$"
-                    r"|(highway|oneway|surface|lane_markings|lit|crossing|footway|junction|layer|name|access|service|dual_carriageway|kerb|smoothness)$")
+                    r"|(destination)(:.*)?$|(junction:ref|ref|int_ref|highway|oneway|surface|lane_markings|lit|crossing|footway|junction|layer|name|access|service|dual_carriageway|kerb|smoothness)$")
 
 
 # ---------------------------------------------------------------- protocol buffers
@@ -116,7 +116,7 @@ def newest() -> str:
 
 def way_tags(ids, cache: Path, progress=lambda *_: None) -> dict[int, dict[str, str]]:
     """{way id: its tags about the road}. Ways that no longer exist have no tags. Raises OSError without a network."""
-    store = cache / "osm_ways.json"
+    store = cache / "osm_ways2.json"
     try:
         known = json.loads(store.read_text(encoding="utf-8"))
     except (OSError, ValueError):
