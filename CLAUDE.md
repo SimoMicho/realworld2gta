@@ -75,6 +75,9 @@ How it fits together:
 - Kerbs (`roads.curves`): the corner radius was 2.5 m and the game's cars need about 7, so they drove over the sidewalk. The kerb now follows `turns.find`, 1.5 m away from houses.
 - Cars that stopped on the main road at Maple Street (`42.0701 -87.9805`): likely the pedestrian crossings that every arm got in the path nodes, and house drives as junctions. Both are gone on streets with the right of way. **Not proven, look at it first.**
   None of this block was seen in the game yet; plans and photos only.
+- Traffic against its direction (Route 53 at I-90): where a road left the map, `Graph._connect` opened everything without a way back to both directions, 12.7 of 18 km of motorway there. Now carriageways are joined at the
+  edge up to 170 m apart, and main roads or ramps that still lead nowhere get no traffic. Collector lanes and ramps cut by the edge are therefore empty.
+- Car parks on Route 53 (`42.0915 -88.0300`): unmapped ground touching a business area became a car park as a whole. Now only the part inside, 16 m off motorways, and not where the photo shows lawn (`lots.lawns`).
 - `guide.py`: direction signs of highways. Number, routes and towns are the real words of OpenStreetMap's ramps (`destination`, `destination:ref`, `junction:ref`, read by `osm.py`); layout and place
   follow habit: over the lanes 15 m before an exit, beside the road 1/2 and 1 mile (500 and 1000 m) before, in the gore, and at ramps from a street. Without words a ramp shows the street it leads to.
   `guide.of(w)` plans the whole map once, before it is cut into blocks. Look at I-90 and IL 53, `42.0590 -88.0320` 1200 m, and Frankfurt `50.0530 8.6000`. Seen in the preview, not in the game.

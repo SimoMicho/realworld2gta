@@ -14,7 +14,7 @@ from shapely.geometry import LineString, Point, box
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parents[1] / "tools")]
 import index_signs  # noqa: E402
 from rw2gta import access, aerial, bridges, ground, guide, junctions, lanes, look, lots, mesh, osm, pavements, pipeline, props, roads, signs, terrain, traffic, turns  # noqa: E402
-from rw2gta.world import Building, Feature, Road, World, add_signs, split_road  # noqa: E402
+from rw2gta.world import Area, Building, Feature, Road, World, add_signs, split_road  # noqa: E402
 
 
 def crossing(lat=42.0, lon=-88.0, features=(), main=None, side=None, water=None) -> World:
@@ -566,6 +566,31 @@ def test_bays_in_the_photo():
     w.buildings = [Building("f", box(-50, 14, -40, 24), 6.0, 2, "house", True)]
     w.areas = []
     assert not lots.fill(w, img)                                # a drive to a garage stays one
+
+
+def test_nobody_drives_against_the_traffic():
+    """A ramp that leaves the map leads nowhere: it stays empty, and the motorway keeps its directions."""
+    w = _flat(800.0)
+    road = lambda name, line, at, **more: Road(name, np.array(line, float), "motorway", 11.0, 3, True, connectors=at, **more)
+    w.roads = [road("e", [(-399, -40), (0, -40), (399, -40)], [("a", 0.0), ("x", 0.5), ("b", 1.0)]),
+               road("w", [(399, 60), (0, 60), (-399, 60)], [("c", 0.0), ("d", 1.0)]),
+               road("ramp", [(0, -40), (80, -90), (150, -399)], [("x", 0.0), ("y", 1.0)], subclass="link")]
+    lanes.assign(w)
+    g = traffic.Graph(w)
+    inner = [l for l in g.links if abs(g.xy[[l.a, l.b]][:, 0]).max() < 350]
+    assert len(inner) > 20 and not any(l.forward and l.backward for l in inner)
+    assert {l.road.id for l in g.links} == {"e", "w"}
+
+
+def test_no_car_park_on_the_motorway():
+    w = _flat(400.0)
+    w.roads = [Road("m", np.array([(0.0, -199), (0, 199)]), "motorway", 14.0, 3, True, connectors=[("a", 0.0), ("b", 1.0)]),
+               Road("s", np.array([(90.0, -199), (90, 199)]), "service", 5.0, 1, False, connectors=[("c", 0.0), ("d", 1.0)])]
+    w.areas = [Area(box(-199, -199, 199, 199), "commercial")]
+    w.buildings = [Building("f", box(110, -50, 160, 50), 9.0, 3, "commercial", True)]
+    w = planned(w)
+    beside = LineString(w.roads[0].line).buffer(20)
+    assert w.ground["lot"].area > 1000 and w.ground["lot"].union(w.ground["parking"]).intersection(beside).area < 1
 
 
 def test_photo_is_not_stretched():

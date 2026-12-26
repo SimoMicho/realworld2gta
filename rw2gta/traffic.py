@@ -184,12 +184,18 @@ class Graph:
         size = np.bincount(parts, minlength=n)
         links = [l for l in links if size[parts[l.a]] >= 6]
         self._turn_back(links)
-        way = [(l.a, l.b) if l.forward else (l.b, l.a) for l in links]
-        way += [(l.b, l.a) for l in links if l.forward and l.backward]
-        strong = components(n, way)
+        def loops():
+            way = [(l.a, l.b) if l.forward else (l.b, l.a) for l in links]
+            return components(n, way + [(l.b, l.a) for l in links if l.forward and l.backward])
+        strong = loops()                                     # no way back: a main road or a ramp stays empty rather than getting traffic against its direction
+        links = [l for l in links if strong[l.a] == strong[l.b] or RANK[l.road.cls] < 3 and l.road.subclass != "link"]
+        strong = loops()
         for l in links:
             if strong[l.a] != strong[l.b]:
                 l.forward, l.backward = max(1, l.forward), max(1, l.backward)
+        parts = components(n, [(l.a, l.b) for l in links] + [(l.b, l.a) for l in links])
+        size = np.bincount(parts, minlength=n)
+        links = [l for l in links if size[parts[l.a]] >= 6] or links
         # Dead ends get one lane each way, as in all of the game's own files: uneven lanes there hang the game.
         degree = np.bincount([i for l in links for i in (l.a, l.b)], minlength=n)
         for l in links:
@@ -203,7 +209,7 @@ class Graph:
         self.links = links
         self.deck = {new[i]: d for i, d in self.deck.items() if i in new}
 
-    def _turn_back(self, links, reach=45.0):
+    def _turn_back(self, links, reach=45.0, wide=170.0):
         """Where the map edge cuts a divided road, lead its outgoing carriageway into the incoming one."""
         ends: dict[int, list[Link]] = {}
         for l in links:
@@ -216,7 +222,9 @@ class Graph:
         gaps = sorted((float(np.hypot(*np.subtract(self.xy[a], self.xy[b]))), a, b) for a in out for b in into)
         used = set()
         for gap, a, b in gaps:
-            if gap < reach and not used & {a, b}:
+            one, two = ends[a][0], ends[b][0]
+            far = RANK[one.road.cls] >= 4 and one.road.cls == two.road.cls and "link" not in (one.road.subclass, two.road.subclass)      # wide medians
+            if gap < (wide if far else reach) and not used & {a, b}:
                 used |= {a, b}
                 links.append(Link(a, b, ends[a][0].road, 1, 0, True, 0))
 

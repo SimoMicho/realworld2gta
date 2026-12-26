@@ -395,6 +395,10 @@ def _fill(w: World, rest):
     business = unary_union(zones) if zones else Polygon()
     houses = shapely.STRtree([b.poly for b in w.buildings])
     yards, courts, shops = [], [], []
+    # nobody parks beside a motorway or between its ramps, whatever the zone around it is called, nor where the photo shows lawn
+    fast = [shapely.LineString(r.line).buffer(r.width / 2 + 16, quad_segs=2) for r in w.roads if r.cls in ("motorway", "trunk") and not r.tunnel and len(r.line) > 1]
+    verge = unary_union([*fast, *w.lawns])
+    verge = verge.buffer(12, quad_segs=2).buffer(-12, quad_segs=2) if fast else verge
     for p in shapely.get_parts(unary_union(rest)):
         if p.geom_type != "Polygon" or p.area < 0.5:
             continue
@@ -406,7 +410,9 @@ def _fill(w: World, rest):
         if share > (0.6 if homely else 0.42) or (p.area < 60 and share == 0 and not homes):
             courts.append(p)
         elif built and not homely and shapely.area(p.intersection(business)) > 0.4 * p.area:
-            shops.append(p)
+            open_ = p.intersection(business.buffer(6)).difference(verge)
+            shops.append(open_)
+            yards.append(p.difference(open_))
         else:
             yards.append(p)
     return tuple(unary_union(v) if v else None for v in (yards, courts, shops))

@@ -87,6 +87,29 @@ def look(w, img):
     return out
 
 
+def lawns(w, img, cell=4.0) -> list:
+    """Green squares in business areas, where unmapped ground otherwise counts as car park."""
+    from .ground import BUSINESS
+    zones = shapely.union_all([a.poly for a in w.areas if a.cls in BUSINESS])
+    if zones.is_empty:
+        return []
+    zones = zones.buffer(8)
+    shapely.prepare(zones)
+    nx, ny = int(2 * w.half_w / cell), int(2 * w.half_h / cell)
+    x, y = np.meshgrid((np.arange(nx) + 0.5) * cell - w.half_w, (np.arange(ny) + 0.5) * cell - w.half_h)
+    x, y = x.ravel(), y.ravel()
+    here = shapely.contains_xy(zones, x, y)
+    x, y = x[here], y[here]
+    if not len(x):
+        return []
+    off = np.array([(a, b) for a in (-1.4, 0, 1.4) for b in (-1.4, 0, 1.4)])
+    green, light = _sample(w, img, x[:, None] + off[:, 0], y[:, None] + off[:, 1])
+    own = ((green >= GREY) & (light > NIGHT)).mean(1) > 0.6
+    h = cell / 2 + 0.05
+    whole = shapely.union_all(shapely.box(x[own] - h, y[own] - h, x[own] + h, y[own] + h)).buffer(3).buffer(-6).buffer(3)      # no single trees
+    return [p.simplify(1.0) for p in shapely.get_parts(whole) if p.geom_type == "Polygon" and p.area > 150]
+
+
 def _colours(w, img, x, y):
     high, wide = img.shape[:2]
     i = np.clip(((x + w.half_w) / (2 * w.half_w) * wide).astype(int), 0, wide - 1)
@@ -98,6 +121,7 @@ def fill(w, img) -> int:
     """Add the car parks to `w.areas`. Their roads get the tag `bays`. Returns how many rows there are."""
     from .roads import strip
     from .world import Area
+    w.lawns = lawns(w, img)
     known = [a.poly for a in w.areas if a.cls == "parking"]
     taken = shapely.union_all(known + [b.poly.buffer(1.0, join_style="mitre") for b in w.buildings] +
                               [LineString(r.line).buffer(r.width / 2 + 3) for r in w.roads if r.drivable and r.cls != "service" and len(r.line) > 1])
