@@ -7,6 +7,7 @@ writes its files itself; what comes back is only what the lists of the whole map
 from __future__ import annotations
 
 import concurrent.futures as cf
+import copy
 import ctypes
 import dataclasses
 import gc
@@ -125,7 +126,7 @@ def _speck(w, p) -> MeshBuilder:
 def build(job: Job, progress=lambda *_: None) -> Made:
     """Build a block. If the geometry library gives up on some outline, the block starts again with its grid moved by a few
     millimetres, because an hour of work on all the others would be lost with it."""
-    kept = pickle.dumps(job.view, protocol=pickle.HIGHEST_PROTOCOL)
+    kept = copy.deepcopy(job.view)
     try:
         for shift in SHIFTS:
             ground.SHIFT = shift
@@ -135,9 +136,8 @@ def build(job: Job, progress=lambda *_: None) -> Made:
                 if shift == SHIFTS[-1]:
                     raise
                 print(f"block {job.prefix}: {e}; once more on another grid", file=sys.stderr, flush=True)
-                fresh = pickle.loads(kept)
                 vars(job.view).clear()
-                vars(job.view).update(vars(fresh))
+                vars(job.view).update(vars(copy.deepcopy(kept)))
     finally:
         ground.SHIFT = SHIFTS[0]
 
