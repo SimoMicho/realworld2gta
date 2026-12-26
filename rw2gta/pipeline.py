@@ -11,7 +11,7 @@ import numpy as np
 import shapely
 import shapely.ops
 
-from . import blocks, bridges, chart, climate, decals, facades, life, night, preview, rooms, routes, santos, textures, world
+from . import blocks, bridges, chart, climate, decals, facades, guide, life, night, preview, rooms, routes, santos, textures, world
 from .export import clear, save, write_lists, write_pack, write_textures
 
 split = blocks.split
@@ -66,6 +66,7 @@ def generate(w, out: Path, name: str = "rw2gta", progress=lambda *_: None) -> di
 def _built(w, out: Path, name: str, progress) -> list:
     """All blocks of the map, small ones in this process, else several at a time."""
     cores = blocks.cores(w)
+    guide.of(w)                                              # ramps and highways reach over many blocks
     distant = w.x1 - w.x0 > blocks.DISTANT
     tris = preview.MAX_TRIANGLES // len(cores)
     if len(cores) == 1:

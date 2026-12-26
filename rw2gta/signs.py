@@ -15,7 +15,7 @@ import shapely
 from PIL import Image, ImageDraw, ImageFont
 from shapely.geometry import LineString
 
-from . import junctions, osm
+from . import guide, junctions, osm
 from .lanes import MAIN
 
 SHEET, CELL, ROW, COLS = 1024, 128, 40, 4
@@ -544,6 +544,7 @@ def build(w, tiles, meshes) -> None:
         if len(home):
             _hang(w, sheets, meshes[home[0]], x, y, travel, names)
     w.sheets = {f"{kind}{i}": np.asarray(im) for kind, ims in (("signs", sheets.images), ("names", sheets.large)) for i, im in enumerate(ims)}
+    guide.build(w, tiles, meshes)
 
 
 def _bar(mb, at, low, high, half) -> None:

@@ -13,7 +13,7 @@ from shapely.geometry import LineString, Point, box
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parents[1] / "tools")]
 import index_signs  # noqa: E402
-from rw2gta import access, bridges, ground, junctions, lanes, look, mesh, osm, pavements, pipeline, props, roads, signs, terrain, traffic, turns  # noqa: E402
+from rw2gta import access, bridges, ground, guide, junctions, lanes, look, mesh, osm, pavements, pipeline, props, roads, signs, terrain, traffic, turns  # noqa: E402
 from rw2gta.world import Building, Feature, Road, World, add_signs, split_road  # noqa: E402
 
 
@@ -446,6 +446,41 @@ def test_pavements_from_the_photo():
         assert (south(w) < 5) == (bare == 2) and north(w) > 100
     assert pavements.bare((0.0, 40, True), (0.6, 40, True)) == (True, False) and pavements.bare((0.0, 5, True), (0.0, 40, True)) == (False, False)
     assert pavements.bare((0.0, 40, False), (0.0, 40, False)) == (False, False)                # paved right at the kerb
+
+
+def test_highway_signs():
+    """Real words of the map data over the lanes, half a mile before, at the place where the ramp leaves, and on the way up."""
+    w = World.around(42.0, -88.0, 2400.0)
+    w.dem_step, w.dem = 5.0, np.full((481, 481), 8.0)
+    road = lambda name, line, cls, at, **more: Road(name, np.array(line, float), cls, more.pop("width", 5.6), 1, more.pop("oneway", True), more.pop("label", ""), connectors=at, **more)
+    w.roads = [road("i", [(-1190, 0), (0, 0)], "motorway", [("a", 0.0), ("x", 1.0)], width=15.6, tags={"ref": "I 90"}),
+               road("j", [(0, 0), (1190, 0)], "motorway", [("x", 0.0), ("b", 1.0)], width=15.6, tags={"ref": "I 90"}),
+               road("ramp", [(0, 0), (60, -9), (300, -120)], "motorway", [("x", 0.0), ("y", 1.0)], subclass="link",
+                    tags={"destination": "Chicago;West Suburbs", "destination:ref": "I 290 East;IL 53 South", "junction:ref": "68A"}),
+               road("up", [(300, -140), (420, -12), (600, 0)], "motorway", [("z", 0.0), ("m", 1.0)], subclass="link", tags={"destination:ref": "I 90 East Toll"}),
+               road("s", [(300, -600), (300, -140), (300, -120), (300, -20)], "secondary", [("s", 0.0), ("z", 460 / 580), ("y", 480 / 580), ("t", 1.0)], width=9.0, oneway=False, label="Main Street")]
+    found = guide.of(w)
+    said = {(g.over, p.kind, p.number, p.routes, p.towns, p.arrow, p.note) for g in found for p, _ in g.panels}
+    routes, towns = (("I", "290", "EAST"), ("IL", "53", "SOUTH")), ("Chicago", "West Suburbs")
+    assert said == {(True, "guide", "68A", routes, towns, "right", ""), (False, "guide", "68A", routes, towns, "", "1/2 MILE"),
+                    (False, "gore", "68A", (), (), "right", ""), (False, "guide", "", (("I", "90", "EAST TOLL"),), (), "", "")}, said
+    for g in found:
+        right = np.array((g.travel[1], -g.travel[0]))
+        for s in g.posts:
+            assert all(LineString(r.line).distance(Point((g.x, g.y) + right * s)) > r.width / 2 + 0.2 for r in w.roads)
+    ahead = next(g for g in found if g.over)
+    assert -40 < ahead.x < -10 and abs(ahead.panels[0][1]) < 9
+    w.roads[2].tags = {}                                     # without words: the street it leads to
+    w.guides = None
+    assert any(p.towns == ("Main Street",) for g in guide.of(w) for p, _ in g.panels)
+    lanes.assign(w)
+    w = planned(w)
+    meshes = [mesh.MeshBuilder() for _ in pipeline.tiles_for(w)]
+    signs.build(w, pipeline.tiles_for(w), meshes)
+    assert "guide0" in w.sheets
+    low = min(np.asarray(pos)[:, 2].min() for m in meshes for (kind, _), items in m.parts.items() if kind == "guide0" for pos, *_ in items if abs(np.asarray(pos)[0, 0] - ahead.x) < 1)
+    assert low > 8 + 5.2                                     # lorries pass below
+    assert not guide.of(crossing())
 
 
 def test_cut_beside_a_junction():

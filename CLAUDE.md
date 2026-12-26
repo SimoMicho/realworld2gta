@@ -60,9 +60,13 @@ How it fits together:
 - Lines along a median (`roads._dividers`): they run on past streets that join on the other side (`junctions.left_of`), where the halves draw apart and where a carriageway widens; they used to
   break off up to 27 m before a crossing. Stop lines and signs inside the opening of a median under 20 m are gone (`control == "wait"`, traffic still gives way there). Looked at in plans only.
 - `pavements.py`: which streets have no sidewalk, block by block, seen in the aerial photo of `aerial.py`. The map data names sidewalks for about a tenth of the streets; every other street with houses got
-  two. Now a block without a pale line in open lawn on both sides gets none (South Pine Avenue between Central Road and East Maple, `42.0655 -87.9787`, as VLAD said). Trees hide most, so unclear blocks
+  two. Now a block without a pale line in open lawn on both sides gets none (South Pine Avenue between Central Road and East Magnolia Street, `42.0655 -87.9787`, as VLAD said). Trees hide most, so unclear blocks
   keep the old rule. Compared with 106 mapped sides around Chicago and in Atlanta: 2 wrong, and those stay because they are mapped. Changes 5 % of the sides without data. The American
   photo server often answers 504; then nothing changes. Not seen in the game.
+- `guide.py`: direction signs of highways. Number, routes and towns are the real words of OpenStreetMap's ramps (`destination`, `destination:ref`, `junction:ref`, read by `osm.py`); layout and place
+  follow habit: over the lanes 15 m before an exit, beside the road 1/2 and 1 mile (500 and 1000 m) before, in the gore, and at ramps from a street. Without words a ramp shows the street it leads to.
+  `guide.of(w)` plans the whole map once, before it is cut into blocks. Look at I-90 and IL 53, `42.0590 -88.0320` 1200 m, and Frankfurt `50.0530 8.6000`. Seen in the preview, not in the game.
+  Missing: exit numbers that are only on the junction point (Germany), lane arrows of the real boards, signs on bridges, and their light at night.
 - `access.py`: the map data calls hospital ring roads and house drives alike "driveway". Only drives of houses stay slabs with the pavement running on; the others are roads
   (`tags["entrance"]`), named or signalled ones streets (`unclassified`), so their lights belong to a real crossing and work. Example: hospital on Central Road, `42.0668 -87.9912`.
 - `world._at_joints`: a street cut less than 1.5 m beside a junction lost an arm there: no stop line, broken lines, dead lights and cars that could not go on. Cuts now move onto the junction.
