@@ -31,6 +31,13 @@ def judge(green, light, spread) -> np.ndarray:
     return np.where((share > 0.6) & (not_ < 0.15), np.where(lit.mean(1) > 0.35, 1, 2), np.where(not_ > 0.4, -1, 0))
 
 
+def judge_laser(shine, limit) -> np.ndarray:
+    """The same from the laser scan. Concrete is as bright as lawn there and counts as lawn."""
+    known = (shine > 0).mean(1)
+    dark, bright = ((shine > 0) & (shine < limit)).mean(1), (shine >= limit).mean(1)
+    return np.where((known > 0.4) & (dark > 0.75 * known), 1, np.where((known > 0.4) & (bright > 0.5 * known), -1, 0))
+
+
 def rows(seen) -> list[tuple[int, int]]:
     """Runs of metres with bays: [(from, to)]."""
     out, start, last, count, sunny = [], None, None, 0, 0
@@ -59,7 +66,56 @@ def _wanted(w):
             yield r, line
 
 
-def look(w, img):
+def _unseen(w, img, line) -> bool:
+    """Whether the photo has nothing to say about a road."""
+    if img is None:
+        return True
+    p = shapely.get_coordinates(shapely.line_interpolate_point(line, np.linspace(0, line.length, 9)))
+    return (_colours(w, img, p[:, 0], p[:, 1]).max(-1) < 4).mean() > 0.3
+
+
+def _laser(w, img, cache):
+    """(brightness of the ground, limit below which it is asphalt) around the roads the photo does not show, or None."""
+    from . import lidar
+    blind = sorted((line for _, line in _wanted(w) if _unseen(w, img, line)), key=lambda q: q.distance(shapely.Point(0, 0)))
+    if not blind or cache is None:
+        return None
+    store = cache / ("shine_" + "_".join(f"{v:.5f}" for v in w.bbox) + f"_{len(blind)}.npz")
+    if store.is_file():
+        got = np.load(store)["shine"]
+    else:
+        try:
+            got = lidar.shine(w, [q.buffer(FAR + 3) for q in blind])
+        except (OSError, ValueError, KeyError) as error:     # a nice extra, never a reason to fail
+            print("no laser scan of the ground:", error)
+            return None
+        if got is None:
+            return None
+        np.savez_compressed(store, shine=got)
+    limit = _limit(w, got)
+    return None if limit is None else (got, limit)
+
+
+def _limit(w, shine) -> float | None:
+    """Halfway between the streets and the yards of this place, None where the two look alike."""
+    ways = [LineString(r.line).buffer(max(1.0, r.width / 2 - 1)) for r in w.roads if r.drivable and not r.tunnel and not r.bridge and len(r.line) > 1]
+    if not ways:
+        return None
+    j, i = np.nonzero(shine)
+    if len(j) > 400_000:
+        k = np.random.default_rng(1).choice(len(j), 400_000, replace=False)
+        j, i = j[k], i[k]
+    pts, v = shapely.points(i + 0.5 - w.half_w, j + 0.5 - w.half_h), shine[j, i]
+    near = lambda shapes, far: np.isin(np.arange(len(pts)), shapely.STRtree(shapes).query(pts, predicate="dwithin", distance=far)[0])
+    on, homes = near(ways, 0.01), [b.poly for b in w.buildings]
+    yard = ~near(ways, 4.0) & (near(homes, 9.0) if homes else True) & ~(near(homes, 1.0) if homes else False)
+    if on.sum() < 200 or yard.sum() < 200:
+        return None
+    road, lawn = np.median(v[on]), np.percentile(v[yard], 75)
+    return float((road + lawn) / 2) if road < 0.8 * lawn else None
+
+
+def look(w, img, laser=None):
     """[(road, from, to, side)]: rows of bays, stations along the road, side 1 left and -1 right."""
     out = []
     ways = [r for r in w.roads if r.drivable and not r.tunnel and len(r.line) > 1]
@@ -80,9 +136,15 @@ def look(w, img):
                 if ways[i] is not r and (ways[i].cls != r.cls or tree.geometries[i].intersects(line)):
                     over |= shapely.dwithin(tree.geometries[i], mid, ways[i].width / 2 + 1.5)
             inside &= ~over
-            green, light = _sample(w, img, x, y)
-            rgb = _colours(w, img, x, y)
-            seen = np.where(inside, judge(green, light, rgb.max(-1) - rgb.min(-1)), -1)
+            if not _unseen(w, img, line):
+                green, light = _sample(w, img, x, y)
+                rgb = _colours(w, img, x, y)
+                seen = judge(green, light, rgb.max(-1) - rgb.min(-1))
+            elif laser is not None:
+                seen = judge_laser(laser[0][np.clip((y + w.half_h).astype(int), 0, laser[0].shape[0] - 1), np.clip((x + w.half_w).astype(int), 0, laser[0].shape[1] - 1)], laser[1])
+            else:
+                break
+            seen = np.where(inside, seen, -1)
             out += [(r, float(a), float(b), side) for a, b in rows(seen)]
     return out
 
@@ -117,23 +179,64 @@ def _colours(w, img, x, y):
     return img[j, i].astype(np.float32)
 
 
-def fill(w, img) -> int:
+def fill(w, img, cache=None) -> int:
     """Add the car parks to `w.areas`. Their roads get the tag `bays`. Returns how many rows there are."""
     from .roads import strip
     from .world import Area
-    w.lawns = lawns(w, img)
+    w.lawns = [] if img is None else lawns(w, img)
     known = [a.poly for a in w.areas if a.cls == "parking"]
-    taken = shapely.union_all(known + [b.poly.buffer(1.0, join_style="mitre") for b in w.buildings] +
-                              [LineString(r.line).buffer(r.width / 2 + 3) for r in w.roads if r.drivable and r.cls != "service" and len(r.line) > 1])
-    shapely.prepare(taken)
-    count = 0
-    for r, a, b, side in look(w, img):
+    taken = np.array(known + [b.poly.buffer(1.0, join_style="mitre") for b in w.buildings] +
+                              [LineString(r.line).buffer(r.width / 2 + 3) for r in w.roads if r.drivable and r.cls != "service" and len(r.line) > 1], object)
+    tree, count = shapely.STRtree(taken), 0
+    laser, own, ways = _laser(w, img, cache), [], {}
+    for r, a, b, side in look(w, img, laser):
         row = strip(r.line, a, b, side * (FAR + 0.1) / 2, FAR + 0.1)
-        if not row.is_valid or row.intersection(taken).area > 0.5 * row.area:
+        if not row.is_valid:
             continue
-        for p in shapely.get_parts(row.difference(taken)):
-            if p.geom_type == "Polygon" and p.area > SHORT * FAR * 0.8:
-                w.areas.append(Area(p, "parking"))
-                r.tags["bays"] = "seen"
-                count += 1
+        free = row.difference(shapely.union_all(taken[tree.query(row, predicate="intersects")]))
+        if free.area < 0.5 * row.area:
+            continue
+        own += [p for p in shapely.get_parts(free) if p.geom_type == "Polygon" and p.area > SHORT * FAR * 0.8]
+        r.tags["bays"] = "seen"
+        ways[id(r)] = r
+        count += 1
+    # what lies between the rows of a wide car park, and beside its road
+    lanes = np.array([LineString(r.line).buffer(r.width / 2, cap_style="flat") for r in w.roads if r.cls == "service" and len(r.line) > 1], object)
+    drive = shapely.STRtree(lanes)
+    for r in ways.values():
+        for p in _asphalt(w, img, laser, LineString(r.line)):
+            free = p.difference(shapely.union_all([*taken[tree.query(p, predicate="intersects")], *lanes[drive.query(p, predicate="intersects")]]))
+            free = free.buffer(-1.2, join_style="mitre").buffer(1.2, join_style="mitre")          # not the rim of the road itself
+            own += [q for q in shapely.get_parts(free) if q.geom_type == "Polygon" and q.area > 60]
+    if own:
+        for p in shapely.get_parts(shapely.union_all(own).buffer(0.6, join_style="mitre").buffer(-0.6, join_style="mitre")):
+            if p.geom_type == "Polygon":
+                w.areas.append(Area(p.simplify(0.5), "parking"))
     return count
+
+
+def _asphalt(w, img, laser, line, reach=20.0) -> list:
+    """Open asphalt within `reach` of a road, as smooth shapes."""
+    zone = line.buffer(reach, quad_segs=2)
+    x0, y0, x1, y1 = zone.intersection(w.extent.buffer(-1)).bounds or (0, 0, 0, 0)
+    x, y = np.meshgrid(np.arange(np.floor(x0), x1) + 0.5, np.arange(np.floor(y0), y1) + 0.5)
+    if not x.size:
+        return []
+    if not _unseen(w, img, line):
+        green, light = _sample(w, img, x, y)
+        rgb = _colours(w, img, x, y)
+        spread = rgb.max(-1) - rgb.min(-1)
+        dark = (light > SHADE) & (green < GREY) & (spread < SPREAD) | (light > NIGHT) & (light <= SHADE) & (green < -1) & (spread < SPREAD)
+    elif laser is not None:
+        v = laser[0][np.clip((y + w.half_h).astype(int), 0, laser[0].shape[0] - 1), np.clip((x + w.half_w).astype(int), 0, laser[0].shape[1] - 1)]
+        dark = (v > 0) & (v < laser[1])
+    else:
+        return []
+    dark &= shapely.contains_xy(zone, x, y)
+    if not dark.any():
+        return []
+    step = np.diff(np.pad(dark, ((0, 0), (1, 1))).astype(np.int8), axis=1)       # one box for every run of dark metres
+    (j, i), k = np.nonzero(step == 1), np.nonzero(step == -1)[1]
+    a, b = x[0, 0] - 0.5, y[j, 0]
+    whole = shapely.union_all(shapely.box(a + i - 0.01, b - 0.51, a + k + 0.01, b + 0.51)).simplify(0.6).buffer(1.6, quad_segs=2).buffer(-4.1, quad_segs=2).buffer(2.5, quad_segs=2)
+    return [p.simplify(0.7) for p in shapely.get_parts(whole) if p.geom_type == "Polygon" and p.area > 100]

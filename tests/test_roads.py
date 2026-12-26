@@ -568,6 +568,49 @@ def test_bays_in_the_photo():
     assert not lots.fill(w, img)                                # a drive to a garage stays one
 
 
+def test_bays_without_photo():
+    asphalt, lawn, none = np.full((1, 10), 15000.0), np.full((1, 10), 40000.0), np.zeros((1, 10))
+    assert lots.judge_laser(np.vstack((asphalt, lawn, none)), 30000.0).tolist() == [1, -1, 0]
+    w = crossing()
+    w.roads.append(Road("s", np.array([(100.0, 0), (100, 90)]), "service", 4.5, 1, False, connectors=[("q", 0.0), ("r", 1.0)]))
+    w.buildings = [b for b in w.buildings if b.poly.centroid.y < 0] + [Building("flats", box(115, 20, 135, 85), 9.0, 3, "apartments", True)]
+    y, x = np.mgrid[0:401, 0:401] - 199.5
+    shine = np.where((np.abs(y) < 5) | (np.abs(x) < 4) | (np.abs(x - 100) < 9) & (y > 20) & (y < 80), 20000.0, 40000.0)
+    assert 28000 < lots._limit(w, shine) < 32000
+    assert lots._limit(w, np.full((401, 401), 30000.0)) is None        # streets as bright as lawn say nothing
+    got = lots.look(w, None, (shine, 30000.0))
+    assert sorted(side for *_, side in got) == [-1, 1] and all(abs(a - 20) < 3 and abs(b - 80) < 3 for _, a, b, _ in got)
+    assert not lots.look(w, None)                               # neither photo nor laser: nothing is made up
+
+
+def test_wide_car_park_without_photo():
+    w = crossing()
+    w.roads.append(Road("s", np.array([(100.0, 0), (100, 90)]), "service", 4.5, 1, False, connectors=[("q", 0.0), ("r", 1.0)]))
+    w.buildings = [b for b in w.buildings if b.poly.centroid.y < 0] + [Building("hall", box(118, 20, 140, 85), 9.0, 3, "civic", True)]
+    y, x = np.mgrid[0:401, 0:401] - 199.5
+    shine = np.where((np.abs(y) < 5) | (np.abs(x) < 4) | (x > 84) & (x < 112) & (y > 20) & (y < 80), 20000.0, 40000.0)
+    keep, lots._laser = lots._laser, lambda *a: (shine, 30000.0)
+    try:
+        assert lots.fill(w, None)
+    finally:
+        lots._laser = keep
+    own = shapely.union_all([a.poly for a in w.areas if a.cls == "parking"])
+    real = box(84, 20, 112, 80)
+    assert own.intersection(real).area > 0.9 * real.area and own.difference(real).area < 0.1 * real.area      # up to its far edge, not only beside the road
+
+
+def test_forecourt_beside_yards():
+    def ground_at(zone):
+        w = crossing()
+        w.roads.append(Road("s", np.array([(60.0, 0), (60, 30), (90, 30)]), "service", 4.5, 1, False, connectors=[("q", 0.0), ("r", 1.0)]))
+        w.buildings = [b for b in w.buildings if not (b.poly.centroid.x > 0 and b.poly.centroid.y > 0)] + \
+            [Building(f"n{x}", box(x, 60, x + 12, 72), 6.0, 2, "house", True) for x in (20, 60, 100, 140)] + [Building("shop", box(62, 42, 90, 54), 4.0, 1, "commercial", True)]
+        w.areas = [Area(box(52, 8, 100, 56), "retail")] if zone else []
+        s = planned(w).strata
+        return s.patches[s.label(np.array([75.0]), np.array([36.5]))[0]].material
+    assert ground_at(True) in ("lot", "parking") and ground_at(False) not in ("lot", "parking")
+
+
 def test_nobody_drives_against_the_traffic():
     """A ramp that leaves the map leads nowhere: it stays empty, and the motorway keeps its directions."""
     w = _flat(800.0)
