@@ -128,8 +128,8 @@ or in the Chicago suburb, where all signs come from Overture or from the rules.
 
 ## State
 
-**Where to pick up (25 December, 17:45 UTC):** `claude/project-thread-pnsap4` holds everything, version 0.8.6-test. It is **not on `main`** (0.7.0); that needs VLAD's yes.
-On the PC it is `APP 0.8.6-test` in the project folder (older 0.8 versions offer maps that are too large, and do not put heightmap.dat back when they remove a map).
+**Where to pick up (25 December, 17:45 UTC):** `claude/project-thread-pnsap4` holds everything, version 0.8.7-test. It is **not on `main`** (0.7.0); that needs VLAD's yes.
+On the PC it is `APP 0.8.7-test` in the project folder (older 0.8 versions offer maps that are too large, and do not put heightmap.dat back when they remove a map).
 8.4 km crashed the game while loading (see "How many models fit"). `devtools/cut_map.py` cut the middle 6 km out of that map, it is installed, and VLAD walked around it: "pretty much everything is in".
 New since then, **not seen in the game**: lights for every way into slanted crossings (Central and Kirchoff, `42.0666 -87.9836`), lines along medians (Central and Dunton, `42.0666 -87.9824`), both need a new map;
 the heights in heightmap.dat against shadows that come and go (`santos.heights`), already in the installed map: check at the ice cream shop. Low shops like that one (`42.06685 -87.98078`): sign, door, awning and a walk to the street, new map needed.
@@ -139,6 +139,10 @@ another grid (`ground.SHIFT`) when GEOS still gives up. The failure was repeated
 VLAD generated 6 km with 0.8.5-test on 26 December (25 minutes on the PC), installed it and is happy with most of it. 0.8.6-test adds highway signs (`guide.py`), streets without sidewalks (`pavements.py`) and
 a patient photo download: the American photo server (NAIP) was overloaded all night, one lost piece used to drop the whole photo, and with it roof colours and the sidewalk rule. Now pieces are asked for in quarters and
 missing ones stay black (`aerial._drawn`, 5 minutes at most, 100 s if nothing comes). The sidewalk rule has not been tried on 6 km, because only 22 % of that photo came. 0.8.6-test was not started on Windows.
+0.8.7-test (26 December, on the PC since 08:35 UTC) adds car parks, shops behind them, corrected crossings and kerbs, railroads, stadiums and mown lawns. 6 km around VLAD's pin `42.0809 -87.9981` finished in the container in
+41 minutes with 3 processes (11 of them loading, 5 of these waiting for the photo; 0.8.5 needed about 29): 13,714 models of 16,000, 1600 .ybn, 996 .ymap, 1.48 GB; 0.8.4 had 13,446 models and 974 .ymap. So 6 km still fits. Only the last
+stadium fix (55987b9, fences) came after that run. Nothing of it was seen in the game or started on Windows. The photo server was still overloaded: 4 % of the photo came, so sidewalks there follow the old rule mostly.
+VLAD can be waiting at the PC: copy a version first, long test runs in the background, never one long blocking step.
 Next: VLAD's results, then a proper 0.8.0 for `main`.
 
 Version 0.7.0 (24 December 2026, evening) on `claude/project-thread-pnsap4`: large maps and room to turn. Also on `main`.
@@ -371,7 +375,7 @@ access for GTA, deleting files there if needed, and the GitHub repository if it 
 may test the game itself. Still ask before taking the mouse or screen, since VLAD may be using the PC.
 
 On the PC: the game folder holds the `mods` folder with the last installed map, `rw2gta.asi`, `rw2gta.txt`,
-`rw2gta_dev.asi` and `rw2gta_dev`. The project folder holds `APP 0.2` to `APP 0.5` and `APP 0.6.4`, `APP 0.6.5`, `APP 0.6.6`, `APP 0.7.0`, `APP 0.8.0-test`, `OLD 0.8.1-test (use 0.8.2)`, `APP 0.8.2-test`, `APP 0.8.3-test`, `APP 0.8.4-test` (fails above about 2 km), `APP 0.8.5-test` (VLAD's map of 26 December), `APP 0.8.6-test` (current); `NEW APP`, `app`,
+`rw2gta_dev.asi` and `rw2gta_dev`. The project folder holds `APP 0.2` to `APP 0.5` and `APP 0.6.4`, `APP 0.6.5`, `APP 0.6.6`, `APP 0.7.0`, `APP 0.8.0-test`, `OLD 0.8.1-test (use 0.8.2)`, `APP 0.8.2-test`, `APP 0.8.3-test`, `APP 0.8.4-test` (fails above about 2 km), `APP 0.8.5-test` (VLAD's map of 26 December), `APP 0.8.6-test`, `APP 0.8.7-test` (current); `NEW APP`, `app`,
 `RealWorld2GTA.zip` and `preview` are old leftovers. Maps and caches are in `%LOCALAPPDATA%\RealWorld2GTA`.
 
 ## Other open feedback and next steps
