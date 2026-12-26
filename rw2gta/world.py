@@ -150,6 +150,9 @@ class World:
         self.areas: list[Area] = []
         self.barriers: list[tuple] = []         # mapped (line, fence|hedge|wall|..., tags)
         self.guides = None                      # direction signs of highways, see guide.py
+        self.rails: list = []                   # tracks above the ground, see rail.py
+        self.platforms: list = []               # (outline, beside a railroad and not a tram)
+        self.stations: list = []                # (x, y, name)
         self.lawns: list = []                   # green ground in business areas, see lots.py
         self.bare: list = []                    # strips beside streets that have no pavement, see pavements.py
         self.canopy = self.landcover = None     # raster.Picture of tree heights and of land cover, see nature.fill
@@ -246,6 +249,8 @@ class World:
         v.guides = None if self.guides is None else inside(self.guides)
         v.venues = near(getattr(self, "venues", ()), lambda q: q.outline.buffer(50))
         v.bare = near(self.bare, lambda p: p)
+        v.rails = near([r for r in getattr(self, "rails", ()) if len(r.line) > 1], lambda r: shapely.LineString(r.line), 30.0)
+        v.platforms = near(getattr(self, "platforms", ()), lambda p: p[0])
         v.lawns = near(self.lawns, lambda p: p)
         v.turns = near(getattr(self, "turns", None) or [], lambda p: p)
         v.obstacles = near(getattr(self, "obstacles", ()), lambda p: p)
@@ -492,7 +497,7 @@ _KINDS = {
     "office": "office", "industrial": "industrial", "warehouse": "industrial", "manufacture": "industrial",
     "factory": "industrial", "hangar": "industrial", "church": "religious", "cathedral": "religious",
     "mosque": "religious", "temple": "religious", "chapel": "religious", "synagogue": "religious",
-    "garage": "shed", "garages": "shed", "shed": "shed", "carport": "shed", "roof": "shed", "outbuilding": "shed",
+    "train_station": "civic", "garage": "shed", "garages": "shed", "shed": "shed", "carport": "shed", "roof": "shed", "outbuilding": "shed",
 }
 _SUB = {"residential": "house", "commercial": "commercial", "industrial": "industrial", "religious": "religious",
         "education": "civic", "civic": "civic", "medical": "civic", "outbuilding": "shed", "transportation": "industrial",
@@ -632,7 +637,7 @@ def add_signs(w: World, found) -> None:
 
 
 def load_vectors(w: World, cache: Path, release: str | None = None, progress=lambda *_: None) -> None:
-    from . import aerial, lidar, measured, panorama, places, special, stadiums, streets as ages      # need the classes above
+    from . import aerial, lidar, measured, panorama, places, rail, special, stadiums, streets as ages      # need the classes above
     release = release or overture.pick_release(cache)
     ext = w.extent
     raw = {}
@@ -748,6 +753,8 @@ def load_vectors(w: World, cache: Path, release: str | None = None, progress=lam
             w.buildings += _in_parts(whole, [(q, [g for g in _polys(geom(q)) if g.area > 4 and ext.contains(g)]) for q in parts.get(r["id"], ())])
     access.settle(w)
     lanes.assign(w, around)
+    rail.load(w, [r for r in raw["segment"] if r["subtype"] == "rail"], raw["infrastructure"], geom)
+    rail.join(w)
     places.load(w, raw["place"])
     progress("Measuring heights", 1.0)
     lidar.fill(w, cache)

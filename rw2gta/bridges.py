@@ -5,6 +5,7 @@ import numpy as np
 import shapely
 from shapely.geometry import LineString
 
+from . import rail
 from .mesh import MeshBuilder
 from .roads import SIDEWALK, lane_plan, offset, section, stations, strip, yellow_centre
 from .world import STREETS, Road, World
@@ -20,12 +21,13 @@ class Deck:
 
     def __init__(self, r: Road):
         self.road = r
+        self.rail = r.cls == "rail"
         self.half = r.width / 2 if r.drivable else max(r.width / 2, 1.2)
         self.walk = SIDEWALK - 0.2 if r.cls in STREETS else 0.4 if r.drivable else 0.0
         self.edge = self.half + self.walk
         self.line = LineString(r.line)
         self.outline = strip(r.line, 0, self.line.length, 0, 2 * self.edge + 0.5)
-        self.solid = r.drivable or r.width >= 5               # wide footbridges are masonry, narrow ones planks
+        self.solid = r.drivable or self.rail or r.width >= 5               # wide footbridges are masonry, narrow ones planks
         self.depth = THICK[self.solid]
 
     def widen(self, edge: float) -> None:
@@ -46,10 +48,10 @@ class Deck:
 
 def decks(w: World) -> list[Deck]:
     """Bridges worth building; footways drawn along a road bridge are its sidewalks already."""
-    found = [Deck(r) for r in w.roads if r.bridge and not r.tunnel and len(r.line) > 1
+    found = [Deck(r) for r in [*w.roads, *rail.heavy(w)] if r.bridge and not r.tunnel and len(r.line) > 1
              and stations(r.line)[-1] > 1.5 and w.extent.intersects(LineString(r.line))]
     # the sidewalks of a bridge for pedestrians are often mapped apart from it: one wide deck instead of three narrow ones
-    for d in [d for d in found if d.solid and not d.road.drivable]:
+    for d in [d for d in found if d.solid and not d.road.drivable and not d.rail]:
         around = d.line.buffer(d.edge + 8.0, cap_style="flat")
         for o in [o for o in found if not o.solid]:
             if o.line.intersection(around).length > 0.75 * o.line.length and o.line.length > 0.6 * d.line.length:
@@ -59,7 +61,7 @@ def decks(w: World) -> list[Deck]:
     # and so are those of a road bridge: they become its own pavement instead of planks hanging beside it
     for d in [d for d in found if d.road.drivable]:
         around = d.line.buffer(d.edge + 7.5, cap_style="flat")
-        for o in [o for o in found if not o.road.drivable and o.half < 2.5]:
+        for o in [o for o in found if not o.road.drivable and not o.rail and o.half < 2.5]:
             if abs(o.road.level - d.road.level) < 2 and o.line.intersection(around).length > 0.7 * o.line.length:
                 side = float(np.median(shapely.distance(d.line, shapely.points(o.line.segmentize(4.0).coords))))
                 if o.line.length > 0.6 * d.line.length:
@@ -69,7 +71,7 @@ def decks(w: World) -> list[Deck]:
     for d in sorted(found, key=lambda d: -d.edge):
         beside = [o for o in out if o.edge > d.edge and o.outline.distance(d.line) < 0.1]
         cover = shapely.union_all([o.line.buffer(o.edge + 1.5) for o in beside]) if beside else None
-        if d.road.drivable or cover is None or d.line.intersection(cover).length < 0.5 * d.line.length:
+        if d.road.drivable or d.rail or cover is None or d.line.intersection(cover).length < 0.5 * d.line.length:
             out.append(d)
     return out
 
@@ -80,6 +82,11 @@ def _profile(d: Deck, yellow: bool):
     if not d.solid:
         return [(e, t, "bridge", "CONCRETE", False), (e, 0, "planks", "WOOD_SOLID_MEDIUM", False),
                 (-e, 0, "bridge", "CONCRETE", False), (-e, t, "bridge", "CONCRETE", False)]
+    if d.rail:
+        return [(e + 0.25, t, "bridge", "CONCRETE", False), (e + 0.25, 0.45, "bridge", "CONCRETE", False),
+                (e, 0.45, "bridge", "CONCRETE", False), (e, 0, "gravel", "GRAVEL_SMALL", False),
+                (-e, 0, "bridge", "CONCRETE", False), (-e, 0.45, "bridge", "CONCRETE", False),
+                (-e - 0.25, 0.45, "bridge", "CONCRETE", False), (-e - 0.25, t, "bridge", "CONCRETE", False)]
     if not d.road.drivable:
         return [(e + 0.25, t, "bridge", "CONCRETE", False), (e + 0.25, 0.9, "bridge", "CONCRETE", False),
                 (e, 0.9, "bridge", "CONCRETE", False), (e, 0, "paving", "PAVING_SLAB", False),
@@ -102,6 +109,13 @@ def _profile(d: Deck, yellow: bool):
 def _joins(strata, d: Deck, line, z):
     """True for points of a deck's edge that touch another carriageway at the same level: no parapet there."""
     x, y = line.T
+    if d.rail:                                               # tracks side by side share one deck
+        out = np.zeros(len(x), bool)
+        for o in strata.decks:
+            if o is not d and o.rail and o.outline.intersects(d.outline):
+                k = shapely.dwithin(o.outline, shapely.points(line), 0.3)
+                out[k] |= np.abs(o.z(x[k], y[k]) - z[k]) < 1.0
+        return out
     out = np.abs(strata.z(x, y) + CURB - z) < 0.5
     out &= shapely.dwithin(strata.roadway, shapely.points(line), 0.3)
     for o in strata.decks:
@@ -127,7 +141,7 @@ def build(w: World, strata, tiles, out: list[MeshBuilder]) -> None:
         gap = {}
         for side in (1, -1):
             edge = offset(line, side * d.edge)
-            gap[side] = _joins(strata, d, (edge[:-1] + edge[1:]) / 2, (z[:-1] + z[1:]) / 2) if d.road.drivable \
+            gap[side] = _joins(strata, d, (edge[:-1] + edge[1:]) / 2, (z[:-1] + z[1:]) / 2) if d.road.drivable or d.rail \
                 else np.zeros(len(z) - 1, bool)
         rail = [np.column_stack((offset(line, o), z + h)) for o, h, *_ in prof]
         across = np.concatenate(([0], np.cumsum([np.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(prof, prof[1:] + prof[:1])])))
@@ -135,7 +149,7 @@ def build(w: World, strata, tiles, out: list[MeshBuilder]) -> None:
             k = np.nonzero(home == tile)[0]
             for n, (o, h, mat, col, dashed) in enumerate(prof):
                 p, q = rail[n], rail[(n + 1) % len(prof)]
-                here = k[~gap[1 if o > 0 else -1][k]] if max(h, prof[(n + 1) % len(prof)][1]) > 0.5 else k
+                here = k[~gap[1 if o > 0 else -1][k]] if max(h, prof[(n + 1) % len(prof)][1]) > 0.4 else k
                 for m, use in ((mat, here[here % 2 == 0]), ("road", here[here % 2 != 0])) if dashed else ((mat, here),):
                     _loft(out[tile], m, col, p, q, s, across[n], across[n + 1], use, below=n == len(prof) - 1)
             if not d.solid:

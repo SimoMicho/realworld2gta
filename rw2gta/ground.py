@@ -18,7 +18,7 @@ import shapely
 from shapely.geometry import LineString, Polygon, box
 from shapely.ops import unary_union
 
-from . import bridges, climate, gardens, look, nature, roads, sports, terrain
+from . import bridges, climate, gardens, look, nature, rail, roads, sports, terrain
 from .mesh import MeshBuilder
 from .world import STREETS, World
 
@@ -26,8 +26,9 @@ CURB = 0.14
 CELL = 12.5
 SNAP = 0.02                  # noding precision; borders closer than this merge
 SHIFT = (0.0, 0.0)           # where the grid of SNAP begins; blocks.build moves it when an outline cannot be snapped
+RIBBON = 0.7                 # ground between two pieces of asphalt narrower than this becomes asphalt
 RAMP = 1.3                   # length of the dropped kerb in front of a driveway
-LAND, ROAD, BED, APRON = range(4)
+LAND, ROAD, BED, APRON, PLATFORM = range(5)
 
 # land_use / land classes by ground cover; earlier covers win
 COVER = [
@@ -39,7 +40,7 @@ COVER = [
     ("forest", {"forest", "wood", "orchard"}), ("meadow", {"meadow", "grassland"}),
     ("dirt", {"brownfield", "construction", "landfill", "farmyard", "allotments"}),
 ]
-BUSINESS = {"retail", "commercial", "industrial", "military", "railway"}
+BUSINESS = {"retail", "commercial", "industrial", "military"}
 # material: (metres per texture repeat, collision)
 MATERIAL = {
     "road": (8.0, "TARMAC"), "lot": (8.0, "TARMAC"), "parking": (2 * roads.AISLE, "TARMAC"), "sidewalk": (4.5, "CONCRETE_PAVEMENT"),
@@ -49,6 +50,7 @@ MATERIAL = {
     "snow": (12.0, "SNOW_LOOSE"), "meadow": (9.0, "GRASS_LONG"), "scrub": (9.0, "GRASS_SHORT"), "field": (9.0, "MUD_HARD"), "planks": (2.4, "WOOD_SOLID_MEDIUM"), "marsh": (9.0, "MARSH"),
     "moss": (9.0, "ROCK_MOSSY"), "desert": (11.0, "SAND_COMPACT"),
     "seabed": (10.0, "SAND_UNDERWATER"), "pool": (4.0, "CONCRETE"),
+    "rail": (2.0, "METAL_SOLID_MEDIUM"),
     "chalk": (2.0, "GRASS"), "bark": (4.0, "SAND_LOOSE"), "court_blue": (6.0, "TARMAC"), "court_green": (6.0, "TARMAC"), "track_red": (6.0, "TARMAC"), "track_blue": (6.0, "TARMAC"), "track_grey": (6.0, "TARMAC"),
     "turf": (6.0, "GRASS"), "turf_dark": (6.0, "GRASS"), "chalk_yellow": (2.0, "GRASS"),
 }
@@ -76,7 +78,7 @@ class Strata:
         self.edge_tree = shapely.STRtree(self.edges)
         for g in (roadway, *(p.geom for p in patches), *(d.outline for d in decks)):
             shapely.prepare(g)
-        self.roadway = roadway
+        self.roadway, self.rail = roadway, None
         self.kinds = np.array([p.kind for p in patches])
 
     def label(self, x, y):
@@ -113,6 +115,8 @@ class Strata:
         if kind == APRON:
             far = shapely.distance(self.roadway, shapely.points(x, y))
             return z - CURB * (1 - np.clip(far / RAMP, 0, 1))
+        if kind == PLATFORM:
+            return z + self.rail.rise(np.asarray(x), np.asarray(y))
         return z
 
     def below(self, deck, z, x, y):
@@ -181,6 +185,22 @@ def _each(op, a, b):
     return np.array([_areas(g) for g in op(a, b)], object)
 
 
+def _ribbons(left, low, wide=RIBBON):
+    """Strips of free ground with asphalt on both sides that are too narrow for anything: in the game only their two kerbs would stand there, like a loose wall."""
+    out, near = [], low.buffer(0.03)
+    shapely.prepare(near)
+    for g in left:
+        if g.is_empty or not near.intersects(g):
+            continue
+        for p in shapely.get_parts(g.difference(g.buffer(-wide / 2, join_style="mitre").buffer(wide / 2 + 0.02, join_style="mitre"))):
+            if p.geom_type != "Polygon" or p.length < 0.5:
+                continue
+            at = shapely.line_interpolate_point(p.exterior, np.arange(0.05, p.length, 0.15))
+            if shapely.contains(near, at).mean() > 0.7:
+                out.append(p)
+    return unary_union(out) if out else None
+
+
 def plan(w: World, tiles: list[Polygon]) -> Strata:
     """Decide the ground cover of the whole map. Tiles keep the geometry operations small."""
     decks = bridges.decks(w)
@@ -200,7 +220,8 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
     rings = [r for p in shapely.get_parts(unary_union([walks, roadway])) if p.geom_type == "Polygon" for r in p.interiors]
     walks = unary_union([walks, *(Polygon(r) for r in rings if Polygon(r).area < 30)]).difference(roadway)      # nor scraps of lawn between them
     walks = walks.buffer(-0.2, join_style="mitre").buffer(0.2, join_style="mitre")      # no kerbs as thin as a finger along car parks
-    lots, bays, islands = roads.parking(w, roadway, unary_union([feet, shopping]), walks)
+    track = rail.Plan(w, roadway, unary_union([walks, drives]), feet, land)
+    lots, bays, islands = roads.parking(w, roadway, unary_union([feet, shopping, track.bed]) if track else unary_union([feet, shopping]), walks)
     lots = _clean([p for p in shapely.get_parts(lots.difference(walks)) if p.area > 45])
     paint, crossings = roads.markings(w, roadway)
     lined = {name: [] for name, _ in COVER}
@@ -222,7 +243,10 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
             left = _each(shapely.difference, left, got)
 
     # small textured pieces first; they are cut from `roadway` and `lots` below
-    inner = []
+    inner = [Patch(_clean(g), "rail", {"road": ROAD, "apron": APRON, "land": LAND}[kind]) for g, kind in track.strips if not g.is_empty]
+    inner += [Patch(_clean(g), "lot", {"road": ROAD, "apron": APRON}[kind]) for g, kind in track.seals if not g.is_empty]
+    if not track.panel.is_empty:
+        inner.append(Patch(_clean(track.panel), "concrete", ROAD, angle=None))
     for g, angle in crossings:
         inner.append(Patch(_clean(g), "zebra", ROAD, tuple(shapely.get_coordinates(g)[0]) if not g.is_empty else (0, 0), angle))
     inner += [Patch(_clean(g.intersection(lots)), "parking", ROAD, tuple(o), a) for g, o, a in bays]
@@ -245,6 +269,15 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
     claim(roadway, "road", ROAD)
     layers["road"] = roadway
     claim(feet, "concrete")
+    if track:
+        line = track.lines()
+        for area, kind in ((track.ramps(), PLATFORM), (unary_union([p for p, _ in track.platforms]), PLATFORM)):      # cut where the ramp ends
+            claim(area.intersection(line), "mark_yellow", kind)
+            claim(area, "paving" if stony else "sidewalk", kind, angle=None)
+        claim(track.walk, "concrete", APRON, angle=None)
+        claim(track.bed, "gravel", APRON)
+        claim(track.links, "sidewalk", APRON, angle=None)
+        layers["rail"] = track.bed
     claim(unary_union(islands).intersection(lots) if islands else None, "grass")
     w.planters = [p.centroid.coords[0] for p in islands]
     claim(lots, "lot", ROAD)
@@ -253,6 +286,8 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
         yard = unary_union(w.forecourts).difference(unary_union([feet, walks]))
         claim(yard, "lot", ROAD)
         layers["parking"] = unary_union([lots, yard])
+    asphalt = unary_union([roadway, layers["parking"]])
+    claim(_ribbons(left, asphalt), "lot", ROAD)
     claim(apron, "drive", APRON)
     claim(drives, "drive")
     layers["sidewalk"] = walks.intersection(land).difference(unary_union([feet, lots, drives, roadway]))      # people appear here
@@ -263,6 +298,10 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
     claim(walks if stony else walks.intersection(stone_walks), "paving", angle=None)
     claim(walks, "sidewalk", angle=None)
     claim(paths, "drive")
+    claim(track.tram.intersection(dense) if track and not (dense := _dense(w)).is_empty else None, "paving" if stony else "sidewalk", angle=None)
+    claim(track.tram, "gravel")
+    claim(track.yard, "gravel")
+    claim(_ribbons(left, asphalt), "lot", ROAD)              # and what the walks left over
     if w.pools:
         claim(unary_union(w.pools).buffer(1.2, join_style="mitre"), "concrete")
     fields = sports.plan(w)
@@ -310,7 +349,9 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
         if name in ("meadow", "scrub") and not arid:         # nobody lets the lawn of a school grow into a meadow
             area = _areas(area.difference(mown))
         claim(area, name)
-    hard = unary_union([g for g in (roadway, walks, lots, drives, paths, *(v.outline.buffer(4) for v in getattr(w, "venues", ()))) if g is not None])
+    hard = unary_union([g for g in (roadway, walks, lots, drives, paths, track.bed, track.links, *(p for p, _ in track.platforms), *(v.outline.buffer(4) for v in getattr(w, "venues", ()))) if g is not None])
+    if track.platforms:                                      # passengers wait there
+        layers["sidewalk"] = unary_union([layers["sidewalk"], track.links, *(p for p, _ in track.platforms)])
     for material, shapes in gardens.plan(w, yards, hard, unary_union([walks, roadway])).items():
         for shape, turn in shapes:
             claim(shape.intersection(yards), material, angle=turn)
@@ -328,7 +369,9 @@ def plan(w: World, tiles: list[Polygon]) -> Strata:
             patches.append(Patch(g, bed, BED, lake=lake))
     layers["water"] = w.water
     w.layers = layers
-    return Strata(w, patches, roadway, decks)
+    strata = Strata(w, patches, roadway, decks)
+    strata.rail = track
+    return strata
 
 
 def _managed(w: World):
@@ -511,6 +554,7 @@ def build(w: World, tiles: list[Polygon], progress=lambda *_: None, rim=()) -> l
         _tile(w, s, tile, lines[tree.query(tile, predicate="intersects")], heading, mb)
         out.append(mb)
     bridges.build(w, s, tiles, out)
+    rail.build(w, s, tiles, out)
     sports.build(w, tiles, out)
     gardens.build(w, tiles, out)
     return out

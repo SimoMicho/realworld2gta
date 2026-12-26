@@ -367,7 +367,11 @@ def _mapped(w: World, hard):
     all_ = []
     houses = unary_union([b.poly for b in w.buildings]).buffer(0.2) if w.buildings else Polygon()
     road = w.extent.intersection(hard)
+    over = [LineString(r.line).buffer(r.width / 2 + 1.5) for r in (*w.roads, *getattr(w, "rails", ())) if r.bridge and len(r.line) > 1]
+    over = unary_union(over) if over else Polygon()
     for line, cls, tags in getattr(w, "barriers", ()):
+        if tags.get("location") == "bridge" or line.intersection(over).length > 0.6 * line.length:
+            continue                                         # the railing of a bridge, not a fence below it
         kind = {"hedge": "hedge", "wall": "stone", "city_wall": "stone", "retaining_wall": "stone"}.get(cls)
         if kind is None:
             made = str(tags.get("fence_type", "")) + str(tags.get("material", ""))

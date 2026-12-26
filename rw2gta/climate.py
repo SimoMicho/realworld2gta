@@ -202,7 +202,7 @@ def species(tags: dict) -> list[str] | None:
 SOILS = {"grass": 0, "forest": 1, "meadow": 2, "scrub": 2, "dirt": 3, "desert": 3}
 BASE = {"grass": (80, 92, 50), "forest": (80, 78, 48), "meadow": (92, 98, 52), "scrub": (138, 124, 82), "dirt": (122, 102, 76), "desert": (184, 156, 116)}
 ROCK = {"desert": (166, 128, 94), "colddesert": (158, 126, 98), "steppe": (148, 126, 100), "dry": (142, 124, 102), "savanna": (138, 110, 88)}      # elsewhere grey
-SNOWED = {**dict.fromkeys(WILD, 0.95), "road": 0.10, "lot": 0.3, "parking": 0.22, "cobble": 0.3, "sidewalk": 0.35, "paving": 0.35, "drive": 0.35, "concrete": 0.45,
+SNOWED = {"track": 0.45, "track_wood": 0.45, **dict.fromkeys(WILD, 0.95), "road": 0.10, "lot": 0.3, "parking": 0.22, "cobble": 0.3, "sidewalk": 0.35, "paving": 0.35, "drive": 0.35, "concrete": 0.45,
           "chalk": 0.95, "bark": 0.8, "court_blue": 0.8, "court_green": 0.8, "track_red": 0.8, "track_blue": 0.8, "track_grey": 0.8, "turf": 0.9, "turf_dark": 0.9, "chalk_yellow": 0.95, "curb": 0.2, "planks": 0.5, "wall": 0.12, "y_hedge": 0.45, "zebra": 0.1}
 
 

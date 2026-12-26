@@ -15,7 +15,7 @@ from rw2gta import ground, mesh, pipeline, props, signs, traffic, world  # noqa:
 
 COLOUR = {"road": "#4a4a4e", "lot": "#5b5b60", "parking": "#6a6a78", "sidewalk": "#c9c6bd", "paving": "#c7ae8c", "drive": "#e0dccb",
           "mark_white": "#ffffff", "mark_yellow": "#ffc400", "zebra": "#e8e8ff", "grass": "#7ea35c", "forest": "#4f7a3d",
-          "concrete": "#a3a3a3", "gravel": "#b09a72", "cobble": "#8d7f74", "seabed": "#4d7fb0", "pool": "#59c1e0", "sand": "#e6d59a", "dirt": "#94714d"}
+          "concrete": "#a3a3a3", "gravel": "#b09a72", "cobble": "#8d7f74", "seabed": "#4d7fb0", "pool": "#59c1e0", "sand": "#e6d59a", "dirt": "#94714d", "rail": "#101018"}
 
 
 def draw(w, s, path, x, y, width, px=1500):

@@ -223,12 +223,18 @@ def _rows(w, mat, a, b, wide, repeat, put, rng):
         put(mat, np.dstack((corner, z + LIFT * 1.3))[ok], uv[ok])
 
 
+def _tracks(w):
+    track = getattr(w.strata, "rail", None)
+    return track.near if track else None
+
+
 def _borders_between(w, put, rng):
     """Something to look at where two flat materials meet: setts beside stone, dust beside loose ground, else a dirty joint."""
     shape = {m: g for m, g in w.ground.items() if m in HARD + LOOSE and not g.is_empty}
     have = [m for m in HARD + LOOSE if m in shape]
-    for m in have:
-        shapely.prepare(shape[m])
+    track = _tracks(w)
+    for m in [*(shape[m] for m in have), *([track] if track is not None else [])]:
+        shapely.prepare(m)
     rank = {m: 0 if m in STONES else 1 if m in LOOSE else 2 for m in have}
     order = sorted(have, key=lambda m: (rank[m], HARD.index(m) if m in HARD else 0))
     for i, m in enumerate(order):
@@ -247,6 +253,8 @@ def _borders_between(w, put, rng):
                 continue
             free = other == ""
             other[free & shapely.contains_xy(shape[q], out[:, 0], out[:, 1])] = q
+        if track is not None:                                    # rails stay clean
+            other[shapely.contains_xy(track, *((a + b) / 2).T)] = ""
         loose = np.isin(other, LOOSE) | (m in LOOSE) & (other != "")
         stone = (other != "") & ~loose & ((m == "cobble") | (m == "paving") & np.isin(other, ("road", "lot", "parking", "concrete", "drive")))
         seam = (other != "") & ~loose & ~stone
@@ -258,7 +266,9 @@ def _borders_between(w, put, rng):
 def _stain_quads(w, put, rng):
     """Patches, cracks, oil and manholes along the streets."""
     pos, uv = [], []
-    road = cover(w, "road")
+    road, track = cover(w, "road"), _tracks(w)
+    if track is not None:
+        road = road.difference(track)
     shapely.prepare(road)
     for r in w.roads:
         if not r.drivable or r.bridge or r.tunnel or r.surface in ("gravel", "dirt", "unpaved") or r.cls == "service":

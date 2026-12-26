@@ -123,6 +123,8 @@ class Placer:
         kerbs = [_pieces(r) for part in shapely.get_parts(self.hard) if part.geom_type == "Polygon" for r in (part.exterior, *part.interiors)]
         self.kerbs = shapely.STRtree(np.concatenate(kerbs)) if kerbs else None
         shapely.prepare(self.hard)
+        if "rail" in w.layers:                               # nothing stands or hangs over a track
+            self.area = self.area.difference(w.layers["rail"].buffer(1.2, quad_segs=2))
         play = [a.poly for a in w.areas if a.cls in ("pitch", "playground")] + [v.outline for v in getattr(w, "venues", ())]
         if play:                                             # nothing stands on a sports field but its own goals
             self.area = self.area.difference(shapely.union_all(play).buffer(1.0, quad_segs=2))
@@ -455,6 +457,20 @@ def _green(w, p, rng, pal):
             p.add(name, x, y, turn, scale, room=room)
 
 
+def _platforms(w, p, rng):
+    """Benches, bins and lamps along the middle of railroad platforms."""
+    for shape, _ in getattr(w, "platforms", ()):
+        c = np.asarray(shapely.minimum_rotated_rectangle(shape).exterior.coords)[:4]
+        a, b = max(((c[0] + c[3], c[1] + c[2]), (c[0] + c[1], c[2] + c[3])), key=lambda e: np.hypot(*(e[1] - e[0])))
+        a, b = a / 2, b / 2
+        long = float(np.hypot(*(b - a)))
+        turn = math.atan2(*(b - a)[::-1])
+        for i, s in enumerate(np.arange(9.0, long - 8.0, 7.0)):
+            q = a + (b - a) * s / long
+            if shape.buffer(-0.7).contains(shapely.Point(q)) and p.clear([q], wall=0.8, road=1.2)[0]:
+                p.add(("prop_streetlight_03", "prop_bench_01a", "prop_bin_05a", "prop_bench_01a")[i % 4], *q, turn + math.pi / 2 - FRONT, room=1.2)
+
+
 def _parks(w, p, rng):
     """Benches, bins and lamps along the paths of parks, picnic tables on the lawns, seats at playgrounds."""
     parks = [a.poly for a in w.areas if a.cls in PARK]
@@ -561,6 +577,7 @@ def place(w, graph) -> Placer:
         near = [w.canopy.value(x + a, y + b) for a in (-3, 0, 3) for b in (-3, 0, 3)] if w.canopy else [9]
         p.add(str(rng.choice(pal["street"] if max(near) > 2.5 else pal["bush"])), x, y, float(rng.random()) * 6.283, 0.8, room=2.0)
     _parks(w, p, rng)
+    _platforms(w, p, rng)
     _green(w, p, rng, pal)
     p.cars = _parking(w, rng)
     keep = w.mine([i[1] for i in p.items], [i[2] for i in p.items])

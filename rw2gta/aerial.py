@@ -56,8 +56,9 @@ def _wms(url, layer, box, wide, high):
 
 
 def _arcgis(url, layer, box, wide, high):
-    ask = {"bbox": ",".join(map(repr, box)), "bboxSR": 4326, "imageSR": 3857,      # in degrees the server stretches the box to the shape of the picture
-           "size": f"{wide},{high}", "format": "jpg", "f": "image"}
+    # In degrees a square is wider than high, and these servers then show more land in the north and south to fill the picture.
+    # In web mercator the shapes of box and picture agree.
+    ask = {"bbox": ",".join(map(repr, box)), "bboxSR": 4326, "imageSR": 3857, "size": f"{wide},{high}", "format": "jpg", "f": "image"}
     return f"{url}?{urllib.parse.urlencode(ask)}"
 
 

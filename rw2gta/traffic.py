@@ -16,7 +16,7 @@ from shapely.geometry import LineString
 from fivefury import Vector2, Vector3
 from fivefury.ynd import YndJunction, YndLink, YndNetwork, YndNode, YndNodeSpecialType
 
-from . import junctions
+from . import junctions, rail
 from .ground import CURB
 
 CELL, GRID_MIN, GRID_N = 512.0, -8192.0, 32
@@ -104,6 +104,7 @@ class Graph:
         shapely.prepare(above)
         shapely.prepare(area)
         ids: dict[object, int] = {}
+        tracks, self.slow = rail.spans(w), set()
         for k, r in enumerate(roads):
             line = LineString(r.line)
             if line.length < 1.0:
@@ -121,6 +122,8 @@ class Graph:
                 inner = self._sample(line, s[i - 1], s[i], clear[i - 1], clear[i])
                 dist += [*inner, s[i]]
                 key += [(k, float(x)) for x in inner] + [stops[s[i]]]
+            if id(r) in tracks:
+                dist, key = self._off_tracks(k, line.length, dist, key, tracks[id(r)], [x for x, c in zip(s, clear) if c])
             pts = shapely.get_coordinates(shapely.line_interpolate_point(line, dist))[:, :2]
             shift = r.layout.axis if r.layout else 0.0
             if abs(shift) > 0.3 and len(pts) > 2:            # the game counts lanes from the line between the directions
@@ -137,12 +140,33 @@ class Graph:
                 if inside[i] and key[i] not in ids:
                     ids[key[i]] = len(self.xy)
                     self.xy.append(tuple(pts[i]))
+                if inside[i] and any(a - 6 < dist[i] < b + 6 for a, b in tracks.get(id(r), ())):
+                    self.slow.add(ids[key[i]])
                 if inside[i] and deck:
                     self.deck[ids[key[i]]] = deck
                 if i and inside[i] and inside[i - 1] and free[i - 1]:
                     self._link(ids[key[i - 1]], ids[key[i]], r, f, b, narrow, width)
         self._connect()
         self._describe(w)
+
+    @staticmethod
+    def _off_tracks(k, length, dist, key, tracks, junctions):
+        """Cars wait at nodes, so none lies on a track or between it and a crossing close by; one lies where the stop line is."""
+        got = {x: q for x, q in zip(dist, key)}
+        own = lambda q: isinstance(q, tuple) and q[1] not in (0, 1)
+        for a, b in tracks:
+            lo, hi = a - rail.STOP, b + rail.STOP
+            for x in junctions:
+                if b < x < b + 24:
+                    hi = x
+                elif a - 24 < x < a:
+                    lo = x
+            got = {x: q for x, q in got.items() if not (own(q) and lo - MIN_GAP < x < hi + MIN_GAP)}
+            for x in (lo, hi):
+                if 0 < x < length and min(abs(x - o) for o in got) > MIN_GAP:
+                    got[x] = (k, float(x))
+        dist = sorted(got)
+        return dist, [got[x] for x in dist]
 
     @staticmethod
     def _sample(line, s0, s1, clear0, clear1):
@@ -429,7 +453,7 @@ def build(w, g: Graph, surface, origin) -> dict[str, bytes]:
         nodes.append(YndNode(
             node_id=i, key=i, position=Vector3(*map(float, pos[i])), group=GROUP,
             movement_flags=NO_BIG_VEHICLES if tight[i] else 0,
-            state_flags=state, special=kind, speed=SPEED.get(road.cls, 1), distance_hash=run.get(i, 0),
+            state_flags=state, special=kind, speed=0 if i in g.slow else SPEED.get(road.cls, 1), distance_hash=run.get(i, 0),
             density=DENSITY[road.cls], dead_endness=7 if g.dead[i] else 0, links=links,
             junction=_heightmap(w, on_deck(g.deck[i]) if i in g.deck else surface, origin, g.xy[i], max(a.width for a in g.junction[i]) / 2 + 5.0)
             if i in g.junction else None))
