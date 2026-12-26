@@ -22,6 +22,7 @@ BEHIND = 22.0                # an outbuilding stands at most this far from its h
 CAR = 17.0                   # floor area a car needs
 DRIVE = {GARAGE[0]: 3.0, GARAGE[1]: 5.0}     # width of the drive in front of each door
 TURN = 6.0                   # room to swing around the corner of a house
+FLATS = {"apartments", "residential", "dormitory", "terrace"}
 EMPTY = Polygon()
 
 
@@ -36,6 +37,10 @@ class Ways:
         self.roads = shapely.STRtree(self.lines)
         self.polys = [b.poly for b in w.buildings]
         self.houses = shapely.STRtree(self.polys)
+
+    def shared(self, b) -> bool:
+        """Flats and rows of homes on a private road: they park along it, not on a drive of their own."""
+        return b.cls in FLATS or b.poly.area > 330 and any(not self.street[i] for i in self.roads.query(b.poly, predicate="dwithin", distance=45.0))
 
     def clear(self, shape, me) -> bool:
         return not any(i not in me for i in self.houses.query(shape.buffer(0.25), predicate="intersects"))
@@ -168,7 +173,7 @@ def pave(w: World):
         at = lambda s, d=0.0: edge.a + u * s + n * d
         drop = lambda s: plan.z - site.height(at(s, 1.0))
         lane, taken = None, None
-        if plan.kind == "house" and plan.look.garage == "yes" and not plan.b.garage and ln > 8.2:
+        if plan.kind == "house" and plan.look.garage == "yes" and not plan.b.garage and ln > 8.2 and not ways.shared(plan.b):
             wide = GARAGE[ln >= 11]
             ends = [0.5 + wide / 2, ln - 0.5 - wide / 2]
             for s in ends if _pick(plan) < 0.5 else ends[::-1]:

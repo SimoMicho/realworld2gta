@@ -83,7 +83,8 @@ class Graph:
         self.xy: list[tuple[float, float]] = []
         self.links: list[Link] = []
         decks = {id(d.road): d for d in getattr(getattr(w, "strata", None), "decks", None) or getattr(w, "decks", ())}    # bridges that get built
-        roads = [r for r in w.roads if r.drivable and not r.tunnel and len(r.line) > 1 and (not r.bridge or id(r) in decks)]
+        roads = [r for r in w.roads if r.drivable and not r.tunnel and len(r.line) > 1 and (not r.bridge or id(r) in decks)
+                 and not (r.subclass == "driveway" and LineString(r.line).length < 120)]      # each drive of a house would be a crossing where cars brake
         self.deck: dict[int, object] = {}       # nodes on a bridge
         # connectors used by several roads, or in the middle of one, become shared nodes
         uses: dict[str, int] = {}
@@ -183,12 +184,18 @@ class Graph:
         size = np.bincount(parts, minlength=n)
         links = [l for l in links if size[parts[l.a]] >= 6]
         self._turn_back(links)
-        way = [(l.a, l.b) if l.forward else (l.b, l.a) for l in links]
-        way += [(l.b, l.a) for l in links if l.forward and l.backward]
-        strong = components(n, way)
+        def loops():
+            way = [(l.a, l.b) if l.forward else (l.b, l.a) for l in links]
+            return components(n, way + [(l.b, l.a) for l in links if l.forward and l.backward])
+        strong = loops()                                     # no way back: a main road or a ramp stays empty rather than getting traffic against its direction
+        links = [l for l in links if strong[l.a] == strong[l.b] or RANK[l.road.cls] < 3 and l.road.subclass != "link"]
+        strong = loops()
         for l in links:
             if strong[l.a] != strong[l.b]:
                 l.forward, l.backward = max(1, l.forward), max(1, l.backward)
+        parts = components(n, [(l.a, l.b) for l in links] + [(l.b, l.a) for l in links])
+        size = np.bincount(parts, minlength=n)
+        links = [l for l in links if size[parts[l.a]] >= 6] or links
         # Dead ends get one lane each way, as in all of the game's own files: uneven lanes there hang the game.
         degree = np.bincount([i for l in links for i in (l.a, l.b)], minlength=n)
         for l in links:
@@ -202,7 +209,7 @@ class Graph:
         self.links = links
         self.deck = {new[i]: d for i, d in self.deck.items() if i in new}
 
-    def _turn_back(self, links, reach=45.0):
+    def _turn_back(self, links, reach=45.0, wide=170.0):
         """Where the map edge cuts a divided road, lead its outgoing carriageway into the incoming one."""
         ends: dict[int, list[Link]] = {}
         for l in links:
@@ -215,7 +222,9 @@ class Graph:
         gaps = sorted((float(np.hypot(*np.subtract(self.xy[a], self.xy[b]))), a, b) for a in out for b in into)
         used = set()
         for gap, a, b in gaps:
-            if gap < reach and not used & {a, b}:
+            one, two = ends[a][0], ends[b][0]
+            far = RANK[one.road.cls] >= 4 and one.road.cls == two.road.cls and "link" not in (one.road.subclass, two.road.subclass)      # wide medians
+            if gap < (wide if far else reach) and not used & {a, b}:
                 used |= {a, b}
                 links.append(Link(a, b, ends[a][0].road, 1, 0, True, 0))
 
@@ -325,13 +334,24 @@ def _heightmap(w, surface, origin, centre, half):
 
 
 def _crossings(g, w):
-    """Pairs of points on both sides of a street where pedestrians cross, one pair per junction arm."""
+    """Pairs of points on both sides of a street where pedestrians cross, one pair per junction arm.
+
+    Cars stop for whoever crosses there. On the street with the right of way that looks as if they stopped for nothing, so there is
+    one only with lights or where a crossing is mapped.
+    """
+    from . import roads
+    main = [k for k, r in enumerate(w.roads) if r.cls in roads.RANK and not r.tunnel and len(r.line) > 1]
+    lines = {k: LineString(w.roads[k].line) for k in main}
+    known = roads._crossings(w, main, lines, shapely.STRtree([lines[k] for k in main]))[0]
+    known = shapely.STRtree([lines[k].interpolate(at) for k, spots in known.items() for at, style in spots if style])
     walks = cover(w, "sidewalk", "drive")
     shapely.prepare(walks)
     out = []
     for i, arms in g.junction.items():
-        reach = max(a.width for a in arms) / 2
+        reach, top = max(a.width for a in arms) / 2, max(a.rank for a in arms)
         for a in arms:
+            if i not in g.signals and a.rank == top and top > 1 and not len(known.query(shapely.Point(g.xy[i] + a.direction * (reach + 4)), predicate="dwithin", distance=7.0)):
+                continue
             side = np.array((-a.direction[1], a.direction[0])) * (a.width / 2 + 1.1)
             for back in (2.0, 4.0, 6.0, 8.0):       # behind the rounding of the corner
                 mid = g.xy[i] + a.direction * (reach + back)

@@ -47,6 +47,7 @@ class Junction:
     arms: list[Arm]
     signals: bool = False
     mapped: bool = False     # its control is in the map data
+    slip: bool = False       # only a turning lane leaves or joins a street that runs on
     group: int = -1          # the same number for all places that form one crossing for a driver
 
     @property
@@ -68,6 +69,15 @@ def _splits(arms) -> bool:
     if any("link" == a.road.subclass for a in arms) and len(one) == 3:
         return True
     return False
+
+
+def _is_slip(arms) -> bool:
+    """A street that runs straight on, and a one-way link that leaves it, or the short lane past the corner of a crossing that joins it."""
+    links = [a for a in arms if a.road.oneway and a.road.subclass == "link"]
+    if len(arms) != 3 or len(links) != 1:
+        return False
+    a, b = (x for x in arms if x is not links[0])
+    return a.direction @ b.direction < -0.7 and (links[0].outbound or links[0].free < 70)
 
 
 def find(w) -> list[Junction]:
@@ -96,13 +106,14 @@ def find(w) -> list[Junction]:
                 w.forks.append(arms)
         elif len(arms) > 2:
             a = arms[0]
-            out.append(Junction(key, np.array(LineString(a.road.line).interpolate(a.at).coords[0]), arms))
+            out.append(Junction(key, np.array(LineString(a.road.line).interpolate(a.at).coords[0]), arms, slip=_is_slip(arms)))
     w.junctions = out
     w.midblock = []                                          # lights away from junctions: (road, station, direction or None)
     w.exits = []                                             # signs on ways out of car parks and yards: (road, station, direction, kind)
     if out:
-        _mapped(w, out)
-        _clusters(out)
+        whole = [j for j in out if not j.slip] or out        # the lights and signs around a turning lane belong to the crossing beside it
+        _mapped(w, whole)
+        _clusters(whole)
         _groups(out)
         _usual(w, out)
     return out
@@ -155,7 +166,7 @@ def _mapped(w, found) -> None:
                         a.control = f.cls
             continue
         for i in near:
-            if far[i] > (30 if f.cls == "crossing" else NEAR):
+            if far[i] > (30 if f.cls == "crossing" else 65 if lights and way in ("forward", "backward") else NEAR):      # before a railroad they stand far ahead
                 continue
             ahead = off[i] / far[i]
             if travel is not None and travel @ ahead < 0.7:
@@ -271,6 +282,11 @@ def _usual(w, found) -> None:
         if circle:
             for a in arms:
                 if a not in circle and not a.control:
+                    a.control = "give_way"
+            continue
+        if j.slip:                                           # who drives on has the right of way
+            for a in arms:
+                if a.road.subclass == "link":
                     a.control = "give_way"
             continue
         if j.mapped or j.signals or j.top == MAIN["motorway"]:

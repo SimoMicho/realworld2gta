@@ -17,7 +17,7 @@ import numpy as np
 import shapely
 from PIL import Image
 
-from . import overture, pavements
+from . import lots, overture, pavements
 from .facades import ROOFS
 from .world import STREETS, World
 
@@ -29,9 +29,9 @@ HAZE = 1.9                                                   # photos from high 
 ROAD = 122.0                                                 # how bright asphalt is in our own colours
 
 # country: [(kind, address, layer, (west, south, east, north) or None, credit)]
-_US = "https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer/exportImage"
+_US = "https://imagery.nationalmap.gov/arcgis/rest/services/%s/ImageServer/exportImage"      # both show the same, the second is often down
 SERVICES = {
-    "US": [("arcgis", _US, "", None, "USDA NAIP / USGS")],
+    "US": [("arcgis", _US % name, "", None, "USDA NAIP / USGS") for name in ("USGSNAIPPlus", "USGSNAIPImagery")],
     "FR": [("wms", "https://data.geopf.fr/wms-r", "ORTHOIMAGERY.ORTHOPHOTOS", None, "IGN BD ORTHO (Licence Ouverte 2.0)")],
     "NL": [("wms", "https://service.pdok.nl/hwh/luchtfotorgb/wms/v1_0", "Actueel_orthoHR", None, "opendata.beeldmateriaal.nl (CC BY 4.0)")],
     "ES": [("wms", "https://www.ign.es/wms-inspire/pnoa-ma", "OI.OrthoimageCoverage", None, "PNOA, scne.es")],
@@ -56,7 +56,8 @@ def _wms(url, layer, box, wide, high):
 
 
 def _arcgis(url, layer, box, wide, high):
-    ask = {"bbox": ",".join(map(repr, box)), "bboxSR": 4326, "imageSR": 4326, "size": f"{wide},{high}", "format": "jpg", "f": "image"}
+    ask = {"bbox": ",".join(map(repr, box)), "bboxSR": 4326, "imageSR": 3857,      # in degrees the server stretches the box to the shape of the picture
+           "size": f"{wide},{high}", "format": "jpg", "f": "image"}
     return f"{url}?{urllib.parse.urlencode(ask)}"
 
 
@@ -122,7 +123,7 @@ def picture(w: World, cache: Path) -> np.ndarray | None:
     """The photo of a place as uint8 [row, column, rgb], first row in the north, or None where there is none."""
     x0, y0, x1, y1 = w.bbox
     country = w.country or ("US" if -125 < x0 < -66.9 and 24.4 < y0 < 49 else "")
-    store = cache / ("photo_" + "_".join(f"{v:.5f}" for v in w.bbox) + ".jpg")
+    store = cache / ("photo2_" + "_".join(f"{v:.5f}" for v in w.bbox) + ".jpg")
     for kind, url, layer, area, credit in SERVICES.get(country, ()):
         if area and not (area[0] <= x0 and area[1] <= y0 and x1 <= area[2] and y1 <= area[3]):
             continue
@@ -167,7 +168,7 @@ def _inside(w: World, img, polys):
 
 
 def fill(w: World, cache: Path) -> int:
-    """Give buildings without a known roof colour the one in the photo, and find streets without pavements. Returns how many roofs got one."""
+    """Give buildings without a known roof colour the one in the photo, and find streets without pavements and car parks. Returns how many roofs got one."""
     try:
         img = picture(w, cache)
     except (OSError, ValueError) as error:                   # a nice extra, never a reason to fail
@@ -176,6 +177,7 @@ def fill(w: World, cache: Path) -> int:
     if img is None:
         return 0
     pavements.fill(w, img, STREETS)
+    lots.fill(w, img)
     lanes = [shapely.LineString(r.line).buffer(max(r.width / 2 - 1.5, 1.0)) for r in w.roads if r.drivable and not r.tunnel and len(r.line) > 1]
     _, road = _inside(w, img, lanes)
     if len(road) < 500:

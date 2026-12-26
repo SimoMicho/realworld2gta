@@ -13,8 +13,8 @@ from shapely.geometry import LineString, Point, box
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parents[1] / "tools")]
 import index_signs  # noqa: E402
-from rw2gta import access, bridges, ground, guide, junctions, lanes, look, mesh, osm, pavements, pipeline, props, roads, signs, terrain, traffic, turns  # noqa: E402
-from rw2gta.world import Building, Feature, Road, World, add_signs, split_road  # noqa: E402
+from rw2gta import access, aerial, bridges, ground, guide, junctions, lanes, look, lots, mesh, osm, pavements, pipeline, props, roads, signs, terrain, traffic, turns  # noqa: E402
+from rw2gta.world import Area, Building, Feature, Road, World, add_signs, split_road  # noqa: E402
 
 
 def crossing(lat=42.0, lon=-88.0, features=(), main=None, side=None, water=None) -> World:
@@ -489,6 +489,113 @@ def test_cut_beside_a_junction():
     assert a.connectors[-1] == ("x", 1.0) and b.connectors[0] == ("x", 0.0) and len(a.connectors) == len(b.connectors) == 2
     a, b = split_road(r, [0.6])
     assert a.connectors[-1][0] == b.connectors[0][0] == "r#1"
+
+
+def _flat(size):
+    w = World.around(42.0, -88.0, size)
+    n = round(size / 5) + 1
+    w.dem_step, w.dem = 5.0, np.full((n, n), 8.0)
+    return w
+
+
+def _slant():
+    """A side street that runs over a main one at 45 degrees."""
+    w = _flat(400.0)
+    w.roads = [Road("m", np.array([(-190.0, 0), (190, 0)]), "secondary", 11.0, 2, False, "Main Road", connectors=[("a", 0.0), ("x", 0.5), ("b", 1.0)]),
+               Road("s", np.array([(-130.0, -130), (130, 130)]), "residential", 8.0, 2, False, "Side Street", connectors=[("c", 0.0), ("x", 0.5), ("d", 1.0)])]
+    lanes.assign(w)
+    return w
+
+
+def test_slanted_crossing_keeps_its_signs():
+    w = planned(_slant())
+    p = props.place(w, None)
+    signs_at = np.array([(x, y) for m, x, y, *_ in p.items if m == "prop_sign_road_01a"])
+    assert len(signs_at) == 2 and (np.hypot(*signs_at.T) < 45).all(), signs_at
+
+
+def test_kerbs_follow_the_turn():
+    w = _slant()
+    turns.clear(w)
+    road = roads.carriageways(w)
+    assert all(t.buffer(-0.45).within(road.buffer(0.05)) for t in w.turns)          # a car turning keeps its wheels on the road
+    sharp = Building("h", box(6.5, 8, 20, 9.5), 6.0, 2, "house", True)
+    w.buildings = [sharp]
+    assert not roads.curves(w).intersects(sharp.poly.buffer(1.3))
+
+
+def test_turning_lane_is_no_crossing():
+    w = _flat(400.0)
+    w.roads = [Road("m", np.array([(-190.0, 0), (-30, 0), (0, 0), (190, 0)]), "primary", 15.0, 4, False, "Main Road", connectors=[("a", 0.0), ("p", 160 / 380), ("x", 0.5), ("b", 1.0)]),
+               Road("s", np.array([(0.0, -190), (0, 0), (0, 30), (0, 190)]), "secondary", 15.0, 4, False, "Side Road", connectors=[("c", 0.0), ("x", 0.5), ("q", 220 / 380), ("d", 1.0)]),
+               Road("l", np.array([(0.0, 30), (-9, 9), (-30, 0)]), "primary", 4.0, 1, True, "", "link", connectors=[("q", 0.0), ("p", 1.0)])]
+    w.features = [Feature(0, 0, "traffic_signals", {})]
+    lanes.assign(w)
+    found = {j.key: j for j in junctions.find(w)}
+    assert found["x"].signals and not found["p"].signals and not found["q"].signals
+    assert [a.control for k in "pq" for a in found[k].arms if a.road.subclass != "link"] == [""] * 4      # who drives on never stops there
+    assert [a.control for a in found["p"].arms if a.road.subclass == "link"] == ["give_way"]
+    turns.clear(w)
+    w = planned(w)
+    assert not any(len(p.interiors) for p in shapely.get_parts(w.layers["road"]) if p.geom_type == "Polygon")
+    white = w.ground["mark_white"]
+    assert white.intersection(box(-7, -7, 7, 7)).area < 0.1     # nothing painted across the middle
+
+
+def test_nobody_crosses_the_main_street():
+    w = planned(_slant())
+    g = traffic.Graph(w)
+    for a, b in traffic._crossings(g, w):
+        assert not LineString((a, b)).intersects(LineString(w.roads[0].line))
+
+
+def test_bays_in_the_photo():
+    w = _flat(200.0)
+    w.roads = [Road("s", np.array([(-60.0, 0), (60, 0)]), "service", 5.0, 1, False, connectors=[("a", 0.0), ("b", 1.0)])]
+    w.buildings = [Building("f", box(-50, 14, 50, 26), 9.0, 3, "house", True)]
+    img = np.full((400, 400, 3), (90, 130, 70), np.uint8)       # lawn, half a metre a pixel, north up
+    cell = lambda x0, y0, x1, y1: (slice(int(200 - 2 * y1), int(200 - 2 * y0)), slice(int(200 + 2 * x0), int(200 + 2 * x1)))
+    img[cell(-60, -3, 60, 3)] = (130, 130, 134)
+    img[cell(-40, 0, 20, 9)] = (130, 130, 134)
+    img[cell(-15, 3, -5, 9)] = (40, 60, 35)                     # a tree over some of the bays
+    assert lots.fill(w, img) == 1
+    x0, y0, x1, y1 = w.areas[0].poly.bounds
+    assert abs(x0 + 40) < 2 and abs(x1 - 20) < 2 and y0 > -0.1 and 7 < y1 < 9.5
+    w = planned(w)
+    assert w.ground["parking"].area > 250
+    w.buildings = [Building("f", box(-50, 14, -40, 24), 6.0, 2, "house", True)]
+    w.areas = []
+    assert not lots.fill(w, img)                                # a drive to a garage stays one
+
+
+def test_nobody_drives_against_the_traffic():
+    """A ramp that leaves the map leads nowhere: it stays empty, and the motorway keeps its directions."""
+    w = _flat(800.0)
+    road = lambda name, line, at, **more: Road(name, np.array(line, float), "motorway", 11.0, 3, True, connectors=at, **more)
+    w.roads = [road("e", [(-399, -40), (0, -40), (399, -40)], [("a", 0.0), ("x", 0.5), ("b", 1.0)]),
+               road("w", [(399, 60), (0, 60), (-399, 60)], [("c", 0.0), ("d", 1.0)]),
+               road("ramp", [(0, -40), (80, -90), (150, -399)], [("x", 0.0), ("y", 1.0)], subclass="link")]
+    lanes.assign(w)
+    g = traffic.Graph(w)
+    inner = [l for l in g.links if abs(g.xy[[l.a, l.b]][:, 0]).max() < 350]
+    assert len(inner) > 20 and not any(l.forward and l.backward for l in inner)
+    assert {l.road.id for l in g.links} == {"e", "w"}
+
+
+def test_no_car_park_on_the_motorway():
+    w = _flat(400.0)
+    w.roads = [Road("m", np.array([(0.0, -199), (0, 199)]), "motorway", 14.0, 3, True, connectors=[("a", 0.0), ("b", 1.0)]),
+               Road("s", np.array([(90.0, -199), (90, 199)]), "service", 5.0, 1, False, connectors=[("c", 0.0), ("d", 1.0)])]
+    w.areas = [Area(box(-199, -199, 199, 199), "commercial")]
+    w.buildings = [Building("f", box(110, -50, 160, 50), 9.0, 3, "commercial", True)]
+    w = planned(w)
+    beside = LineString(w.roads[0].line).buffer(20)
+    assert w.ground["lot"].area > 1000 and w.ground["lot"].union(w.ground["parking"]).intersection(beside).area < 1
+
+
+def test_photo_is_not_stretched():
+    ask = aerial._arcgis("u", "", (0, 60, 1, 61), 10, 20)
+    assert "imageSR=3857" in ask and "bboxSR=4326" in ask
 
 
 if __name__ == "__main__":
